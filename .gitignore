@@ -1,0 +1,38 @@
+# IDE & editor files
+*.iml
+.idea/
+
+# General build artifacts
+build/
+dist/
+**/dist/
+
+# Rust
+/target/
+**/target/
+/Cargo.lock
+
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# SwiftPM & Xcode
+.build/
+**/.build/
+.swiftpm/
+**/.swiftpm/
+DerivedData/
+**/DerivedData/
+**/xcuserdata/
+
+# Local dependency checkouts
+.deps/
+**/.deps/
+
+# Local tool overrides
+.dazzbuild/*.local.*

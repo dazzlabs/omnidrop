@@ -1,0 +1,2 @@
+[uniffi]
+async_runtime = "tokio"

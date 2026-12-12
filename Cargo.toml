@@ -1,0 +1,17 @@
+[workspace]
+members = [
+  "crates/core",
+  "packages/runtime/rust",
+]
+resolver = "2"
+
+# Used by the native macOS release build to optimize binary size.
+[profile.macos-size]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+opt-level = "s"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+uniffi = { version = "=0.31.2" }
