@@ -11,11 +11,11 @@ OmniDrop 采用**本地运行时引擎（内建多协议适配器层）+ 多形�
 ```mermaid
 flowchart LR
     subgraph LocalDevice["本机设备"]
-        Client["原生客户端表面：桌面 / 移动 / 分享扩展"]
-        Runtime["本地运行时引擎：身份 · 信任 · 协议适配器 · 状态机 · 暂存区 · 本地网页入口"]
+        Client["客户端表面：桌面 / 移动 / 分享扩展 / CLI"]
+        Runtime["单实例本地运行时引擎（runtime.lock）：身份 · 信任 · 协议适配器 · 状态机 · 暂存区 · 本地 IPC 端点"]
         SecureStore["系统安全凭据库：私钥材料"]
         LocalStore["本地持久化存储：信任 · 配置 · 历史 · 纪元"]
-        Client <--> Runtime
+        Client <-->|"本地 IPC / 控制接口与事件流"| Runtime
         Runtime --> SecureStore
         Runtime <--> LocalStore
     end
@@ -42,11 +42,44 @@ flowchart LR
 
 ### 角色与职责边界
 
-- **本地运行时引擎（Local Runtime Engine）**：本机唯一的领域状态权威。负责管理 `LocalIdentity`、驱动各可插拔协议适配器（`omnidrop`、`quick_share`、`airdrop`、`localsend`）并动态汇报 `ProtocolAdapterState`、聚合维护多协议在线 `Device` / `DeviceEndpoint` 视图、执行 `TrustRecord` 与 `ReceiveSettings` 校验、驱动 `Transfer` 与 `WebSession` 状态机、操作接收暂存区并校验载荷完整性、向客户端提供控制接口与有序事件流，并在需要时托管局域网临时网页入口（`web_local`）。
-- **原生客户端表面（Desktop / Mobile / Share Extension）**：无独立业务状态机的表现与交互层，通过订阅运行时事件流渲染状态，并将用户操作转发为控制命令。多入口（如移动端主应用与系统分享扩展）共享同一本地身份与持久化配置边界。
+- **本地运行时引擎（Local Runtime Engine）**：本机每个操作系统用户配置文件下唯一的领域状态权威，由独占运行锁（`runtime.lock`）保护并对外暴露严格本机的 IPC 控制端点。负责管理 `LocalIdentity`、驱动各可插拔协议适配器（`omnidrop`、`quick_share`、`airdrop`、`localsend`）并动态汇报 `ProtocolAdapterState`、聚合维护多协议在线 `Device` / `DeviceEndpoint` 视图、执行 `TrustRecord` 与 `ReceiveSettings` 校验、驱动 `Transfer` 与 `WebSession` 状态机、操作接收暂存区并校验载荷完整性、管理附着客户端会话并向订阅客户端提供控制接口与有序事件流，以及在需要时托管局域网临时网页入口（`web_local`）。
+- **客户端表面（Desktop / Mobile / Share Extension / CLI）**：无独立业务状态机的表现与交互层，通过订阅运行时事件流渲染状态，并将用户操作转发为控制命令。同一宿主机上的桌面端、无头守护进程与命令行客户端通过单实例运行锁与本地 IPC 附着共享同一本地身份、协议适配器与持久化配置边界；移动端主应用与系统分享扩展同样共享同一本地身份与持久化配置边界。
 - **第三方互通对端（Quick Share / AirDrop / LocalSend）**：在局域网或近场无线范围内通过对应协议适配器互通的外部设备，统一映射为受限 `Device` / `Transfer` 模型，强制人工确认且不参与长期 `TrustRecord` 或跨网中继。
 - **免安装浏览器访客（Web Guest）**：不安装本地运行时的临时对端，仅通过 OmniDrop 协议（`omnidrop`）的 `WebSession` 颁发的一次性入口与会话密钥接入，经由 `web_local` 或 `web_relay` 在受限会话周期内完成收发。
 - **无状态零知识实时中继（Stateless Zero-Knowledge Relay）**：托管于 `omnidrop.dazzlabs.io` 的纯内存密文桥接服务，按临时会话路由标识配对两端连接并实时转发 `omnidrop` 端到端密文流。中继不持有解密密钥、不落盘任何载荷或传输记录、不维护用户账号体系。
+
+### 1.1 单实例本地运行时与多客户端共享模型
+
+当桌面端、无头守护模式与命令行客户端（CLI）在同一宿主机上并发运行时，必须遵守以下单实例托管与本地 IPC 共享规则，防止端口监听竞争、无线硬件冲突与误触发崩溃恢复：
+
+1. **单实例运行锁（`runtime.lock`）与宿主角色（`RuntimeOwnerKind`）**：
+   - 每个操作系统用户配置文件下最多允许 1 个活跃本地运行时实例持有独占操作系统运行锁（`runtime.lock`），并在用户私有运行时目录下暴露受限的本机 IPC 控制端点与元数据（`RuntimeInstanceInfo`）。
+   - 三类宿主所有权角色：
+     - `desktop`：桌面端正常启动且当前无活跃运行时，获取 `runtime.lock` 托管主运行时并开放本地 IPC 端点，同时以 `ClientKind = desktop` 注册自身会话。
+     - `daemon`：无头守护进程（`omnidrop daemon`）持久化持有 `runtime.lock` 并开放本地 IPC 端点；若桌面端在 `daemon` 运行期间启动，桌面端不抢占运行锁，而是直接作为附着客户端接入（`ClientKind = desktop`），且关闭或退出桌面端仅调用 `runtime.detach` 断开自身会话，**不会**停止 `daemon`。
+     - `cli_ephemeral`：当本机无活跃主运行时，命令行客户端在执行命令期间尝试获取 `runtime.lock` 进入**独立模式（Standalone Mode）**，并同样公布实例元数据与本地 IPC 端点；命令执行完毕后有序释放锁并退出。若桌面端恰好在此短暂窗口内启动，探测到 `owner_kind == cli_ephemeral` 后可先附着观测或短暂等待交接，待临时实例释放锁后平滑接管为 `desktop` 宿主，严禁强行并行起第二个运行时。
+   - 命令行客户端每次启动**始终优先探测**活跃本地 IPC 端点：存在存活宿主（`desktop`、`daemon` 或其他活跃运行时）时直接进入**附着模式（Attach Mode）**；无活跃端点时才尝试获取 `runtime.lock` 进入独立模式（`cli_ephemeral`），若瞬时竞争锁失败且对端尚未就绪，返回 `RUNTIME_LOCK_BUSY`。
+2. **多客户端会话附着与入站要约决策仲裁**：
+   - 附着客户端通过 `runtime.attach(client_kind, claims_incoming_ui)` 注册会话并获取 `client_session_id` 与 `RuntimeInstanceInfo`，退出时调用 `runtime.detach(client_session_id)`（本地 IPC 连接意外断开时，运行时自动注销其订阅并回收 `client_session_id`）。
+   - `claims_incoming_ui` 声明该会话是否承接入站要约的人工确认提示：
+     - 桌面端以 `client_kind = desktop, claims_incoming_ui = true` 注册；
+     - 仅显式接收命令（`omnidrop receive`）以及未传 `--detach` 的前台入站网页会话命令（`omnidrop web create`，`mode` 为 `receive_from_web | bidirectional`）在其活动期间以 `client_kind = cli, claims_incoming_ui = true` 注册；
+     - 其余所有常规 CLI 命令（如 `device list`、`transfer send`、`status`、`web create --detach`、`web create --mode send_to_web` 等）一律以 `client_kind = cli, claims_incoming_ui = false` 注册，使日常入站要约仍由桌面端统一承接提示，避免干扰命令行工作流。
+   - **乐观单赢家锁定（Optimistic Single-Winner Locking）**：当多个 `claims_incoming_ui == true` 的附着客户端同时观察到同一条 `waiting_acceptance` 入站要约时，运行时对 `transfer.accept` 与 `transfer.reject` 实行原子单赢家仲裁——首个校验通过的有效调用胜出并广播 `transfer.state_changed`，驱动其余客户端静默关闭对应提示；任何并发落败的调用返回 `STALE_OPERATION_REJECTED`，绝不产生重复落盘或误导性错误。
+3. **附着客户端断开与后台托管传输（`detach_on_disconnect`）**：
+   - 客户端断开本地 IPC 连接（异常断连或显式调用 `runtime.detach`）时，运行时自动注销其事件流订阅并释放 `client_session_id`。
+   - 发起传输（`transfer.create_draft` / `transfer.submit_draft` / `transfer.create_and_send`）或创建网页会话（`web_session.create`）时可通过 `detach_on_disconnect` 声明断连语义（默认 `false`）：
+     - 设为 `true`（如 CLI `--detach`）时**仅允许**在持久宿主（`owner_kind` 为 `desktop | daemon`）下使用；若当前宿主为 `cli_ephemeral`，运行时直接拒绝并返回 `RUNTIME_DETACH_UNSUPPORTED`。提交成功后，发起端断开或退出不会中断对应的已提交在途 `Transfer` 或活动 `WebSession`（包括通过 `preset_transfer_id` 绑定至该已分离 `WebSession` 的预置 `draft`），主运行时继续托管执行并实时同步给桌面端等所有附着客户端。
+     - 设为 `false`（默认前台绑定）时，前台 CLI 收到中断信号（如 `Ctrl+C`）显式调用 `transfer.cancel` 或 `web_session.close`；无论客户端正常调用 `runtime.detach` 还是因进程崩溃导致本地 IPC 异常断开，运行时均自动将归属该 `client_session_id` 且 `detach_on_disconnect == false` 的**全部**非终态 `Transfer`（包含未提交 `draft` 以及处于 `offering | waiting_acceptance | transferring | verifying` 的在途传输）取消为 `cancelled`（`TRANSFER_CANCELLED_LOCAL`），清理全部未提交暂存文件（保留已原子提交条目），并将归属该会话且未分离的活动 `WebSession` 关闭为 `closed`。
+     - **孤立草稿清理不变量**：任何尚未提交且未通过 `preset_transfer_id` 绑定到已分离 `WebSession`（`detach_on_disconnect == true`）的 `draft`，在其归属客户端会话断开或 `runtime.detach` 时一律自动取消清理，防止产生无人管理的孤立草稿。
+4. **宿主关闭排空语义（Host Shutdown Drain）**：
+   - 桌面端关闭主窗口默认保持托盘/菜单栏后台常驻，不触发宿主关闭；附着于 `daemon` 或 `cli_ephemeral` 的桌面端退出时仅调用 `runtime.detach` 断开自身会话，不触发宿主排空。
+   - 当以下任一主运行时宿主终止时，主运行时必须进入排空阶段（draining）：(a) 处于托管角色的桌面端显式退出（`owner_kind == desktop`）；(b) 无头守护进程收到合法的 `runtime.shutdown` 控制调用或显式停机信号（`owner_kind == daemon`）；(c) 独立临时模式的命令行宿主完成其所属命令准备退出（`owner_kind == cli_ephemeral`）。
+   - 排空阶段按以下确定性顺序执行：
+     1. 首先向所有活跃事件订阅者广播一条 `runtime.error` 事件（`error_code = RUNTIME_OWNER_SHUTTING_DOWN`、`recoverable = true`），通知附着客户端（含等待接管 `cli_ephemeral` 的桌面端）立即感知宿主正在交接/退出；
+     2. 拒绝所有新的写入型控制命令与 `runtime.attach` 请求并返回 `RUNTIME_OWNER_SHUTTING_DOWN`；
+     3. 将所有仍在途的非终态 `Transfer` 有序取消为 `cancelled`（`TRANSFER_CANCELLED_LOCAL`），清理全部未提交暂存文件（保留已原子提交条目），并将全部活动 `WebSession` 关闭为 `closed`；
+     4. 断开全部附着客户端连接、刷盘持久化状态并释放 `runtime.lock`。
 
 ## 2. 本地持久化与重启恢复语义
 
@@ -56,7 +89,8 @@ flowchart LR
 | --- | --- | --- | --- |
 | 长期私钥材料与本地接收 PIN 凭据 | 系统安全凭据库 | 跨重启持久 | 长期私钥仅通过 `private_key_ref` 间接引用；支持接收端 PIN 保护的适配器（如 `localsend`）其本地接收 PIN 密钥/加盐哈希同样隔离存放于安全凭据库中，外部仅暴露只读布尔标记 `ProtocolAdapterConfig.pin_configured`。严禁明文或哈希写入普通元数据存储、日志、导出文件、控制接口响应或事件载荷。 |
 | 身份元数据、信任表、接收配置、传输历史与重启纪元 | 本地持久化存储 | 跨重启持久 | 仅保留 `omnidrop` 长期设备 `TrustRecord`（不含 `web_guest` 与第三方协议对端）；`ReceiveSettings` 持久化各协议 `protocol_configs`（不含原始接收 PIN 凭据）；历史记录受 `ReceiveSettings.keep_history_limit` 约束，淘汰旧记录时**不得删除**用户已落盘文件。 |
-| 适配器实时状态、在线设备缓存、实时进度、短核验码与活动 `WebSession` | 运行时内存 | 易失（重启清零） | 进程退出或崩溃后全部丢弃；重启时重新探测各协议 `ProtocolAdapterState` 并重新聚合 `Device` / `DeviceEndpoint`；活动传输在 `waiting_acceptance` 期间的内存短核验码 `Transfer.verification_code` 与既有 `WebSession` 的临时链接、短码及一次性会话密钥立即失效。 |
+| 适配器实时状态、在线设备缓存、实时进度、短核验码、附着客户端会话与活动 `WebSession` | 运行时内存 | 易失（重启清零） | 进程退出或崩溃后全部丢弃；重启时重新探测各协议 `ProtocolAdapterState` 并重新聚合 `Device` / `DeviceEndpoint`；活动传输在 `waiting_acceptance` 期间的内存短核验码 `Transfer.verification_code` 与既有 `WebSession` 的临时链接、短码及一次性会话密钥立即失效。 |
+| 单实例运行锁（`runtime.lock`）、本机 IPC 端点元数据与每纪元 IPC 认证令牌 | 操作系统用户私有运行时目录与内存 | 单次运行纪元内有效（退出清理） | 严格限定于当前操作系统用户可读写权限，严禁全局可读（world-readable）或暴露至网络接口；认证令牌每次启动随 `epoch` 重新高熵随机生成，严禁写入日志或崩溃报告。 |
 | 未提交接收载荷 | 与 `receive_directory` 同卷的专用隐藏暂存区 | 传输期间临时存在 | 按 `transfer_id` 隔离存放，保证同卷原子重命名且不提前暴露于用户可见目标目录；仅在完整性校验通过后原子提交至目标目录。 |
 
 ### 2.2 重启纪元与事件游标安全
@@ -66,7 +100,9 @@ flowchart LR
 
 ### 2.3 崩溃与重启恢复规则
 
-运行时启动完成存储加载后、对外开放发现与新传输前，必须同步执行以下恢复步骤：
+> **崩溃恢复锁不变量（Crash Recovery Lock Invariant）**：启动崩溃恢复（下述在途传输 `RUNTIME_INTERRUPTED` 收敛、未提交暂存区垃圾回收与遗留 `WebSession` 作废）**仅且只能**在进程验证当前无存活锁持有者并**新获取独占 `runtime.lock` 之后**，由该主运行时进程同步执行。任何以附着模式（Attach Mode）经本地 IPC 接入的客户端**严禁**直接访问持久化文件、扫描暂存目录或执行崩溃恢复，彻底防止多客户端并发启动时误将宿主正在执行的在途传输标记为中断或误删活跃暂存文件。
+
+新任主运行时在成功持有独占 `runtime.lock` 并完成存储加载后、对外开放发现、本地 IPC 服务与新传输前，必须同步执行以下恢复步骤：
 
 1. **在途传输收敛（In-Flight Transfers）**：扫描持久化存储中所有处于非终态（`draft`、`offering`、`waiting_acceptance`、`transferring`、`verifying`）的 `Transfer` 记录：
    - 统一迁移至 `failed`，写入规范错误码 `RUNTIME_INTERRUPTED`（见 [protocol.md](protocol.md)）与 `finished_at` 时间戳；
@@ -84,6 +120,8 @@ flowchart LR
 
 | 枚举名 | 规范取值 | 语义说明 |
 | --- | --- | --- |
+| `RuntimeOwnerKind` | `desktop \| daemon \| cli_ephemeral` | 单实例本地运行时持有独占 `runtime.lock` 的宿主所有权角色：桌面端常驻托管、无头守护进程持久化托管、或命令行独立临时托管。 |
+| `ClientKind` | `desktop \| mobile \| cli` | 经本地控制面或本地 IPC 附着至运行时的客户端形态类别。 |
 | `ProtocolKind` | `omnidrop \| quick_share \| airdrop \| localsend` | 传输协议类别：`omnidrop` 为 OmniDrop 协议（核心内建协议，不可禁用），其余三项为可插拔第三方互通协议适配器。 |
 | `AdapterStatus` | `available \| degraded \| unsupported \| disabled` | 协议适配器实时运行状态：正常可用、受限降级、宿主机不支持或被用户禁用。 |
 | `AdapterDirectionSupport` | `send_and_receive \| send_only \| receive_only \| none` | 协议适配器在当前宿主机硬件与权限条件下实际支持的传输方向。 |
@@ -104,6 +142,7 @@ flowchart LR
 
 ```mermaid
 erDiagram
+    RuntimeInstanceInfo ||--|| LocalIdentity : "hosts_with"
     LocalIdentity ||--|| ReceiveSettings : "configures"
     LocalIdentity ||--o{ ProtocolAdapterState : "exposes"
     ProtocolAdapterState ||--|| ProtocolAdapterCapabilities : "declares"
@@ -118,13 +157,24 @@ erDiagram
 ```
 
 关系基数说明：
-- 每个本地运行时实例恰好持有 1 份 `LocalIdentity` 与 1 份 `ReceiveSettings`，并为每种 `ProtocolKind` 暴露 1 条 `ProtocolAdapterState`（内含 1 份 `ProtocolAdapterCapabilities`）及对应的持久化 `ProtocolAdapterConfig`。
+- 每个活跃的单实例本地运行时进程（持有独占 `runtime.lock`）暴露 1 份内存易失的 `RuntimeInstanceInfo`（随启动纪元刷新），恰好持有 1 份 `LocalIdentity` 与 1 份 `ReceiveSettings`，并为每种 `ProtocolKind` 暴露 1 条 `ProtocolAdapterState`（内含 1 份 `ProtocolAdapterCapabilities`）及对应的持久化 `ProtocolAdapterConfig`。
 - 每台在线发现的 `Device` 聚合 1 至多个 `DeviceEndpoint`（按确定性关联信号合并，严禁仅按名称合并；详见 [adapters.md](adapters.md)）。
 - `TrustRecord` 严格限定于 `protocol == omnidrop` 的对端身份并按 `device_id` 关联；未曾配对或屏蔽的 `omnidrop` 设备、以及全部纯第三方协议发现的设备均无对应 `TrustRecord`（`trust_level` 恒为 `untrusted`），离线的历史信任 `omnidrop` 设备可仅存在于 `TrustRecord` 中。
 - `Transfer` 在 `draft` 阶段可尚未选定 `peer_device_id` 且条目集合可逐步添加（故与 `Device`、`TransferItem` 均为 `0..*` 基数），但进入 `offering` 前必须满足至少包含 1 个 `TransferItem`、具备有效目标对端或关联 `WebSession`，并通过目标协议适配器的状态与能力预检。
 - `WebSession` 仅适用于 `protocol == omnidrop`；一旦配对成功即唯一绑定 1 个 `DeviceKind == web_guest` 的临时 `Device`，并可在有效期内发起或接收 0 至多个 `Transfer`。
 
 ### 4.2 实体字段定义
+
+#### `RuntimeInstanceInfo`（单实例本地运行时信息，内存易失单例）
+
+| 字段 | 类型 | 必填 | 说明与约束 |
+| --- | --- | --- | --- |
+| `epoch` | String | 是 | 当前运行时的全局唯一启动纪元标识，与 `LocalIdentity.runtime_epoch` 及事件信封 `epoch` 保持一致。 |
+| `owner_kind` | `RuntimeOwnerKind` | 是 | 当前持有独占 `runtime.lock` 的宿主角色：`desktop \| daemon \| cli_ephemeral`。 |
+| `pid` | Integer | 是 | 当前主运行时宿主进程的操作系统进程号，用于活性校验与诊断。 |
+| `started_at` | Timestamp | 是 | 本次运行时实例的启动时间戳。 |
+| `attached_clients` | Integer | 是 | 当前经 `runtime.attach` 注册且处于活跃状态的客户端会话总数（含托管主宿主自身会话，如桌面端）。 |
+| `ipc_endpoint` | String | 是 | 当前实例开放的本机独占 IPC 控制端点地址（严格限定本机访问，严禁绑定网络地址）。 |
 
 #### `LocalIdentity`（本机设备身份，单例）
 
@@ -376,7 +426,7 @@ stateDiagram-v2
 | `verifying` | 末项或清单完整性校验失配（`INTEGRITY_HASH_MISMATCH` / `INTEGRITY_SIZE_MISMATCH`）、原子提交失败、确认断连、途中将对端设为 `blocked`（`TRUST_PEER_BLOCKED`）或运行时重启（`RUNTIME_INTERRUPTED`） | `failed` | 清理全部未提交暂存文件（保留已原子提交的条目），绝不将损坏文件留在目标目录；记录 `error_code` 与 `finished_at`。 |
 
 补充安全不变量：
-- **防过期/幂等控制**：对 `accept`、`reject`、`cancel` 等状态迁移命令必须携带 `transfer_id`；若当前已处于终态或不匹配前置状态，运行时必须拒绝迁移并返回 `INVALID_STATE_TRANSITION`（或锚点过期时返回 `STALE_OPERATION_REJECTED`），不产生重复落盘或误改历史。
+- **防过期/幂等控制与多客户端并发仲裁**：对 `accept`、`reject`、`cancel` 等状态迁移命令必须携带 `transfer_id`；若当前已处于终态或不匹配前置状态，运行时必须拒绝迁移并返回 `INVALID_STATE_TRANSITION`（或锚点过期时返回 `STALE_OPERATION_REJECTED`），不产生重复落盘或误改历史。当多个声明 `claims_incoming_ui == true` 的附着客户端（如桌面端与 `omnidrop receive`）并发对同一 `waiting_acceptance` 入站要约发起 `transfer.accept` 或 `transfer.reject` 时，运行时以乐观单赢家锁定裁决：首个校验通过的调用胜出并广播 `transfer.state_changed` 通知其余客户端关闭提示，落败并发调用一律返回 `STALE_OPERATION_REJECTED`。
 - **第三方协议强制人工确认与零静默降级**：所有 `protocol != omnidrop` 的入站传输（即使对端在同一张聚合 `Device` 卡片上存在已受信的 `omnidrop` 端点）一律强制进入 `waiting_acceptance`，永不通过 `AutoAcceptPolicy == trusted_only` 自动接收，永不写入或提升 `TrustRecord`，同时无差别执行路径规范化、符号链接隔离、原子临时文件提交与 `ConflictPolicy`。单次 `omnidrop` 传输失败时，运行时严禁在后台静默降级至任何第三方协议重试（详见 [adapters.md](adapters.md)）。
 - **网页访客授权与 `never_receive` 优先级边界**：`web_guest` 的 `trust_level` 恒为 `untrusted` 且不可被写入长期 `TrustRecord`，永不触发自动接收。`AutoAcceptPolicy == never_receive` 仅全局拒收未主动邀请的对端入站邀约（含 `omnidrop` 与全部第三方协议）；当宿主机显式创建并批准了一个 `receive_from_web` 或 `bidirectional` 模式的 `WebSession` 后，该已批准访客发来的入站传输邀约不受 `never_receive` 静默拦截，而是进入 `waiting_acceptance` 等待宿主显式调用 `transfer.accept` 确认，并同样执行完整路径规范化与 `ConflictPolicy` 校验。
 
@@ -426,6 +476,9 @@ stateDiagram-v2
 
 - **为什么将多协议扩展收敛为扁平 `DeviceEndpoint` 与能力矩阵（Why Flat `DeviceEndpoint` & Capability Matrix）**  
   若为每种互通协议派生独立的设备与传输子类，会使状态机、事件流与客户端列表成倍膨胀。在 `Device` 下聚合 `endpoints: List<DeviceEndpoint>`、在 `Transfer` 上锁定 `protocol`，并配合显式 `ProtocolAdapterCapabilities` 矩阵驱动客户端适配，既保留各协议真实差异，又维持单一简洁内核（更多协议级取舍见 [adapters.md](adapters.md)）。
+
+- **为什么采用单实例运行时独占锁 + 本地 IPC 附着而非允许桌面端与 CLI 并行运行独立运行时（Why Single-Instance Runtime Lock + Local IPC Attachment）**  
+  若同一宿主机允许桌面端与命令行各自启动独立运行时，会直接引发局域网监听端口竞争、蓝牙/近场无线资源互斥，更会导致后启动实例误将先启动实例正在进行的在途传输按崩溃恢复标为 `RUNTIME_INTERRUPTED` 并误删活跃暂存文件。通过独占 `runtime.lock` 约束单一宿主权威，并让其他客户端经本地 IPC 附着共享状态，既彻底消除了并发冲突，也使 CLI 发起的传输天然实时可见于桌面端。
 
 ## 7. 未决问题（Open Questions）
 

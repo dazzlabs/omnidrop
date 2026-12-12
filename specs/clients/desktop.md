@@ -1,17 +1,18 @@
 # 桌面端客户端交互与表面规范
 
 > **状态**: Draft v0.1  
-> **关联文档**: [README.md](../README.md) · [core.md](../core.md) · [adapters.md](../adapters.md) · [transport.md](../transport.md) · [protocol.md](../protocol.md)
+> **关联文档**: [README.md](../README.md) · [core.md](../core.md) · [adapters.md](../adapters.md) · [transport.md](../transport.md) · [protocol.md](../protocol.md) · [cli.md](./cli.md)
 
 ## 1. 概述与职责边界
 
-本规范定义 OmniDrop 桌面端客户端（`DeviceKind = desktop`）的表面架构、功能挂载边界、多协议交互流程、断线重连恢复语义、错误提示映射与文案约束。
+本规范定义 OmniDrop 桌面端客户端（`DeviceKind = desktop`，客户端类别 `ClientKind = desktop`）的表面架构、功能挂载边界、多协议交互流程、断线重连恢复语义、错误提示映射与文案约束。
 
 桌面端客户端遵循以下架构不变量：
 
 - **无独立领域状态机**：桌面端仅作为本地运行时引擎的原生表现与交互层，所有设备发现、协议适配器状态检测、信任校验、传输生命周期与网页会话状态均由本地运行时驱动；客户端通过控制 API 提交意图，通过订阅有序事件流渲染界面。
 - **能力驱动的多协议界面适配**：本地运行时通过可插拔协议适配器架构同时支持 OmniDrop 协议（`omnidrop`）与 `localsend`、`quick_share`、`airdrop` 互通协议（见 [adapters.md](../adapters.md)）。桌面端严格以运行时返回的 `ProtocolAdapterState`、`AdapterDirectionSupport` 与 `ProtocolAdapterCapabilities` 为准动态渲染协议入口、能力预检提示与配置控件，严禁在界面层假设所有协议能力等价，亦严禁弱化第三方协议的强制人工确认边界。
 - **常驻轻量化交互**：默认以菜单栏 / 系统托盘常驻后台保持接收可达性与快捷投递能力，关闭主窗口不终止本地运行时。
+- **单实例运行时托管与 CLI 协同**：桌面端默认托管本机唯一本地运行时（`RuntimeOwnerKind = desktop`）并暴露受同用户保护的本地 IPC 端点供命令行客户端附着共享；当后台守护进程（`daemon`）已持锁运行时，桌面端以客户端身份附着协同而不争抢锁（详见第 3.7 节与 [cli.md](./cli.md)）。
 - **平台无关表述**：本规范仅通过操作系统通用角色（菜单栏 / 系统托盘、悬浮窗口、主窗口、系统通知、系统文件管理器、系统剪贴板、全局快捷键、默认浏览器、系统权限设置）描述交互契约，不绑定任何具体编程语言、界面框架或特定操作系统接口。
 
 ---
@@ -129,9 +130,11 @@ flowchart TD
 
 1. **后台常驻、协议摘要与退出规则**：
    - 关闭 `main_window` 时仅隐藏窗口，`tray` 保持驻留；多协议发现、入站要约、活跃 `Transfer` 与 `WebSession` 均正常持续运行。
-   - 菜单栏图标按运行时状态呈现清晰轻量指示：默认待命、传输进行中（进度态）、不可发现或拒收态（静音态）、存在未处理密钥告警或权限/适配器阻断（警示点）。
+   - 菜单栏图标按运行时状态呈现清晰轻量指示：默认待命、传输进行中（活动角标与进度态，覆盖桌面端及命令行客户端通过 `--detach` 移交的后台在途传输）、不可发现或拒收态（静音态）、存在未处理密钥告警或权限/适配器阻断（警示点）。
    - `tray` 面板内提供轻量**协议互通摘要行**（数据来自 `runtime.snapshot.adapters[]` 与 `adapter.state_changed`）：以紧凑徽章汇总当前已启用的协议及其健康态；若任一已启用适配器处于 `degraded`（如蓝牙关闭、无线直连不可用或缺少发现权限），显示简明告警点，点击直达 `settings` 对应协议配置区。
-   - 用户点击“退出”时，若存在未终结的 `Transfer` 或活跃 `WebSession`，弹出确认提示告知退出将中止当前传输与网页会话；确认后调用 `discovery.stop`、关闭活跃会话并退出。
+   - 用户点击“退出”时，客户端通过 `runtime.info` 判定当前宿主归属：
+     - 若桌面端当前处于非托管附着模式（`owner_kind == daemon` 或短暂附着于 `cli_ephemeral`），退出桌面端仅调用 `runtime.detach(client_session_id)` 并关闭界面，**不停止外部宿主**，也不中断正在进行的后台服务或命令行传输；
+     - 若桌面端自身为运行时宿主（`owner_kind == desktop`），且满足以下任一条件——存在未终结的 `Transfer`、存在活跃 `WebSession`，或存在其他已附着客户端（`RuntimeInstanceInfo.attached_clients > 1`，无论其正在传输还是处于命令行等待接收、配对或监听态）——必须弹出明确退出确认对话框，告知“退出应用将停止本地传输服务，并中止当前进行中的传输、网页会话及已连接的命令行会话；如需关闭窗口后继续保持后台运行，可改用后台守护模式”。用户确认后，运行时进入宿主关闭排空阶段：向所有活跃事件订阅者广播 `runtime.error(error_code = RUNTIME_OWNER_SHUTTING_DOWN, recoverable = true)`、对新写入/附着请求返回 `RUNTIME_OWNER_SHUTTING_DOWN`，将非终态传输收敛为 `cancelled`（`TRANSFER_CANCELLED_LOCAL`）、关闭活跃网页会话、调用 `discovery.stop`、断开客户端并释放 `runtime.lock` 后退出。
 2. **一键发送当前剪贴板快照**：
    - 点击 `tray` 中的“发送当前剪贴板”或按下剪贴板发送快捷键时，客户端**仅在本次用户显式触发瞬间**读取系统剪贴板一次（严禁后台定时轮询或持续镜像）。
    - 客户端按剪贴板内容构造条目：文件/文件夹路径映射为 `file` / `directory`，合法安全链接映射为 `link`，其余纯文本映射为 `text`，并统一设置 `is_clipboard_snapshot = true`。
@@ -159,8 +162,8 @@ flowchart TD
 
 #### B. 活跃传输与历史记录视图
 
-- **活跃传输区**：展示所有处于 `draft`、`offering`、`waiting_acceptance`、`transferring`、`verifying` 的会话，显示方向、对端名称、实际协议徽章（`Transfer.protocol`）、实际通道 `channel`（区分局域网直连、近场无线直连，回退至 `encrypted_relay` 或 `web_relay` 时显式标识“经加密中继”）、实时速率 `bytes_per_second`、已完成条目数 `completed_items / total_items` 与 `expires_at` 倒计时；当出站（`outgoing`）传输处于 `waiting_acceptance` 且存在非空 `Transfer.verification_code`（源自 `transfer.state_changed` / `runtime.snapshot` / `transfer.get`）时，在活跃传输卡片上醒目展示该短核验码，方便发送方与接收端屏幕比对一致；支持一键取消（`transfer.cancel(transfer_id)`）。
-- **传输历史区**：通过 `transfer.list(direction?, states?, limit, cursor)` 分页加载已终结记录（`completed`、`rejected`、`cancelled`、`failed`、`expired`），展示 `Transfer.protocol` 徽章与结果摘要；点击记录调用 `transfer.get(transfer_id)` 在详情侧栏查看每个 `TransferItem`（含 `size_bytes`、`conflict_resolution`、`final_path`、`inline_text`、`is_clipboard_snapshot` 与失败时的 `error_code`）。
+- **活跃传输区**：展示所有处于 `draft`、`offering`、`waiting_acceptance`、`transferring`、`verifying` 的会话（完整包含通过命令行客户端发起及经 `--detach` / `detach_on_disconnect = true` 移交至持久运行时托管的后台传输），显示方向、对端名称、实际协议徽章（`Transfer.protocol`）、实际通道 `channel`（区分局域网直连、近场无线直连，回退至 `encrypted_relay` 或 `web_relay` 时显式标识“经加密中继”）、实时速率 `bytes_per_second`、已完成条目数 `completed_items / total_items` 与 `expires_at` 倒计时；当出站（`outgoing`）传输处于 `waiting_acceptance` 且存在非空 `Transfer.verification_code`（源自 `transfer.state_changed` / `runtime.snapshot` / `transfer.get`）时，在活跃传输卡片上醒目展示该短核验码，方便发送方与接收端屏幕比对一致；支持一键取消（`transfer.cancel(transfer_id)`）。
+- **传输历史区**：通过 `transfer.list(direction?, states?, limit, cursor)` 分页加载已终结记录（`completed`、`rejected`、`cancelled`、`failed`、`expired`，涵盖桌面端与命令行客户端完成的全部记录），展示 `Transfer.protocol` 徽章与结果摘要；点击记录调用 `transfer.get(transfer_id)` 在详情侧栏查看每个 `TransferItem`（含 `size_bytes`、`conflict_resolution`、`final_path`、`inline_text`、`is_clipboard_snapshot` 与失败时的 `error_code`）。
 - **历史项交互动作**：
   - **`file` / `directory` 条目**：入站已提交项提供“在文件管理器中显示”（定位 `final_path`）；出站项可定位本地 `source_path`（该路径仅本机使用，严禁发送给对端）。若文件已被外部移走或删除，提示“文件已不在原位置”，不报错崩溃；若 `conflict_resolution == skipped`，标注“已跳过同名文件”（对应 `STORAGE_CONFLICT_SKIPPED`）。
   - **`text` / `link` 条目**：安全展示 `inline_text` 预览并提供“复制内容”写入系统剪贴板；`link` 条目额外提供用户显式点击后在默认浏览器打开的动作，**严禁**接收完成后自动打开任何链接或执行任何文件。
@@ -227,6 +230,10 @@ flowchart TD
    - 收到 `transfer.completed` 后（此时所有文件已完成完整性校验与原子提交，写入 `final_path` 与 `conflict_resolution`），推送完成通知并提供直达动作：文件/目录提供“在文件管理器中显示”（若有跳过或重命名项则附简要结果摘要）；`text` / `link` 提供“复制内容”。
    - 若传输中途取消或失败，仅对确实已完成原子提交（存在 `final_path`）的条目保留定位入口，绝不展示已清理的未提交暂存文件。
    - 若发送端撤回（`transfer.state_changed -> cancelled`）或等待超时（`expired` / `TIMEOUT_OFFER_EXPIRED`），`incoming_prompt` 立即自动收起；若用户迟到点击收到 `STALE_OPERATION_REJECTED` 或 `INVALID_STATE_TRANSITION`，静默关闭卡片并轻提示“该传输请求已结束”。
+6. **与并发命令行接收（`omnidrop receive` / 前台 `omnidrop web create`）的入站协同**：
+   - 普通命令行操作附着时声明 `claims_incoming_ui = false`，不影响桌面端正常弹出 `incoming_prompt`；仅当用户显式运行 `omnidrop receive`，或在前台（未传 `--detach`）运行可接收浏览器上传的 `omnidrop web create`（`mode` 为 `receive_from_web | bidirectional`）时，命令行以 `claims_incoming_ui = true` 与桌面端在单胜者乐观锁下并行参与同一入站要约决策。
+   - 若命令行客户端率先完成 `transfer.accept` 或 `transfer.reject`，桌面端收到 `transfer.state_changed`（离开 `waiting_acceptance`）后立即**静默收起**对应的 `incoming_prompt`（若已被接受则自然转入 `main_window` 与 `tray` 的活跃传输进度，若已被拒绝则归入历史）。
+   - 若桌面端用户几乎同时点击“接收”或“拒绝”而落败并收到 `STALE_OPERATION_REJECTED`（或 `INVALID_STATE_TRANSITION`），桌面端必须**静默关闭** `incoming_prompt` 并依事件流刷新界面状态，**严禁**弹出告警错误框干扰用户。
 
 ### 3.5 设备配对、信任管理与密钥失配阻断（`modal` & `main_window`，仅 `omnidrop`）
 
@@ -293,6 +300,21 @@ flowchart TD
    - 点击“结束会话”调用 `web_session.close(session_id)`；若会话内仍有在途 `Transfer`，弹窗提醒关闭将立即中止传输。
    - 收到 `web_session.updated` 且 `state` 进入 `closed` 或 `expired`（如 `TIMEOUT_WEB_SESSION_EXPIRED`、访客断开或达到 `max_transfers`）时，立即作废界面上的地址与二维码，展示结束状态并提供“创建新会话”按钮；若该会话在尚未配对（`active`）时关闭或过期，通过 `preset_transfer_id` 绑定的 `drop_shelf` 草稿自动解绑并保留在 `drop_shelf` 中，供用户改选目标或重新创建会话。
 
+### 3.7 单实例本地运行时托管与 CLI 协同（Runtime Sharing）
+
+桌面端与命令行客户端（[cli.md](./cli.md)）严格共享同一用户边界内的唯一本地运行时实例，杜绝多实例抢占端口、局域网/近场无线资源或本地存储锁：
+
+1. **启动附着、崩溃恢复隔离与运行时托管决策**：
+   - **崩溃恢复锁不变量**：桌面端**仅且只能**在新获取独占 `runtime.lock`（自托管启动或于 `cli_ephemeral` 退出后接管）时执行启动崩溃恢复（在途传输 `RUNTIME_INTERRUPTED` 收敛与未提交暂存区垃圾回收）；当桌面端处于附着模式（接入 `daemon` 或 `cli_ephemeral`）时，**严禁**直接访问持久化存储文件或扫描清理暂存目录，防止误中断宿主正在进行的传输。
+   - **附着至既有 `daemon`（`RuntimeOwnerKind = daemon`）**：启动时若检测到本机已有 `daemon` 持有独占 `runtime.lock` 并暴露可达本地 IPC 端点，桌面端直接通过本地 IPC 认证并调用 `runtime.attach(client_kind = desktop, claims_incoming_ui = true)` 接入，不争抢 `runtime.lock`。在此模式下，关闭主窗口仅隐藏界面，显式退出桌面端仅调用 `runtime.detach(client_session_id)`，**绝不停止 `daemon`**。
+   - **平滑接管短暂 `cli_ephemeral`（`RuntimeOwnerKind = cli_ephemeral`）**：启动时若检测到独立模式 CLI 短暂持有 `runtime.lock` 运行，桌面端立即调用 `runtime.attach(client_kind = desktop, claims_incoming_ui = true)` 附着以第一时间呈现界面与该 CLI 的在途传输（若用户在此时显式退出桌面端，同样仅调用 `runtime.detach` 而不中止正在运行的 CLI 传输）；当 `cli_ephemeral` 命令执行完毕、广播 `runtime.error(error_code = RUNTIME_OWNER_SHUTTING_DOWN, recoverable = true)` 并释放 `runtime.lock` 时，桌面端按短退避平稳获取独占 `runtime.lock`，执行必要的恢复检查后无缝接管成为 `owner_kind = desktop` 宿主，并基于新 `epoch` 的 `runtime.snapshot` 重同步视图（仅在锁持续无法收敛时提示 `RUNTIME_LOCK_BUSY` 并提供重试）。
+   - **默认自托管（`RuntimeOwnerKind = desktop`）**：若无活跃运行时，桌面端获取本机用户级独占 `runtime.lock`，同步完成启动崩溃恢复后启动本地运行时引擎、暴露受同用户权限与单纪元随机令牌保护的本地 IPC 端点，并以 `runtime.attach(client_kind = desktop, claims_incoming_ui = true)` 注册自身会话。
+2. **命令行传输实时可见性**：
+   - 借助共享运行时与有序事件流，任何通过命令行发起的传输——包括经 `--detach`（`detach_on_disconnect = true`）移交至持久化运行时托管的后台传输——均实时呈现于 `main_window` 活跃传输/历史列表与 `tray` 活动角标/进度摘要中，支持在桌面端直接查看条目明细、定位已落盘文件或取消传输（`transfer.cancel`）。
+3. **并发入站确认协调与退出排水**：
+   - 与并发 `omnidrop receive`（及前台可接收网页会话 `omnidrop web create`）的入站要约遵循单胜者乐观锁（详见第 3.4 节第 6 项）；
+   - 当桌面端作为宿主（`owner_kind == desktop`）且存在未终结 `Transfer`、活跃 `WebSession` 或其他附着客户端（`RuntimeInstanceInfo.attached_clients > 1`）时，显式退出须经用户确认，并通过 `runtime.error(error_code = RUNTIME_OWNER_SHUTTING_DOWN, recoverable = true)` 广播及优雅排空完成清理（详见第 3.2 节第 1 项）。
+
 ---
 
 ## 4. 韧性、离线恢复与文案规范
@@ -302,8 +324,9 @@ flowchart TD
 桌面端与本地运行时之间的事件流必须严格遵循 `(epoch, seq)` 恢复语义，确保界面绝不出现“假进度”、过时协议状态或陈旧弹窗：
 
 1. **启动与断线重连**：
-   - 客户端记录最近消费的 `(epoch, last_seq)`；连接建立或异常断开重连时调用 `events.subscribe(epoch, last_seq)`。
-   - 若服务端下发 `runtime.snapshot`（首次启动、运行时重启导致 `epoch` 变化、或客户端长期挂起导致事件队列溢出重同步），客户端必须以该快照中的 `identity`、`settings`、`adapters[]`（`ProtocolAdapterState[]`）、`devices[]`、`active_transfers[]`、`active_web_sessions[]` **原子替换**本地视图模型，丢弃旧挂起弹窗与陈旧进度条，并将游标更新为 `snapshot_seq` 后继续消费增量事件。
+   - 客户端记录最近消费的 `(epoch, last_seq)`；连接建立或异常断开重连（含附着于 `daemon` 后的重连、或从 `cli_ephemeral` 宿主平稳接管为 `desktop` 宿主导致 `RuntimeInstanceInfo.epoch` 变化）时调用 `events.subscribe(epoch, last_seq)`。
+   - 若服务端下发 `runtime.snapshot`（首次启动、运行时重启或宿主接管导致 `epoch` 变化、或客户端长期挂起导致事件队列溢出重同步），客户端必须以该快照中的 `identity`、`settings`、`adapters[]`（`ProtocolAdapterState[]`）、`devices[]`、`active_transfers[]`、`active_web_sessions[]` **原子替换**本地视图模型，丢弃旧挂起弹窗与陈旧进度条，并将游标更新为 `snapshot_seq` 后继续消费增量事件。
+   - 若桌面端在附着模式下收到 `runtime.error(error_code = RUNTIME_OWNER_SHUTTING_DOWN, recoverable = true)` 事件或控制调用返回 `RUNTIME_OWNER_SHUTTING_DOWN`（例如外部 `daemon` 停止或临时 `cli_ephemeral` 退出），客户端先停止提交变更并收起瞬态确认弹窗；若为 `cli_ephemeral` 退出则自动触发本地接管托管流程（获取 `runtime.lock` 并执行必要恢复后重同步），若为外部 `daemon` 被用户手动停止则按本地策略自动接管或提示重新连接。
 2. **协议适配器动态变更收敛（`adapter.state_changed`）**：
    - 消费 `adapter.state_changed` 事件时，客户端立即同步更新 `settings` 协议列表、`tray` 协议摘要、`main_window` 状态栏指示以及设备卡片的可选发送协议集合。
    - 若用户正在 `drop_shelf` 或 `main_window` 中选定了某个第三方协议准备发送，而该适配器因蓝牙关闭、无线变更或用户停用发生降级/禁用，界面必须立即刷新能力预检状态并给出对应原因提示，防止发出无效请求。
@@ -364,6 +387,10 @@ flowchart TD
 | `TIMEOUT_OFFER_EXPIRED` | `incoming_prompt` / `main_window` | 对方未在有效时间内确认，本次请求已过期 | 提供“重新发送” |
 | `STALE_OPERATION_REJECTED` / `INVALID_STATE_TRANSITION` | 对应操作表面 | 该传输或配对状态已变更，当前操作已失效 | 自动刷新界面状态，不弹出错误阻断框 |
 | `RUNTIME_INTERRUPTED` | `main_window` / 历史详情 | 本地服务曾重启，本次未完成传输已中止 | 引导查看历史并一键重新发送 |
+| `RUNTIME_LOCK_BUSY` | `main_window` 状态栏 / 启动提示 | 本地传输服务正在切换或被另一进程占用 | 短暂自动重试附着或接管；持续失败时提供手动“重试连接” |
+| `RUNTIME_IPC_UNAVAILABLE` | `main_window` 状态栏 / `tray` | 无法连接到正在运行的本地传输服务 | 提示检查本地服务状态并提供“重新连接”或“以本地服务启动” |
+| `RUNTIME_DETACH_UNSUPPORTED` | `main_window` 状态栏（如诊断透传） | 当前临时运行模式不支持将传输转入后台继续运行 | 保持前台等待，或引导先开启桌面常驻/后台服务 |
+| `RUNTIME_OWNER_SHUTTING_DOWN` | `main_window` 状态栏 / `tray` | 当前托管的本地传输服务正在关闭 | 自动收起瞬态确认弹窗；若由临时命令行宿主退出触发则无缝接管托管，否则提示服务已停止 |
 
 ---
 

@@ -20,7 +20,7 @@
 
 控制 API 采用请求-响应语义，所有操作按领域命名为 `<domain>.<action>`。调用失败时返回统一结构 `{ error_code, message, retryable, details }`，其中 `error_code` 必须取自第 5 节错误码目录。
 
-高影响状态变更操作（如接受要约、确认配对、重置钉扎密钥）必须携带唯一目标标识或预期状态锚点，防止多窗口并发或迟到点击触发过期操作（冲突时返回 `STALE_OPERATION_REJECTED`）。
+高影响状态变更操作（如接受要约、确认配对、重置钉扎密钥）必须携带唯一目标标识或预期状态锚点，防止多窗口或多客户端并发、迟到点击触发过期操作（冲突或并发仲裁落败时返回 `STALE_OPERATION_REJECTED`）。当主运行时宿主正在执行退出排空（draining）时，所有写入型控制 API 与新的 `runtime.attach` 调用一律返回 `RUNTIME_OWNER_SHUTTING_DOWN`。
 
 ### 2.1 身份、配置与通道能力（Identity, Settings & Capabilities）
 
@@ -29,7 +29,7 @@
 | `identity.get` | 无 | `LocalIdentity`（含 `device_id`, `display_name`, `device_kind`, `key_fingerprint`, `public_key`, `runtime_epoch`） | 返回本机公开身份摘要；**严禁**返回私钥材料（`private_key_ref` 仅运行时内部使用） |
 | `identity.update_display_name` | `display_name` | 更新后的 `LocalIdentity` | 校验非空与长度限制，持久化并触发所有已启用协议适配器的在线广播名称刷新 |
 | `settings.get` | 无 | `ReceiveSettings` | 返回当前接收策略、默认接收目录、冲突策略、可见性、中继与 Web 会话开关、超时、历史保留及 `protocol_configs`（`ProtocolAdapterConfig[]`，仅暴露只读 `pin_configured: Boolean`，**严禁**返回明文 PIN 或哈希）配置 |
-| `settings.update` | 部分或全部 `ReceiveSettings` 字段（含可选 `protocol_configs`: `ProtocolAdapterConfig[]`，每项可附带只写字段 `pin`: `string?`） | 更新后的 `ReceiveSettings`（`protocol_configs` 仅返回只读 `pin_configured: Boolean`，不回显 `pin`） | 变更 `receive_directory` 时校验目录存在且可写（否则 `STORAGE_PATH_NOT_WRITABLE`）；变更 `discoverable`、`allow_encrypted_relay`、`allow_web_sessions` 或 `protocol_configs`（`{ protocol, enabled, require_pin, pin? }`）立即生效。对 `protocol_configs` 校验：(1) `protocol == omnidrop` 时禁止 `enabled = false`（返回 `INVALID_ARGUMENT`）；(2) 对 `status == unsupported` 的协议设置 `enabled = true` 返回 `ADAPTER_UNSUPPORTED_ON_HOST`；(3) 对 `supports_pin_verification == false` 的协议设置 `require_pin = true` 或传入 `pin` 返回 `ADAPTER_CAPABILITY_UNSUPPORTED`；(4) 设置 `require_pin = true` 时必须满足已有 `pin_configured == true` 或本次请求同时提供非空只写 `pin`，否则返回 `INVALID_ARGUMENT`；(5) 将已运行适配器置为 `enabled = false` 时执行与 `adapter.set_enabled(..., false)` 相同的清理语义（中止在途传输为 `cancelled` / `TRANSFER_CANCELLED_LOCAL`、清理未提交暂存文件并保留已原子提交条目、移除发现端点并派发 `device.updated` / `device.lost`，保留既有 `draft` 不变）；适配器启停变更同步触发 `adapter.state_changed` |
+| `settings.update` | 部分或全部 `ReceiveSettings` 字段（含可选 `protocol_configs`: `ProtocolAdapterConfig[]`，每项可附带只写字段 `pin`: `string?`） | 更新后的 `ReceiveSettings`（`protocol_configs` 仅返回只读 `pin_configured: Boolean`，不回显 `pin`） | 变更 `receive_directory` 时，调用方**必须**在调用控制 API 前基于自身当前工作目录解析为规范绝对路径，严禁跨本地 IPC 传递相对路径（否则返回 `INVALID_ARGUMENT`），并校验目录存在且可写（否则 `STORAGE_PATH_NOT_WRITABLE`）；变更 `discoverable`、`allow_encrypted_relay`、`allow_web_sessions` 或 `protocol_configs`（`{ protocol, enabled, require_pin, pin? }`）立即生效。对 `protocol_configs` 校验：(1) `protocol == omnidrop` 时禁止 `enabled = false`（返回 `INVALID_ARGUMENT`）；(2) 对 `status == unsupported` 的协议设置 `enabled = true` 返回 `ADAPTER_UNSUPPORTED_ON_HOST`；(3) 对 `supports_pin_verification == false` 的协议设置 `require_pin = true` 或传入 `pin` 返回 `ADAPTER_CAPABILITY_UNSUPPORTED`；(4) 设置 `require_pin = true` 时必须满足已有 `pin_configured == true` 或本次请求同时提供非空只写 `pin`，否则返回 `INVALID_ARGUMENT`；(5) 将已运行适配器置为 `enabled = false` 时执行与 `adapter.set_enabled(..., false)` 相同的清理语义（中止在途传输为 `cancelled` / `TRANSFER_CANCELLED_LOCAL`、清理未提交暂存文件并保留已原子提交条目、移除发现端点并派发 `device.updated` / `device.lost`，保留既有 `draft` 不变）；适配器启停变更同步触发 `adapter.state_changed` |
 | `transport.get_capabilities` | 无 | `ChannelCapabilities[]` | 返回五类 `ChannelKind`（`lan_direct`、`proximity_direct`、`encrypted_relay`、`web_local`、`web_relay`）的能力声明及当前策略下的实时可用状态，供客户端适配界面与安全提示 |
 
 ### 2.2 协议适配器（Protocol Adapters）
@@ -67,12 +67,12 @@
 
 | 操作名 | 输入参数 | 返回内容 | 语义与前置条件 |
 | --- | --- | --- | --- |
-| `transfer.create_draft` | 可选 `items`（本地文件/目录源路径或内联 `text`/`link` 载荷，可标记 `is_clipboard_snapshot`）, 可选 `target_protocol`（`ProtocolKind?`） | `Transfer`（`state = draft`） | 创建暂存批次（用于桌面投放架或系统分享扩展逐步装配），尚未选定目标对端；可选记录预选的 `target_protocol` 以便界面预览能力约束 |
-| `transfer.update_draft` | `transfer_id`, 可选 `add_items[]`, 可选 `remove_item_ids[]`, 可选 `target_protocol`（`ProtocolKind?`） | 更新后的 `Transfer` | 仅对处于 `draft` 状态的传输有效；增删条目、重算 `item_count` 与 `total_bytes`，并支持更新或清除 `target_protocol` |
-| `transfer.submit_draft` | `transfer_id`, `target`（`{ peer_device_id }` 或 `{ web_session_id }`）, 可选 `protocol`（`ProtocolKind?`）, 可选 `preferred_channel`（`ChannelKind?`）, 可选 `verification_pin`（`string?`） | `Transfer`（`state = offering`） | 校验 `draft` 至少包含 1 个有效条目且源文件可读。**协议解析与预检**：(1) 当 `target` 为 `web_session_id` 时强制锁定 `protocol = omnidrop`（传入其他协议返回 `ADAPTER_CAPABILITY_UNSUPPORTED`）；当 `target` 为 `peer_device_id` 时按 `显式 protocol -> 草稿 target_protocol -> Device.preferred_protocol` 解析；(2) 校验目标适配器处于启用且具备出站能力（`send_and_receive \| send_only`）、对端存在该协议端点、所选 `preferred_channel` 与协议兼容，且全部条目满足 `ProtocolAdapterCapabilities`（如目录/文本/链接支持与 `max_single_item_bytes`），不满足时快速失败（`ADAPTER_UNSUPPORTED_ON_HOST`、`ADAPTER_DISABLED_BY_USER`、`ADAPTER_BLUETOOTH_REQUIRED`、`ADAPTER_WIFI_DIRECT_UNAVAILABLE`、`ADAPTER_CAPABILITY_UNSUPPORTED`、`ADAPTER_PROTOCOL_INCOMPATIBLE`）；(3) 若目标接收端启用 PIN 保护（如 `localsend`），未传或错误校验 `verification_pin` 返回 `ADAPTER_PIN_REQUIRED` / `ADAPTER_PIN_INVALID`；(4) 上述可恢复预检拒绝（`ADAPTER_*`、`STORAGE_ITEM_NOT_FOUND`）仅拒绝本次提交命令，**保持原传输处于 `draft` 状态不变**，便于客户端调整条目、切换协议或补填 `verification_pin` 后使用同一 `transfer_id` 重试；(5) 全部预检通过后锁定 `Transfer.protocol` 与 `Transfer.channel` 并发起要约，严禁静默切换协议 |
-| `transfer.create_and_send` | `target`（`{ peer_device_id }` 或 `{ web_session_id }`）, `items`（本地文件/目录源路径或内联 `text`/`link` 载荷，可标记 `is_clipboard_snapshot`）, 可选 `protocol`（`ProtocolKind?`）, 可选 `preferred_channel`（`ChannelKind?`）, 可选 `verification_pin`（`string?`） | `Transfer` | 一步创建 `outgoing` 传输并直接进入 `offering`；默认 `protocol` 取 `Device.preferred_protocol`（`web_session_id` 目标强制锁定 `omnidrop`）；校验源文件可读（否则 `STORAGE_ITEM_NOT_FOUND`）、目标未被拉黑，并执行与 `transfer.submit_draft` 完全一致的适配器状态、`ProtocolAdapterCapabilities` 与 PIN 预检（快速失败返回对应 `ADAPTER_*` 错误码，严禁静默切换协议） |
-| `transfer.accept` | `transfer_id`, 可选 `receive_directory`, 可选 `conflict_policy`, 可选 `verification_code_confirmed`（`bool?`） | `Transfer` | 仅对处于 `waiting_acceptance` 的 `incoming` 传输有效；若本次入站传输携带需人工核对的短验证码（如 `quick_share` 的 `verification_code`），必须显式传入 `verification_code_confirmed = true` 方可接受（否则返回 `INVALID_ARGUMENT`）；校验空间、路径沙箱与目录写权限，固定 `receive_directory_applied` 与 `conflict_policy_applied`，通知对应协议适配器接受要约并迁移至 `transferring` |
-| `transfer.reject` | `transfer_id`, 可选 `reason` | `Transfer` | 仅对处于 `waiting_acceptance` 的 `incoming` 传输有效；通知对应协议适配器拒绝要约并迁移至 `rejected` |
+| `transfer.create_draft` | 可选 `items`（本地文件/目录源路径或内联 `text`/`link` 载荷，可标记 `is_clipboard_snapshot`）, 可选 `target_protocol`（`ProtocolKind?`）, 可选 `detach_on_disconnect`（`bool?`，默认 `false`） | `Transfer`（`state = draft`） | 创建暂存批次（用于桌面投放架、系统分享扩展或命令行逐步装配），尚未选定目标对端；可选记录预选的 `target_protocol` 以便界面预览能力约束。**路径、内联载荷与断连语义约束**：(1) 所有 `file` / `directory` 条目源路径**必须**由调用方在调用控制 API 前基于自身当前工作目录解析为规范绝对路径，严禁跨本地 IPC 传递相对路径（否则返回 `INVALID_ARGUMENT`）；(2) 支持内联 `text` / `link` 载荷（如 CLI 标准输入内容），调用方须在提交跨 IPC 请求前完成全部内容缓冲并确保为合法 UTF-8（非 UTF-8 二进制流须以 `INVALID_ARGUMENT` 拒绝）；(3) `detach_on_disconnect` 默认为 `false`；传入 `detach_on_disconnect = true` **仅允许**在主运行时 `owner_kind` 为 `desktop \| daemon` 时使用，若当前为 `cli_ephemeral` 则直接拒绝并返回 `RUNTIME_DETACH_UNSUPPORTED`；未提交且未通过 `preset_transfer_id` 绑定到已分离 `WebSession`（`detach_on_disconnect = true`）的 `draft` 在归属客户端会话断开或 `runtime.detach` 时一律自动取消清理，防止孤立草稿泄漏 |
+| `transfer.update_draft` | `transfer_id`, 可选 `add_items[]`, 可选 `remove_item_ids[]`, 可选 `target_protocol`（`ProtocolKind?`） | 更新后的 `Transfer` | 仅对处于 `draft` 状态的传输有效；增删条目、重算 `item_count` 与 `total_bytes`，并支持更新或清除 `target_protocol`（`add_items[]` 中所有 `file` / `directory` 源路径同样须由调用方预先解析为规范绝对路径，严禁跨本地 IPC 传递相对路径；内联 `text`/`link` 载荷须为已完整缓冲的合法 UTF-8，否则返回 `INVALID_ARGUMENT`） |
+| `transfer.submit_draft` | `transfer_id`, `target`（`{ peer_device_id }` 或 `{ web_session_id }`）, 可选 `protocol`（`ProtocolKind?`）, 可选 `preferred_channel`（`ChannelKind?`）, 可选 `verification_pin`（`string?`）, 可选 `detach_on_disconnect`（`bool?`，省略时继承草稿创建时设定，默认 `false`） | `Transfer`（`state = offering`） | 校验 `draft` 至少包含 1 个有效条目且源文件可读。**协议解析与预检**：(1) 当 `target` 为 `web_session_id` 时强制锁定 `protocol = omnidrop`（传入其他协议返回 `ADAPTER_CAPABILITY_UNSUPPORTED`）；当 `target` 为 `peer_device_id` 时按 `显式 protocol -> 草稿 target_protocol -> Device.preferred_protocol` 解析；(2) 校验目标适配器处于启用且具备出站能力（`send_and_receive \| send_only`）、对端存在该协议端点、所选 `preferred_channel` 与协议兼容，且全部条目满足 `ProtocolAdapterCapabilities`（如目录/文本/链接支持与 `max_single_item_bytes`），不满足时快速失败（`ADAPTER_UNSUPPORTED_ON_HOST`、`ADAPTER_DISABLED_BY_USER`、`ADAPTER_BLUETOOTH_REQUIRED`、`ADAPTER_WIFI_DIRECT_UNAVAILABLE`、`ADAPTER_CAPABILITY_UNSUPPORTED`、`ADAPTER_PROTOCOL_INCOMPATIBLE`）；(3) 若目标接收端启用 PIN 保护（如 `localsend`），未传或错误校验 `verification_pin` 返回 `ADAPTER_PIN_REQUIRED` / `ADAPTER_PIN_INVALID`；(4) **断连托管校验**：有效 `detach_on_disconnect`（显式传入值优先，否则继承草稿设定、默认 `false`）为 `true` 时仅允许在 `owner_kind` 为 `desktop \| daemon` 下提交，若当前为 `cli_ephemeral` 则拒绝并返回 `RUNTIME_DETACH_UNSUPPORTED`；为 `false` 时，若归属客户端断开连接或调用 `runtime.detach`，该传输无论处于 `offering \| waiting_acceptance \| transferring \| verifying` 均自动取消为 `cancelled`（`TRANSFER_CANCELLED_LOCAL`）；(5) 上述可恢复预检拒绝（`ADAPTER_*`、`STORAGE_ITEM_NOT_FOUND`、`RUNTIME_DETACH_UNSUPPORTED`）仅拒绝本次提交命令，**保持原传输处于 `draft` 状态不变**，便于客户端调整条目、切换协议或补填 `verification_pin` 后使用同一 `transfer_id` 重试；(6) 全部预检通过后锁定 `Transfer.protocol` 与 `Transfer.channel` 并发起要约，严禁静默切换协议 |
+| `transfer.create_and_send` | `target`（`{ peer_device_id }` 或 `{ web_session_id }`）, `items`（本地文件/目录源路径或内联 `text`/`link` 载荷，可标记 `is_clipboard_snapshot`）, 可选 `protocol`（`ProtocolKind?`）, 可选 `preferred_channel`（`ChannelKind?`）, 可选 `verification_pin`（`string?`）, 可选 `detach_on_disconnect`（`bool?`，默认 `false`） | `Transfer` | 一步创建 `outgoing` 传输并直接进入 `offering`；默认 `protocol` 取 `Device.preferred_protocol`（`web_session_id` 目标强制锁定 `omnidrop`）；校验源文件可读（否则 `STORAGE_ITEM_NOT_FOUND`）、目标未被拉黑，并执行与 `transfer.submit_draft` 完全一致的适配器状态、`ProtocolAdapterCapabilities` 与 PIN 预检（快速失败返回对应 `ADAPTER_*` 错误码，严禁静默切换协议）。**跨 IPC 路径、内联载荷与断连托管约束**：(1) 所有 `file` / `directory` 条目源路径**必须**由调用方在调用控制 API 前基于自身当前工作目录解析为规范绝对路径，严禁跨本地 IPC 传递相对路径（否则返回 `INVALID_ARGUMENT`）；(2) 支持内联 `text` / `link` 载荷（如 CLI 标准输入文本），调用方须在提交跨 IPC 请求前完整缓冲至 EOF 并校验为合法 UTF-8（非 UTF-8 二进制流须返回 `INVALID_ARGUMENT` 拒绝）；(3) `detach_on_disconnect` 默认为 `false`（前台客户端中断时显式调用 `transfer.cancel`；无论异常断连还是 `runtime.detach`，归属该会话且 `detach_on_disconnect == false` 的所有非终态传输均自动取消为 `cancelled` / `TRANSFER_CANCELLED_LOCAL` 并清理未提交暂存）；设为 `true` 时**仅允许**在 `owner_kind` 为 `desktop \| daemon` 的持久宿主下发起（否则返回 `RUNTIME_DETACH_UNSUPPORTED`），提交成功后即使发起客户端断开退出，传输仍由主运行时继续执行并对桌面端等其他附着客户端实时可见 |
+| `transfer.accept` | `transfer_id`, 可选 `receive_directory`, 可选 `conflict_policy`, 可选 `verification_code_confirmed`（`bool?`） | `Transfer` | 仅对处于 `waiting_acceptance` 的 `incoming` 传输有效；若传入 `receive_directory`，调用方**必须**在调用控制 API 前基于自身当前工作目录解析为规范绝对路径，严禁跨本地 IPC 传递相对路径（否则返回 `INVALID_ARGUMENT`）；若本次入站传输携带需人工核对的短验证码（如 `quick_share` 的 `verification_code`），必须显式传入 `verification_code_confirmed = true` 方可接受（否则返回 `INVALID_ARGUMENT`）；校验空间、路径沙箱与目录写权限，固定 `receive_directory_applied` 与 `conflict_policy_applied`，通知对应协议适配器接受要约并迁移至 `transferring`。**多客户端并发仲裁**：多个 `claims_incoming_ui == true` 的附着客户端同时决策同一要约时实行乐观单赢家锁定，首个有效调用胜出并广播 `transfer.state_changed` 通知其余客户端关闭提示，其余并发落败调用返回 `STALE_OPERATION_REJECTED` |
+| `transfer.reject` | `transfer_id`, 可选 `reason` | `Transfer` | 仅对处于 `waiting_acceptance` 的 `incoming` 传输有效；通知对应协议适配器拒绝要约并迁移至 `rejected`。在多客户端并发决策同一要约场景下同样遵守乐观单赢家锁定（落败并发调用返回 `STALE_OPERATION_REJECTED`） |
 | `transfer.cancel` | `transfer_id` | `Transfer` | 发送方或接收方中止未终结传输（`draft \| offering \| waiting_acceptance \| transferring \| verifying`），触发清理并迁移至 `cancelled`（对已 `cancelled` 幂等；若已完成原子提交并进入 `completed` 等其他终态则返回 `INVALID_STATE_TRANSITION`；若对端协议 `supports_cancel == false`，本地仍立即断开链路、清理未提交暂存并收敛为 `cancelled`） |
 | `transfer.get` | `transfer_id` | `Transfer`（含 `protocol`、处于 `waiting_acceptance` 时的内存瞬态 `verification_code?` 与完整 `TransferItem[]`） | 查询单次传输详情与各条目进度、`final_path`、`conflict_resolution`（`verification_code` 仅在活动 `waiting_acceptance` 期间返回，不落盘） |
 | `transfer.list` | 可选 `direction`, 可选 `states[]`, 可选 `limit`, 可选 `cursor` | `{ transfers: Transfer[], next_cursor }` | 分页列出活动及历史传输 |
@@ -85,7 +85,7 @@
 
 | 操作名 | 输入参数 | 返回内容 | 语义与前置条件 |
 | --- | --- | --- | --- |
-| `web_session.create` | `mode`（`WebSessionMode`）, 可选 `preset_transfer_id` 或 `items`（仅 `send_to_web` / `bidirectional` 允许预置待发项）, 可选 `preferred_channel`（`web_local \| web_relay`）, 可选 `max_transfers`, 可选 `ttl_seconds` | `WebSession`（含 `session_id`, `channel`, `access_url`, `qr_payload`, `pairing_code`, `expires_at`） | 强制锁定 `protocol == omnidrop`；当 `allow_web_sessions == false` 时拒绝（`TRANSFER_REJECTED_BY_POLICY`）。**入口模式**：(1) 当 `allow_encrypted_relay == false`、中继不可达或显式指定 `preferred_channel == web_local` 时，采用纯局域网模式（`access_url = https://<lan_host>:<port>/s/<session_token>#k=<session_secret>`）；(2) 当 `allow_encrypted_relay == true` 且未锁定 `web_local` 时，采用双路径入口（`access_url = https://omnidrop.dazzlabs.io/s/<rendezvous_token>#k=<session_secret>&pk=<host_key_fingerprint>&lan=<lan_hints>`，密钥与局域网提示均置于客户端独占 Fragment 中），浏览器优先探测 `web_local` 并在不可达时自动回退 `web_relay`，握手完成后锁定 `WebSession.channel` 并派发 `web_session.updated`；若显式指定 `preferred_channel == web_relay` 但 `allow_encrypted_relay == false` 返回 `RELAY_DISABLED_BY_POLICY`。**预置草稿生命周期**：指定 `preset_transfer_id`（须为 `item_count >= 1` 的 `draft`，且若设置了 `target_protocol` 必须为 `omnidrop`，否则返回 `ADAPTER_CAPABILITY_UNSUPPORTED`）时写入其 `web_session_id`，会话经 `web_session.approve_peer` 进入 `paired` 后自动以 `paired_guest_id`、`protocol = omnidrop` 与 `web_session.channel` 迁移至 `offering`；若会话在 `active` 阶段关闭或过期，解除 `web_session_id` 并保留原 `draft` 完好不丢弃。`session_secret_ref` 仅运行时内部持有 |
+| `web_session.create` | `mode`（`WebSessionMode`）, 可选 `preset_transfer_id` 或 `items`（仅 `send_to_web` / `bidirectional` 允许预置待发项）, 可选 `preferred_channel`（`web_local \| web_relay`）, 可选 `max_transfers`, 可选 `ttl_seconds`, 可选 `detach_on_disconnect`（`bool?`，默认 `false`） | `WebSession`（含 `session_id`, `channel`, `access_url`, `qr_payload`, `pairing_code`, `expires_at`） | 强制锁定 `protocol == omnidrop`；当 `allow_web_sessions == false` 时拒绝（`TRANSFER_REJECTED_BY_POLICY`）。**跨 IPC 路径与内联载荷约束**：若直接传入 `items`，所有 `file` / `directory` 条目源路径**必须**由调用方基于自身当前工作目录预先解析为规范绝对路径，严禁跨本地 IPC 传递相对路径，且内联 `text`/`link` 须为完整缓冲的合法 UTF-8（否则返回 `INVALID_ARGUMENT`）。**断连托管约束**：`detach_on_disconnect` 默认 `false`（归属客户端断开或 `runtime.detach` 时自动关闭该活动 `WebSession` 并取消其非终态传输）；设为 `true` **仅允许**在 `owner_kind` 为 `desktop \| daemon` 下调用（若当前为 `cli_ephemeral` 则返回 `RUNTIME_DETACH_UNSUPPORTED`），此时该 `WebSession` 以及任何与之绑定的 `preset_transfer_id` 草稿均在发起客户端 `runtime.detach` / 断开后继续由主运行时托管保留。**入口模式**：(1) 当 `allow_encrypted_relay == false`、中继不可达或显式指定 `preferred_channel == web_local` 时，采用纯局域网模式（`access_url = https://<lan_host>:<port>/s/<session_token>#k=<session_secret>`）；(2) 当 `allow_encrypted_relay == true` 且未锁定 `web_local` 时，采用双路径入口（`access_url = https://omnidrop.dazzlabs.io/s/<rendezvous_token>#k=<session_secret>&pk=<host_key_fingerprint>&lan=<lan_hints>`，密钥与局域网提示均置于客户端独占 Fragment 中），浏览器优先探测 `web_local` 并在不可达时自动回退 `web_relay`，握手完成后锁定 `WebSession.channel` 并派发 `web_session.updated`；若显式指定 `preferred_channel == web_relay` 但 `allow_encrypted_relay == false` 返回 `RELAY_DISABLED_BY_POLICY`。**预置草稿生命周期**：指定 `preset_transfer_id`（须为 `item_count >= 1` 的 `draft`，且若设置了 `target_protocol` 必须为 `omnidrop`，否则返回 `ADAPTER_CAPABILITY_UNSUPPORTED`）时写入其 `web_session_id`，会话经 `web_session.approve_peer` 进入 `paired` 后自动以 `paired_guest_id`、`protocol = omnidrop` 与 `web_session.channel` 迁移至 `offering`；若会话在 `active` 阶段关闭或过期，解除 `web_session_id` 并保留原 `draft` 完好不丢弃（其中由已断开客户端创建的分离预置草稿归主运行时管理）。`session_secret_ref` 仅运行时内部持有 |
 | `web_session.approve_peer` | `session_id`, `pending_peer_id` | `WebSession` | 批准待接入的浏览器端点，绑定 `paired_guest_id` 并将状态从 `active` 推进至 `paired`；防过期锚点校验 `pending_peer_id` |
 | `web_session.reject_peer` | `session_id`, `pending_peer_id` | `WebSession` | 拒绝待接入浏览器端点并断开该连接 |
 | `web_session.close` | `session_id` | `WebSession` | 立即关闭会话（进入 `closed`），吊销一次性令牌并中止该会话上未完成的传输（幂等） |
@@ -97,6 +97,15 @@
 | --- | --- | --- | --- |
 | `events.subscribe` | 可选 `epoch`, 可选 `last_seq` | `{ subscription_id, epoch, baseline_seq }` | 建立实时事件流订阅（`epoch` 等于当前 `LocalIdentity.runtime_epoch`）；若未提供 `epoch`、`epoch` 与当前运行时不匹配或 `last_seq` 已超出回放窗口，首条事件必为 `runtime.snapshot` |
 | `events.unsubscribe` | `subscription_id` | `{ unsubscribed: true }` | 取消订阅并释放服务端事件队列 |
+
+### 2.8 运行时实例与客户端附着（Runtime Instance & Client Attachment）
+
+| 操作名 | 输入参数 | 返回内容 | 语义与前置条件 |
+| --- | --- | --- | --- |
+| `runtime.info` | 无 | `RuntimeInstanceInfo`（含 `epoch`, `owner_kind`, `pid`, `started_at`, `attached_clients`, `ipc_endpoint`） | 返回当前单实例本地运行时的活跃元数据快照，用于探测当前宿主角色（`desktop \| daemon \| cli_ephemeral`）、启动纪元与附着客户端数量。若本机 IPC 控制端点不可达或未响应，客户端按 `RUNTIME_IPC_UNAVAILABLE` 处理 |
+| `runtime.attach` | `client_kind`（`ClientKind`：`desktop \| mobile \| cli`）, `claims_incoming_ui`（布尔值） | `{ client_session_id, runtime: RuntimeInstanceInfo }` | 在通过本地 IPC 握手及每纪元随机 IPC 认证令牌校验（见 6.6 节）后注册附着客户端会话，递增 `attached_clients` 并返回唯一 `client_session_id` 与当前 `RuntimeInstanceInfo`。`claims_incoming_ui` 声明该会话是否参与 `waiting_acceptance` 入站要约人工决策提示：桌面端恒为 `true`；CLI 仅在显式 `omnidrop receive` 以及未传 `--detach` 的前台入站 `omnidrop web create`（`mode` 为 `receive_from_web \| bidirectional`）存活期间传 `true`，其余所有 CLI 命令一律传 `false`。若主运行时宿主正在执行关闭排空，拒绝附着并返回 `RUNTIME_OWNER_SHUTTING_DOWN`。客户端本地 IPC 连接异常断开时，运行时自动注销其事件流订阅、回收 `client_session_id`，并将归属该会话且 `detach_on_disconnect == false` 的全部非终态 `Transfer`（含 `draft \| offering \| waiting_acceptance \| transferring \| verifying`）及活动 `WebSession` 自动取消/关闭（`TRANSFER_CANCELLED_LOCAL` / `closed`）并清理未提交暂存，同时清理任何未绑定至已分离 `WebSession` 的未提交 `draft` |
+| `runtime.detach` | `client_session_id` | `{ ok: true }` | 显式注销指定客户端会话、递减 `attached_clients` 并释放其关联事件订阅（对已注销会话幂等）。不停止主运行时宿主（如 `desktop` 或 `daemon`）；由该会话创建/提交且 `detach_on_disconnect == true` 的在途 `Transfer` 与活动 `WebSession`（含绑定至该已分离 `WebSession` 的 `preset_transfer_id` 草稿）继续由主运行时托管执行；归属该会话且 `detach_on_disconnect == false` 的全部非终态 `Transfer` 与活动 `WebSession`，以及任何未绑定至已分离 `WebSession` 的未提交 `draft`，均自动取消/关闭并清理未提交暂存 |
+| `runtime.shutdown` | 可选 `force`（`bool?`，默认 `false`） | `{ shutting_down: true }` | 请求有序停机并释放 `runtime.lock`。**严格限定于 `owner_kind == daemon`**；对 `desktop` 或 `cli_ephemeral` 调用一律拒绝并返回 `INVALID_STATE_TRANSITION`。当 `force == false` 且当前存在任意非终态 `Transfer` 或活动 `WebSession`（`active \| paired`）时，拒绝停机并返回 `INVALID_STATE_TRANSITION`（错误 `details` 包含当前活动传输数与活动网页会话数）；当 `force == true` 或当前空闲时，立即触发宿主关闭排空流程：向所有活跃事件订阅者广播 `runtime.error`（`error_code = RUNTIME_OWNER_SHUTTING_DOWN`、`recoverable = true`），拒绝新的写入型控制命令与 `runtime.attach`（`RUNTIME_OWNER_SHUTTING_DOWN`），有序取消全部非终态传输（`TRANSFER_CANCELLED_LOCAL`）并清理未提交暂存（保留已原子提交条目），关闭全部活动 `WebSession`（`closed`），断开全部附着客户端，刷盘并释放 `runtime.lock` 后退出守护进程 |
 
 ---
 
@@ -135,7 +144,7 @@
 | `transfer.completed` | 全部条目校验通过并原子落盘提交 | `transfer_id`, `direction`, `protocol`（`ProtocolKind`）, `items[]`（含 `final_path`, `conflict_resolution`, `inline_text`） |
 | `web_session.updated` | `WebSession` 状态变更、浏览器握手锁定实际通道（含 `web_local -> web_relay` 回退）或有新浏览器待批准接入 | `web_session`（含已锁定的 `channel`）, 可选 `pending_peer`（`pending_peer_id`, `paired_guest_label`, `remote_hint`） |
 | `runtime.warning` | 非致命运行告警（如广播受限、自动回退中继、无线能力降级、空间偏低） | `code`, `message`, `details` |
-| `runtime.error` | 运行时级异常（如端口监听失败、中继不可达） | `error_code`, `recoverable`, `message`, `details` |
+| `runtime.error` | 运行时级异常（如端口监听失败、中继不可达）或主运行时宿主进入关闭排空（`desktop` 退出、`daemon` 执行 `runtime.shutdown` 或 `cli_ephemeral` 命令结束交接，此时必发 `error_code = RUNTIME_OWNER_SHUTTING_DOWN`、`recoverable = true`） | `error_code`, `recoverable`, `message`, `details` |
 
 ### 3.3 排序、进度合并与背压规则
 
@@ -343,7 +352,7 @@ sequenceDiagram
 | `INVALID_STATE_TRANSITION` | 否 | 当前实体状态不允许执行所请求操作 |
 | `TRANSFER_NOT_FOUND` | 否 | 指定的 `transfer_id` 不存在 |
 | `WEB_SESSION_NOT_FOUND` | 否 | 指定的 `session_id` 不存在 |
-| `STALE_OPERATION_REJECTED` | 否 | 携带的状态锚点（如 `pairing_id`、`pending_peer_id` 或预期指纹）已过期或失配 |
+| `STALE_OPERATION_REJECTED` | 否 | 携带的状态锚点（如 `pairing_id`、`pending_peer_id` 或预期指纹）已过期或失配，或多客户端并发审批同一 `waiting_acceptance` 入站要约时操作落败 |
 | `RUNTIME_INTERRUPTED` | 是 | 本地运行时异常退出或重启导致未终结的在途传输被恢复流程收敛为 `failed` |
 | `INTERNAL_ERROR` | 否 | 未分类的本地运行时内部错误 |
 
@@ -359,6 +368,15 @@ sequenceDiagram
 | `ADAPTER_PROTOCOL_INCOMPATIBLE` | 否 | 对端端点协议版本不兼容、握手载荷不符合目标 `ProtocolKind` 或未暴露对应协议端点 |
 | `ADAPTER_PIN_REQUIRED` | 否 | 目标接收端启用了 PIN 保护（如 `localsend`），但发起请求未提供 `verification_pin` |
 | `ADAPTER_PIN_INVALID` | 否 | 提供的 `verification_pin` 校验未通过或已被接收端拒绝 |
+
+### 5.13 单实例运行时与本地 IPC（Runtime & Local IPC）
+
+| 错误码 | 可重试 | 说明 |
+| --- | --- | --- |
+| `RUNTIME_LOCK_BUSY` | 是 | 单实例运行锁（`runtime.lock`）已被另一活跃或交接中的本地运行时进程持有，当前进程无法以独占模式启动（应附着至活跃本地 IPC 端点或短暂重试） |
+| `RUNTIME_IPC_UNAVAILABLE` | 是 | 本机 IPC 控制端点不可达、连接异常断开或认证通道不可用 |
+| `RUNTIME_DETACH_UNSUPPORTED` | 否 | 当前运行时处于 `RuntimeOwnerKind = cli_ephemeral` 独立临时模式，不支持 `detach_on_disconnect = true` 后台托管传输（需运行在 `desktop` 或 `daemon` 持久宿主下） |
+| `RUNTIME_OWNER_SHUTTING_DOWN` | 是 | 当前主运行时宿主正在执行退出排空（draining），拒绝新的写入型控制命令与 `runtime.attach` 请求 |
 
 ---
 
@@ -406,6 +424,13 @@ sequenceDiagram
 - **第三方强制人工确认边界**：所有 `protocol != omnidrop` 入站要约绝不自动接收、绝不写入或升级 `TrustRecord`；
 - **全阶段超时守卫**：握手、要约确认、活跃数据流及中继房间均配置硬性超时，避免半开连接长期占满资源。
 
+### 6.6 本地 IPC 与单实例运行时隔离基线
+
+- **严格本机独占传输**：本地运行时控制面仅允许通过本机独占进程间通信通道（操作系统本机套接字或本机命名管道，严禁监听或绑定任何网络接口及 TCP/UDP 端口）对外提供服务，防止局域网或外部网络访问本地控制 API。
+- **操作系统同用户访问控制**：独占运行锁文件（`runtime.lock`）、本地 IPC 端点、实例元数据与认证令牌状态文件必须存放于当前操作系统用户私有的运行时目录中，强制应用仅限当前系统用户可读写/可连接的最小权限与同用户访问控制（ACL），严禁设置为全局可读（world-readable）或允许其他系统用户接入。
+- **每纪元随机 IPC 认证令牌**：主运行时每次启动并刷新 `epoch` 时，必须生成高熵随机的每纪元 IPC 认证令牌并仅保存于上述用户私有运行时状态文件中（严禁写入日志、崩溃报告、事件载荷或公开命令行参数）。附着客户端在建立本地 IPC 握手及调用 `runtime.attach` 前必须出示并校验该令牌；令牌缺失、失配或所属纪元过期时立即断开连接并拒绝一切控制 API 请求。
+- **跨进程路径规范化与独占恢复隔离**：跨本地 IPC 提交的全部路径参数——包括 `transfer.create_draft` / `transfer.update_draft` / `transfer.create_and_send` / `web_session.create` 中的发送端 `file` / `directory` 源路径，以及 `settings.update` / `transfer.accept` 中的 `receive_directory`——均必须由调用方按自身工作目录预先规范化为绝对路径，主运行时对任何相对路径参数一律返回 `INVALID_ARGUMENT`；本地持久化文件写入、暂存区操作与启动崩溃恢复（`RUNTIME_INTERRUPTED` 收敛）严格由唯一持有独占 `runtime.lock` 的主运行时执行，附着客户端严禁绕过控制 API 直接触碰持久化存储或暂存目录。
+
 ---
 
 ## 7. 设计取舍（Why Not）
@@ -420,6 +445,8 @@ sequenceDiagram
   公共局域网或近场环境中任何兼容第三方协议的恶意发送方都可能伪造越界文件名或制造半成品垃圾文件。强制全部适配器复用同一路径校验、符号链接封闭、空间预检与原子暂存提交管线，可确保引入多协议互操作不会扩大本地文件系统攻击面。
 - **为什么对恶意相对路径直接整批拒绝而非静默清洗 `..`？**  
   静默剥离越界路径段会掩盖发送端异常或篡改行为，并可能导致文件落盘到用户未预期的扁平位置。直接返回 `PATH_TRAVERSAL_REJECTED` 并中止要约符合防御性安全原则。
+- **为什么要求调用方在跨本地 IPC 提交前自行将相对路径解析为规范绝对路径？**  
+  附着模式下的命令行客户端与常驻主运行时（桌面端或无头守护进程）拥有相互独立的工作目录，若直接跨 IPC 传递相对路径会解析到错误目录甚至引发误发送。强制由调用方按自身工作目录规范化为绝对路径，可在协议边界彻底消除跨进程上下文歧义。
 
 ---
 
