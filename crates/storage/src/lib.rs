@@ -1172,4 +1172,96 @@ mod tests {
         lock.release(3).unwrap();
         assert_eq!(lock.current_owner().unwrap(), None);
     }
+
+    #[test]
+    fn staging_ensure_receive_directory_auto_creates_and_enforces_security() {
+        let tmp = tempdir().unwrap();
+
+        // 1. Deeply nested non-existent receive_directory is auto-created by
+        //    `ensure_receive_directory_writable`, `prepare_part_file`, and `commit_atomic`.
+        let missing_dir = tmp.path().join("auto").join("nested").join("OmniDrop");
+        assert!(!missing_dir.exists());
+        let staging = StagingPaths::new(&missing_dir).unwrap();
+        let canonical = staging.ensure_receive_directory_writable().unwrap();
+        assert!(missing_dir.is_dir());
+        assert_eq!(canonical, fs::canonicalize(&missing_dir).unwrap());
+
+        // Removing the directory again: `prepare_part_file` + `commit_atomic` recreate it cleanly.
+        fs::remove_dir_all(&missing_dir).unwrap();
+        assert!(!missing_dir.exists());
+        let part = staging.prepare_part_file("tr-auto", "item-1").unwrap();
+        fs::write(&part, b"auto-created payload").unwrap();
+        let committed = StagingPaths::commit_atomic(
+            &part,
+            &missing_dir,
+            "folder/file.txt",
+            ConflictPolicy::AutoRename,
+        )
+        .unwrap();
+        assert_eq!(fs::read(&committed).unwrap(), b"auto-created payload");
+
+        // 2. Existing regular file at receive_directory is rejected with StoragePathNotWritable.
+        let file_as_dir = tmp.path().join("not-a-dir");
+        fs::write(&file_as_dir, b"file").unwrap();
+        let file_staging = StagingPaths::new(&file_as_dir).unwrap();
+        assert_eq!(
+            file_staging.ensure_receive_directory().unwrap_err().code,
+            ErrorCode::StoragePathNotWritable
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+
+            // 3. Symlink receive_directory is rejected with PathSymlinkRejected.
+            let real_dir = tmp.path().join("real-dir");
+            fs::create_dir_all(&real_dir).unwrap();
+            let sym_dir = tmp.path().join("sym-dir");
+            symlink(&real_dir, &sym_dir).unwrap();
+            let sym_staging = StagingPaths::new(&sym_dir).unwrap();
+            assert_eq!(
+                sym_staging.ensure_receive_directory().unwrap_err().code,
+                ErrorCode::PathSymlinkRejected
+            );
+            assert_eq!(
+                sym_staging
+                    .ensure_receive_directory_writable()
+                    .unwrap_err()
+                    .code,
+                ErrorCode::PathSymlinkRejected
+            );
+            assert_eq!(
+                sym_staging
+                    .prepare_part_file("tr-sym", "item-1")
+                    .unwrap_err()
+                    .code,
+                ErrorCode::PathSymlinkRejected
+            );
+
+            // 4. Read-only directory fails writability probe with StoragePathNotWritable
+            //    (skipped when running as root since UID 0 bypasses DAC mode bits).
+            let ro_dir = tmp.path().join("readonly-dir");
+            fs::create_dir_all(&ro_dir).unwrap();
+            fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
+            let ro_staging = StagingPaths::new(&ro_dir).unwrap();
+            let probe_res = ro_staging.ensure_receive_directory_writable();
+            let is_root = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(ro_dir.join(".root-check"))
+                .map(|f| {
+                    drop(f);
+                    let _ = fs::remove_file(ro_dir.join(".root-check"));
+                    true
+                })
+                .unwrap_or(false);
+            fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755)).unwrap();
+            if !is_root {
+                assert_eq!(
+                    probe_res.unwrap_err().code,
+                    ErrorCode::StoragePathNotWritable
+                );
+            }
+        }
+    }
 }

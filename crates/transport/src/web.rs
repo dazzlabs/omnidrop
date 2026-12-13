@@ -3,6 +3,53 @@
 
 use async_trait::async_trait;
 use omnidrop_core::{ChannelKind, CoreError, CoreResult, ErrorCode, WebSession, WebSessionMode};
+use omnidrop_protocol::sha256_hex;
+
+use crate::ipc::constant_time_eq;
+
+/// Domain separation prefix used when computing clientless `WebSession` guest proofs.
+pub const WEB_GUEST_PROOF_DOMAIN: &str = "omnidrop-web-v1";
+
+/// Computes the cryptographic guest proof for a clientless `WebSession` join handshake:
+/// `sha256_hex("omnidrop-web-v1:<session_token>:<guest_nonce>:<session_secret>")`.
+///
+/// Because the browser reads `session_secret` exclusively from the client-only URL
+/// fragment (`#k=<session_secret>`), the raw secret is never transmitted in URL query
+/// parameters, request headers, or server logs.
+pub fn compute_web_guest_proof(
+    session_token: &str,
+    session_secret: &str,
+    guest_nonce: &str,
+) -> String {
+    let preimage =
+        format!("{WEB_GUEST_PROOF_DOMAIN}:{session_token}:{guest_nonce}:{session_secret}");
+    sha256_hex(preimage.as_bytes())
+}
+
+/// Verifies a guest-supplied SHA-256 hex proof against the expected `session_secret`
+/// using constant-time byte comparison (`crate::constant_time_eq`).
+///
+/// Rejects empty parameters and non-64-hex-character proofs.
+pub fn verify_web_guest_proof(
+    session_token: &str,
+    session_secret: &str,
+    guest_nonce: &str,
+    provided_proof: &str,
+) -> bool {
+    if session_token.is_empty()
+        || session_secret.is_empty()
+        || guest_nonce.is_empty()
+        || provided_proof.is_empty()
+    {
+        return false;
+    }
+    let normalized = provided_proof.trim().to_ascii_lowercase();
+    if normalized.len() != 64 || !normalized.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    let expected = compute_web_guest_proof(session_token, session_secret, guest_nonce);
+    constant_time_eq(expected.as_bytes(), normalized.as_bytes())
+}
 
 /// Resolves the initial `WebSession` channel based on policy and caller preference
 /// (`specs/transport.md` §5.2 & `specs/protocol.md` §2.6).

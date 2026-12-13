@@ -11,7 +11,9 @@ use omnidrop_core::{
     CoreResult, ErrorCode,
 };
 
-use crate::paths::{set_dir_permissions_0700, set_file_permissions_0600};
+use crate::paths::{
+    generate_random_token_hex, set_dir_permissions_0700, set_file_permissions_0600,
+};
 
 /// Hidden directory name created inside `receive_directory` so staged `.part`
 /// files live on the same volume as final commit targets.
@@ -91,6 +93,48 @@ impl StagingPaths {
         Ok(path)
     }
 
+    /// Ensures `receive_directory` exists (creating missing parent directories
+    /// via `std::fs::create_dir_all`), rejects symlinks with
+    /// [`ErrorCode::PathSymlinkRejected`] and non-directories or permission
+    /// failures with [`ErrorCode::StoragePathNotWritable`], and returns its
+    /// canonicalized absolute path.
+    pub fn ensure_receive_directory(&self) -> CoreResult<PathBuf> {
+        ensure_receive_dir(&self.receive_directory)
+    }
+
+    /// Ensures `receive_directory` exists and is writable by performing a
+    /// temporary probe file creation/removal check inside the canonicalized
+    /// directory.
+    ///
+    /// Rejects symlinks with [`ErrorCode::PathSymlinkRejected`] and
+    /// non-directory or unwritable paths with [`ErrorCode::StoragePathNotWritable`].
+    pub fn ensure_receive_directory_writable(&self) -> CoreResult<PathBuf> {
+        let canonical = self.ensure_receive_directory()?;
+        let suffix = &generate_random_token_hex()[..16];
+        let probe_path = canonical.join(format!(
+            ".omnidrop-write-probe-{}-{suffix}",
+            std::process::id()
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe_path)
+        {
+            Ok(file) => {
+                drop(file);
+                let _ = fs::remove_file(&probe_path);
+                Ok(canonical)
+            }
+            Err(err) => Err(CoreError::new(
+                ErrorCode::StoragePathNotWritable,
+                format!(
+                    "receive_directory '{}' is not writable: {err}",
+                    self.receive_directory.display()
+                ),
+            )),
+        }
+    }
+
     /// Creates `<receive_directory>/.omnidrop-staging/<transfer_id>/` (`0700` on Unix)
     /// and opens `<item_id>.part` (`0600` on Unix) for writing.
     pub fn prepare_part_file_handle(
@@ -98,7 +142,7 @@ impl StagingPaths {
         transfer_id: &str,
         item_id: &str,
     ) -> CoreResult<(PathBuf, File)> {
-        let canonical_root = canonicalize_receive_dir(&self.receive_directory)?;
+        let canonical_root = self.ensure_receive_directory()?;
 
         let staging_root = self.staging_root();
         ensure_confined_private_dir(&staging_root, &canonical_root)?;
@@ -363,7 +407,7 @@ pub fn commit_atomic_with_resolution(
         ));
     }
 
-    let canonical_root = canonicalize_receive_dir(receive_dir)?;
+    let canonical_root = ensure_receive_dir(receive_dir)?;
     let normalized = sanitize_relative_path(sanitized_rel_path)?;
 
     // Verify staged part file exists and is a regular file (never a symlink).
@@ -550,30 +594,89 @@ pub fn commit_atomic_with_resolution(
     })
 }
 
-fn canonicalize_receive_dir(receive_dir: &Path) -> CoreResult<PathBuf> {
-    let meta = fs::metadata(receive_dir).map_err(|err| {
-        CoreError::new(
-            ErrorCode::StoragePathNotWritable,
-            format!(
-                "receive directory '{}' is missing or inaccessible: {err}",
-                receive_dir.display()
-            ),
-        )
-    })?;
-    if !meta.is_dir() {
+fn ensure_receive_dir(receive_dir: &Path) -> CoreResult<PathBuf> {
+    if !receive_dir.is_absolute() {
         return Err(CoreError::new(
-            ErrorCode::StoragePathNotWritable,
-            format!(
-                "receive directory '{}' is not a directory",
-                receive_dir.display()
-            ),
+            ErrorCode::InvalidArgument,
+            "receive_directory must be an absolute path",
         ));
     }
+
+    match fs::symlink_metadata(receive_dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(CoreError::new(
+                    ErrorCode::PathSymlinkRejected,
+                    format!(
+                        "receive_directory '{}' must not be a symlink",
+                        receive_dir.display()
+                    ),
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(CoreError::new(
+                    ErrorCode::StoragePathNotWritable,
+                    format!(
+                        "receive_directory '{}' exists and is not a directory",
+                        receive_dir.display()
+                    ),
+                ));
+            }
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            fs::create_dir_all(receive_dir).map_err(|create_err| {
+                CoreError::new(
+                    ErrorCode::StoragePathNotWritable,
+                    format!(
+                        "failed to create receive_directory '{}': {create_err}",
+                        receive_dir.display()
+                    ),
+                )
+            })?;
+            let meta = fs::symlink_metadata(receive_dir).map_err(|meta_err| {
+                CoreError::new(
+                    ErrorCode::StoragePathNotWritable,
+                    format!(
+                        "receive_directory '{}' is not accessible after creation: {meta_err}",
+                        receive_dir.display()
+                    ),
+                )
+            })?;
+            if meta.file_type().is_symlink() {
+                return Err(CoreError::new(
+                    ErrorCode::PathSymlinkRejected,
+                    format!(
+                        "receive_directory '{}' must not be a symlink",
+                        receive_dir.display()
+                    ),
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(CoreError::new(
+                    ErrorCode::StoragePathNotWritable,
+                    format!(
+                        "receive_directory '{}' is not a directory",
+                        receive_dir.display()
+                    ),
+                ));
+            }
+        }
+        Err(err) => {
+            return Err(CoreError::new(
+                ErrorCode::StoragePathNotWritable,
+                format!(
+                    "receive_directory '{}' is not accessible: {err}",
+                    receive_dir.display()
+                ),
+            ));
+        }
+    }
+
     fs::canonicalize(receive_dir).map_err(|err| {
         CoreError::new(
             ErrorCode::StoragePathNotWritable,
             format!(
-                "failed to canonicalize receive directory '{}': {err}",
+                "failed to canonicalize receive_directory '{}': {err}",
                 receive_dir.display()
             ),
         )

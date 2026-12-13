@@ -8,6 +8,7 @@ pub mod ipc_local;
 pub mod lan;
 pub mod mdns;
 pub mod web;
+pub mod web_local;
 
 pub use channel::{
     ChannelTransport, RelayConfig, DEFAULT_RELAY_HOST, DEFAULT_RELAY_IDLE_TIMEOUT_SECONDS,
@@ -26,7 +27,16 @@ pub use lan::{
     TransferProgressTick, DEFAULT_LAN_HANDSHAKE_TIMEOUT,
 };
 pub use mdns::{DiscoveredLanPeer, LanAdvertiseInfo, MdnsDiscoveryEvent, MdnsLanDiscovery};
-pub use web::{resolve_web_session_channel, WebSessionHost};
+pub use web::{
+    compute_web_guest_proof, resolve_web_session_channel, verify_web_guest_proof, WebSessionHost,
+    WEB_GUEST_PROOF_DOMAIN,
+};
+pub use web_local::{
+    map_core_error_to_http_status, render_web_guest_html, WebDownloadSource,
+    WebGuestDownloadPayload, WebGuestEvent, WebGuestJoinRequest, WebGuestJoinResponse,
+    WebGuestOfferItem, WebGuestOfferRequest, WebGuestSessionMeta, WebGuestTransferItemView,
+    WebGuestTransferSummary, WebLocalHandler, WebLocalServer, WebUploadBody,
+};
 
 #[cfg(test)]
 mod tests {
