@@ -725,6 +725,14 @@ pub struct PairCreateArgs {
     /// Suppress terminal QR rendering on stderr.
     #[arg(long)]
     pub no_qr: bool,
+
+    /// Return invitation details immediately without waiting for a peer (persistent host only).
+    #[arg(long, conflicts_with = "yes")]
+    pub no_wait: bool,
+
+    /// Automatically confirm an incoming pairing request in foreground mode.
+    #[arg(short = 'y', long, conflicts_with = "no_wait")]
+    pub yes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
@@ -734,8 +742,12 @@ pub struct PairJoinArgs {
     pub target: String,
 
     /// Return pending pairing details immediately for two-step confirmation (persistent host only).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "yes")]
     pub no_wait: bool,
+
+    /// Automatically confirm the pairing after handshake without interactive prompting.
+    #[arg(short = 'y', long, conflicts_with = "no_wait")]
+    pub yes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
@@ -746,7 +758,7 @@ pub struct PairConfirmArgs {
 
     /// Expected peer public key fingerprint anchor.
     #[arg(long, value_name = "FINGERPRINT")]
-    pub fingerprint: String,
+    pub fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]

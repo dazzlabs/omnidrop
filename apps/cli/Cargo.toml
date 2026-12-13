@@ -10,9 +10,13 @@ path = "src/main.rs"
 [dependencies]
 omnidrop-core = { path = "../../crates/core" }
 omnidrop-protocol = { path = "../../crates/protocol" }
+omnidrop-storage = { path = "../../crates/storage" }
 omnidrop-transport = { path = "../../crates/transport" }
 omnidrop-engine = { path = "../../crates/engine" }
 clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
