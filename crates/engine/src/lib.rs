@@ -11,7 +11,7 @@ pub mod hosted;
 pub(crate) mod lan_flow;
 
 pub use events::{EventBus, SubscriptionRegistration};
-pub use hosted::{connect_hosted_ipc, HostedRuntime};
+pub use hosted::{connect_hosted_ipc, HostedRuntime, HostedRuntimeOptions};
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

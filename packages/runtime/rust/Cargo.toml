@@ -9,11 +9,20 @@ crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
 omnidrop-core = { path = "../../../crates/core" }
+omnidrop-protocol = { path = "../../../crates/protocol" }
+omnidrop-storage = { path = "../../../crates/storage" }
+omnidrop-transport = { path = "../../../crates/transport" }
 omnidrop-engine = { path = "../../../crates/engine" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 uniffi = { workspace = true, features = ["cli", "tokio"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [build-dependencies]
 uniffi = { workspace = true, features = ["build"] }

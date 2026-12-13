@@ -15,7 +15,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use omnidrop_adapters::{AdapterRegistry, DiscoveredEndpoint};
 use omnidrop_core::{
-    ClientKind, CoreError, CoreResult, Device, ErrorCode, LocalIdentity,
+    ClientKind, CoreError, CoreResult, Device, DeviceKind, ErrorCode, LocalIdentity,
     ProtocolAdapterCapabilities, ProtocolAdapterConfig, ProtocolKind, ReceiveSettings,
     RuntimeInstanceInfo, RuntimeOwnerKind, TransferState,
 };
@@ -38,10 +38,7 @@ use uuid::Uuid;
 
 use crate::events::EventBus;
 use crate::lan_flow::{self, LivePairingSession, PendingIncomingOffer, PendingPairingInvitation};
-use crate::{
-    current_timestamp_ms, default_device_kind, default_display_name, default_receive_directory,
-    ClientSession,
-};
+use crate::{current_timestamp_ms, default_display_name, default_receive_directory, ClientSession};
 
 /// Internal session identifier used by direct in-process `dispatch_local` calls.
 pub(crate) const LOCAL_DISPATCH_SESSION_ID: &str = "__local_host__";
@@ -341,7 +338,33 @@ impl LocalIpcHandler for EngineIpcHandler {
     }
 }
 
+/// Configuration options for starting a [`HostedRuntime`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostedRuntimeOptions {
+    /// Whether to bind the local-only IPC server and write `ipc.token` / `runtime.json`.
+    ///
+    /// Set to `false` on mobile targets where external CLI attachment is unused
+    /// and app container paths can exceed Darwin's 104-byte Unix `sun_path` limit.
+    pub bind_ipc: bool,
+    /// Optional initial receive directory used when initializing `ReceiveSettings`
+    /// for the first time (falls back to the platform default when `None`).
+    pub default_receive_dir: Option<PathBuf>,
+    /// Device form factor recorded when creating a new `LocalIdentity`.
+    pub device_kind: DeviceKind,
+}
+
+impl Default for HostedRuntimeOptions {
+    fn default() -> Self {
+        Self {
+            bind_ipc: true,
+            default_receive_dir: None,
+            device_kind: DeviceKind::Desktop,
+        }
+    }
+}
+
 struct HostedResources {
+    bind_ipc: bool,
     ipc_server: Option<LocalIpcTransportServer>,
     lan_accept_task: Option<JoinHandle<()>>,
     mdns_event_task: Option<JoinHandle<()>>,
@@ -367,16 +390,45 @@ impl fmt::Debug for HostedRuntime {
 
 impl HostedRuntime {
     /// Starts a persistent, lock-owning, local-IPC-serving OmniDrop runtime
-    /// rooted in `layout` for `owner_kind` using default host-adaptive adapters.
+    /// rooted in `layout` for `owner_kind` using default options and host-adaptive adapters.
     pub async fn start(layout: DataDirLayout, owner_kind: RuntimeOwnerKind) -> CoreResult<Self> {
-        Self::start_with_adapters(layout, owner_kind, AdapterRegistry::new()).await
+        Self::start_with_options(layout, owner_kind, HostedRuntimeOptions::default()).await
     }
 
-    /// Starts a [`HostedRuntime`] with an explicitly configured [`AdapterRegistry`].
+    /// Starts a [`HostedRuntime`] with explicit [`HostedRuntimeOptions`] and
+    /// default host-adaptive adapters.
+    pub async fn start_with_options(
+        layout: DataDirLayout,
+        owner_kind: RuntimeOwnerKind,
+        options: HostedRuntimeOptions,
+    ) -> CoreResult<Self> {
+        Self::start_with_adapters_and_options(layout, owner_kind, AdapterRegistry::new(), options)
+            .await
+    }
+
+    /// Starts a [`HostedRuntime`] with an explicitly configured [`AdapterRegistry`]
+    /// and default [`HostedRuntimeOptions`].
     pub async fn start_with_adapters(
         layout: DataDirLayout,
         owner_kind: RuntimeOwnerKind,
+        adapters: AdapterRegistry,
+    ) -> CoreResult<Self> {
+        Self::start_with_adapters_and_options(
+            layout,
+            owner_kind,
+            adapters,
+            HostedRuntimeOptions::default(),
+        )
+        .await
+    }
+
+    /// Starts a [`HostedRuntime`] with an explicitly configured [`AdapterRegistry`]
+    /// and [`HostedRuntimeOptions`].
+    pub async fn start_with_adapters_and_options(
+        layout: DataDirLayout,
+        owner_kind: RuntimeOwnerKind,
         mut adapters: AdapterRegistry,
+        options: HostedRuntimeOptions,
     ) -> CoreResult<Self> {
         // 1. Ensure per-user private data directory (`0700` on Unix).
         layout.ensure_private_dir()?;
@@ -384,7 +436,11 @@ impl HostedRuntime {
         let now = current_timestamp_ms();
         let pid = std::process::id();
         let ipc_socket_path = layout.ipc_socket_path();
-        let ipc_endpoint = ipc_socket_path.display().to_string();
+        let ipc_endpoint = if options.bind_ipc {
+            ipc_socket_path.display().to_string()
+        } else {
+            String::new()
+        };
 
         // 2. Acquire exclusive OS advisory `runtime.lock` FIRST before touching
         //    `db.sqlite3`, credentials, staging, or IPC files.
@@ -406,8 +462,16 @@ impl HostedRuntime {
         //    sync pin_configured & AdapterRegistry, and GC orphan staging directories.
         let credentials = PrivateFileCredentialStore::in_data_dir(&layout);
 
-        let (identity, keypair) = load_or_create_identity(&store, &credentials, epoch, now).await?;
-        let settings = load_or_create_settings(&store, &credentials, &mut adapters, now).await?;
+        let (identity, keypair) =
+            load_or_create_identity(&store, &credentials, epoch, now, options.device_kind).await?;
+        let settings = load_or_create_settings(
+            &store,
+            &credentials,
+            &mut adapters,
+            options.default_receive_dir.as_deref(),
+            now,
+        )
+        .await?;
 
         // GC orphan staging directories on startup without touching committed files.
         gc_startup_staging(&store, &settings, &recovery_report).await?;
@@ -439,18 +503,6 @@ impl HostedRuntime {
                 }
             }
         };
-
-        // 6. Generate fresh 32-byte per-epoch IPC auth token, write `ipc.token` (0600),
-        //    bind local-only IPC server (0600), update `runtime.lock` metadata, and
-        //    write `runtime.json` (0600).
-        let ipc_token = omnidrop_storage::generate_random_token_hex();
-        if let Err(err) = layout.write_private_file(layout.ipc_token_path(), ipc_token.as_bytes()) {
-            lan_server.shutdown().await;
-            if let Some(ref m) = mdns {
-                m.shutdown();
-            }
-            return Err(err);
-        }
 
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let core = Arc::new(EngineCore {
@@ -488,13 +540,45 @@ impl HostedRuntime {
             shutting_down_flag: AtomicBool::new(false),
         });
 
-        let ipc_server = match LocalIpcTransportServer::bind(
-            &ipc_socket_path,
-            ipc_token,
-            Arc::new(EngineIpcHandler(Arc::clone(&core))) as Arc<dyn LocalIpcHandler>,
-        ) {
-            Ok(server) => server,
-            Err(err) => {
+        // 6. Optionally generate fresh 32-byte per-epoch IPC auth token, write `ipc.token` (0600),
+        //    bind local-only IPC server (0600), update `runtime.lock` metadata, and write
+        //    `runtime.json` (0600).
+        let ipc_server = if options.bind_ipc {
+            let ipc_token = omnidrop_storage::generate_random_token_hex();
+            if let Err(err) =
+                layout.write_private_file(layout.ipc_token_path(), ipc_token.as_bytes())
+            {
+                lan_server.shutdown().await;
+                if let Some(ref m) = mdns {
+                    m.shutdown();
+                }
+                return Err(err);
+            }
+
+            let server = match LocalIpcTransportServer::bind(
+                &ipc_socket_path,
+                ipc_token,
+                Arc::new(EngineIpcHandler(Arc::clone(&core))) as Arc<dyn LocalIpcHandler>,
+            ) {
+                Ok(server) => server,
+                Err(err) => {
+                    lan_server.shutdown().await;
+                    if let Some(ref m) = mdns {
+                        m.shutdown();
+                    }
+                    remove_file_if_exists(&layout.ipc_token_path());
+                    return Err(err);
+                }
+            };
+
+            if let Err(err) = lock_guard.update_metadata(LockMetadata {
+                owner_kind,
+                pid,
+                epoch,
+                started_at: now,
+                ipc_endpoint: ipc_endpoint.clone(),
+            }) {
+                let _ = server.shutdown().await;
                 lan_server.shutdown().await;
                 if let Some(ref m) = mdns {
                     m.shutdown();
@@ -502,47 +586,49 @@ impl HostedRuntime {
                 remove_file_if_exists(&layout.ipc_token_path());
                 return Err(err);
             }
-        };
 
-        if let Err(err) = lock_guard.update_metadata(LockMetadata {
-            owner_kind,
-            pid,
-            epoch,
-            started_at: now,
-            ipc_endpoint: ipc_endpoint.clone(),
-        }) {
-            let _ = ipc_server.shutdown().await;
-            lan_server.shutdown().await;
-            if let Some(ref m) = mdns {
-                m.shutdown();
+            let descriptor = LocalIpcDescriptor {
+                endpoint: ipc_endpoint,
+                token_path: layout.ipc_token_path(),
+                epoch,
+                owner_kind,
+                pid,
+            };
+            let descriptor_bytes = serde_json::to_vec_pretty(&descriptor).map_err(|err| {
+                CoreError::new(
+                    ErrorCode::InternalError,
+                    format!("failed to serialize runtime.json descriptor: {err}"),
+                )
+            })?;
+            if let Err(err) =
+                layout.write_private_file(layout.ipc_descriptor_path(), &descriptor_bytes)
+            {
+                let _ = server.shutdown().await;
+                lan_server.shutdown().await;
+                if let Some(ref m) = mdns {
+                    m.shutdown();
+                }
+                remove_file_if_exists(&layout.ipc_token_path());
+                return Err(err);
             }
-            remove_file_if_exists(&layout.ipc_token_path());
-            return Err(err);
-        }
 
-        let descriptor = LocalIpcDescriptor {
-            endpoint: ipc_endpoint,
-            token_path: layout.ipc_token_path(),
-            epoch,
-            owner_kind,
-            pid,
-        };
-        let descriptor_bytes = serde_json::to_vec_pretty(&descriptor).map_err(|err| {
-            CoreError::new(
-                ErrorCode::InternalError,
-                format!("failed to serialize runtime.json descriptor: {err}"),
-            )
-        })?;
-        if let Err(err) = layout.write_private_file(layout.ipc_descriptor_path(), &descriptor_bytes)
-        {
-            let _ = ipc_server.shutdown().await;
-            lan_server.shutdown().await;
-            if let Some(ref m) = mdns {
-                m.shutdown();
+            Some(server)
+        } else {
+            if let Err(err) = lock_guard.update_metadata(LockMetadata {
+                owner_kind,
+                pid,
+                epoch,
+                started_at: now,
+                ipc_endpoint,
+            }) {
+                lan_server.shutdown().await;
+                if let Some(ref m) = mdns {
+                    m.shutdown();
+                }
+                return Err(err);
             }
-            remove_file_if_exists(&layout.ipc_token_path());
-            return Err(err);
-        }
+            None
+        };
 
         let lan_accept_task = tokio::spawn(lan_flow::run_incoming_lan_loop(
             Arc::clone(&core),
@@ -562,7 +648,8 @@ impl HostedRuntime {
             recovery_report,
             shutdown_rx,
             resources: AsyncMutex::new(HostedResources {
-                ipc_server: Some(ipc_server),
+                bind_ipc: options.bind_ipc,
+                ipc_server,
                 lan_accept_task: Some(lan_accept_task),
                 mdns_event_task,
                 lock_guard: Some(lock_guard),
@@ -589,6 +676,41 @@ impl HostedRuntime {
     /// Returns the startup [`RecoveryReport`] produced when this host booted.
     pub fn recovery_report(&self) -> &RecoveryReport {
         &self.recovery_report
+    }
+
+    /// Registers an in-process attached client session against this hosted
+    /// runtime, wiring its event channel and returning
+    /// `(client_session_id, runtime_info, events_rx)`.
+    pub async fn attach_local_session(
+        &self,
+        client_kind: ClientKind,
+        claims_incoming_ui: bool,
+    ) -> CoreResult<(
+        String,
+        RuntimeInstanceInfo,
+        mpsc::UnboundedReceiver<EventEnvelope>,
+    )> {
+        let (client_session_id, info) = self
+            .core
+            .attach_session(client_kind, claims_incoming_ui)
+            .await?;
+        let rx = {
+            let mut state = self.core.state.lock().await;
+            state.events.take_session_receiver(&client_session_id)
+        };
+        let events_rx = rx.ok_or_else(|| {
+            CoreError::new(
+                ErrorCode::InternalError,
+                "failed to obtain event receiver for newly attached local session",
+            )
+        })?;
+        Ok((client_session_id, info, events_rx))
+    }
+
+    /// Detaches an in-process client session (idempotent), cleaning up its
+    /// event subscriptions and any non-detached foreground transfers.
+    pub async fn detach_local_session(&self, client_session_id: &str) -> bool {
+        self.core.detach_session(client_session_id).await
     }
 
     /// Dispatches a [`ControlRequest`] directly in-process against this runtime.
@@ -655,9 +777,11 @@ impl HostedRuntime {
         }
 
         if let Some(lock_guard) = resources.lock_guard.take() {
-            remove_file_if_exists(&self.core.layout.ipc_token_path());
-            remove_file_if_exists(&self.core.layout.ipc_descriptor_path());
-            remove_file_if_exists(&self.core.layout.ipc_socket_path());
+            if resources.bind_ipc {
+                remove_file_if_exists(&self.core.layout.ipc_token_path());
+                remove_file_if_exists(&self.core.layout.ipc_descriptor_path());
+                remove_file_if_exists(&self.core.layout.ipc_socket_path());
+            }
 
             self.core.store.checkpoint_wal()?;
             lock_guard.release()?;
@@ -681,7 +805,7 @@ impl Drop for HostedRuntime {
             if let Some(handle) = resources.mdns_event_task.take() {
                 handle.abort();
             }
-            if resources.lock_guard.is_some() {
+            if resources.lock_guard.is_some() && resources.bind_ipc {
                 remove_file_if_exists(&self.core.layout.ipc_token_path());
                 remove_file_if_exists(&self.core.layout.ipc_descriptor_path());
                 remove_file_if_exists(&self.core.layout.ipc_socket_path());
@@ -797,6 +921,7 @@ async fn load_or_create_identity(
     credentials: &PrivateFileCredentialStore,
     epoch: u64,
     now: u64,
+    device_kind: DeviceKind,
 ) -> CoreResult<(LocalIdentity, Arc<IdentityKeypair>)> {
     let epoch_str = epoch.to_string();
 
@@ -845,7 +970,7 @@ async fn load_or_create_identity(
     let identity = LocalIdentity {
         device_id,
         display_name: default_display_name(),
-        device_kind: default_device_kind(),
+        device_kind,
         public_key: keypair.public_key_b64(),
         key_fingerprint: keypair.key_fingerprint(),
         private_key_ref,
@@ -866,11 +991,18 @@ async fn load_or_create_settings(
     store: &SqliteStateStore,
     credentials: &PrivateFileCredentialStore,
     adapters: &mut AdapterRegistry,
+    default_receive_dir: Option<&Path>,
     now: u64,
 ) -> CoreResult<ReceiveSettings> {
     let mut settings = match store.load_settings().await? {
         Some(loaded) => loaded,
-        None => ReceiveSettings::with_defaults(default_receive_directory(), now),
+        None => {
+            let initial_dir = default_receive_dir
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .map(|dir| dir.display().to_string())
+                .unwrap_or_else(default_receive_directory);
+            ReceiveSettings::with_defaults(initial_dir, now)
+        }
     };
 
     // Ensure canonical ordering of all 4 protocol configs and synchronize

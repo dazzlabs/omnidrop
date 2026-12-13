@@ -422,6 +422,78 @@ private final class UniffiHandleMap<T>: @unchecked Sendable {
 #if swift(>=5.8)
   @_documentation(visibility: private)
 #endif
+private struct FfiConverterUInt16: FfiConverterPrimitive {
+  typealias FfiType = UInt16
+  typealias SwiftType = UInt16
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt16 {
+    return try lift(readInt(&buf))
+  }
+
+  public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+    writeInt(&buf, lower(value))
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+private struct FfiConverterUInt32: FfiConverterPrimitive {
+  typealias FfiType = UInt32
+  typealias SwiftType = UInt32
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt32 {
+    return try lift(readInt(&buf))
+  }
+
+  public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+    writeInt(&buf, lower(value))
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+private struct FfiConverterUInt64: FfiConverterPrimitive {
+  typealias FfiType = UInt64
+  typealias SwiftType = UInt64
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt64 {
+    return try lift(readInt(&buf))
+  }
+
+  public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+    writeInt(&buf, lower(value))
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+private struct FfiConverterBool: FfiConverter {
+  typealias FfiType = Int8
+  typealias SwiftType = Bool
+
+  public static func lift(_ value: Int8) throws -> Bool {
+    return value != 0
+  }
+
+  public static func lower(_ value: Bool) -> Int8 {
+    return value ? 1 : 0
+  }
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Bool {
+    return try lift(readInt(&buf))
+  }
+
+  public static func write(_ value: Bool, into buf: inout [UInt8]) {
+    writeInt(&buf, lower(value))
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
 private struct FfiConverterString: FfiConverter {
   typealias SwiftType = String
   typealias FfiType = RustBuffer
@@ -464,6 +536,484 @@ private struct FfiConverterString: FfiConverter {
     writeBytes(&buf, value.utf8)
   }
 }
+
+/// Live handle to an in-process hosted or IPC-attached OmniDrop runtime.
+public protocol OmniDropRuntimeHandleProtocol: AnyObject, Sendable {
+
+  /**
+   * Invokes any canonical Control API method with JSON-encoded params and
+   * returns the serialized JSON result payload.
+   */
+  func call(method: String, paramsJson: String) async throws -> String
+
+  /**
+   * Awaits the next JSON-serialized [`EventEnvelope`] for this session,
+   * returning `Ok(None)` when the event stream closes on shutdown or disconnect.
+   */
+  func nextEvent() async throws -> String?
+
+  /**
+   * Idempotently shuts down (if hosted) or detaches (if attached) this runtime handle.
+   */
+  func shutdown() async throws
+
+  /**
+   * Returns startup and identity metadata for this runtime handle.
+   */
+  func startInfo() -> RuntimeStartInfo
+
+}
+/// Live handle to an in-process hosted or IPC-attached OmniDrop runtime.
+open class OmniDropRuntimeHandle: OmniDropRuntimeHandleProtocol, @unchecked Sendable {
+  fileprivate let handle: UInt64
+
+  /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+  #if swift(>=5.8)
+    @_documentation(visibility: private)
+  #endif
+  public struct NoHandle {
+    public init() {}
+  }
+
+  // TODO: We'd like this to be `private` but for Swifty reasons,
+  // we can't implement `FfiConverter` without making this `required` and we can't
+  // make it `required` without making it `public`.
+  #if swift(>=5.8)
+    @_documentation(visibility: private)
+  #endif
+  required public init(unsafeFromHandle handle: UInt64) {
+    self.handle = handle
+  }
+
+  // This constructor can be used to instantiate a fake object.
+  // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+  //
+  // - Warning:
+  //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+  #if swift(>=5.8)
+    @_documentation(visibility: private)
+  #endif
+  public init(noHandle: NoHandle) {
+    self.handle = 0
+  }
+
+  #if swift(>=5.8)
+    @_documentation(visibility: private)
+  #endif
+  public func uniffiCloneHandle() -> UInt64 {
+    return try! rustCall { uniffi_omnidrop_runtime_fn_clone_omnidropruntimehandle(self.handle, $0) }
+  }
+  // No primary constructor declared for this class.
+
+  deinit {
+    if handle == 0 {
+      // Mock objects have handle=0 don't try to free them
+      return
+    }
+
+    try! rustCall { uniffi_omnidrop_runtime_fn_free_omnidropruntimehandle(handle, $0) }
+  }
+
+  /**
+   * Invokes any canonical Control API method with JSON-encoded params and
+   * returns the serialized JSON result payload.
+   */
+  open func call(method: String, paramsJson: String) async throws -> String {
+    return
+      try await uniffiRustCallAsync(
+        rustFutureFunc: {
+          uniffi_omnidrop_runtime_fn_method_omnidropruntimehandle_call(
+            self.uniffiCloneHandle(),
+            FfiConverterString.lower(method), FfiConverterString.lower(paramsJson)
+          )
+        },
+        pollFunc: ffi_omnidrop_runtime_rust_future_poll_rust_buffer,
+        completeFunc: ffi_omnidrop_runtime_rust_future_complete_rust_buffer,
+        freeFunc: ffi_omnidrop_runtime_rust_future_free_rust_buffer,
+        liftFunc: FfiConverterString.lift,
+        errorHandler: FfiConverterTypeRuntimeFfiError_lift
+      )
+  }
+
+  /**
+   * Awaits the next JSON-serialized [`EventEnvelope`] for this session,
+   * returning `Ok(None)` when the event stream closes on shutdown or disconnect.
+   */
+  open func nextEvent() async throws -> String? {
+    return
+      try await uniffiRustCallAsync(
+        rustFutureFunc: {
+          uniffi_omnidrop_runtime_fn_method_omnidropruntimehandle_next_event(
+            self.uniffiCloneHandle()
+
+          )
+        },
+        pollFunc: ffi_omnidrop_runtime_rust_future_poll_rust_buffer,
+        completeFunc: ffi_omnidrop_runtime_rust_future_complete_rust_buffer,
+        freeFunc: ffi_omnidrop_runtime_rust_future_free_rust_buffer,
+        liftFunc: FfiConverterOptionString.lift,
+        errorHandler: FfiConverterTypeRuntimeFfiError_lift
+      )
+  }
+
+  /**
+   * Idempotently shuts down (if hosted) or detaches (if attached) this runtime handle.
+   */
+  open func shutdown() async throws {
+    return
+      try await uniffiRustCallAsync(
+        rustFutureFunc: {
+          uniffi_omnidrop_runtime_fn_method_omnidropruntimehandle_shutdown(
+            self.uniffiCloneHandle()
+
+          )
+        },
+        pollFunc: ffi_omnidrop_runtime_rust_future_poll_void,
+        completeFunc: ffi_omnidrop_runtime_rust_future_complete_void,
+        freeFunc: ffi_omnidrop_runtime_rust_future_free_void,
+        liftFunc: { $0 },
+        errorHandler: FfiConverterTypeRuntimeFfiError_lift
+      )
+  }
+
+  /**
+   * Returns startup and identity metadata for this runtime handle.
+   */
+  open func startInfo() -> RuntimeStartInfo {
+    return try! FfiConverterTypeRuntimeStartInfo_lift(
+      try! rustCall {
+        uniffi_omnidrop_runtime_fn_method_omnidropruntimehandle_start_info(
+          self.uniffiCloneHandle(), $0
+        )
+      })
+  }
+
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOmniDropRuntimeHandle: FfiConverter {
+  typealias FfiType = UInt64
+  typealias SwiftType = OmniDropRuntimeHandle
+
+  public static func lift(_ handle: UInt64) throws -> OmniDropRuntimeHandle {
+    return OmniDropRuntimeHandle(unsafeFromHandle: handle)
+  }
+
+  public static func lower(_ value: OmniDropRuntimeHandle) -> UInt64 {
+    return value.uniffiCloneHandle()
+  }
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
+    -> OmniDropRuntimeHandle
+  {
+    let handle: UInt64 = try readInt(&buf)
+    return try lift(handle)
+  }
+
+  public static func write(_ value: OmniDropRuntimeHandle, into buf: inout [UInt8]) {
+    writeInt(&buf, lower(value))
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOmniDropRuntimeHandle_lift(_ handle: UInt64) throws
+  -> OmniDropRuntimeHandle
+{
+  return try FfiConverterTypeOmniDropRuntimeHandle.lift(handle)
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOmniDropRuntimeHandle_lower(_ value: OmniDropRuntimeHandle) -> UInt64 {
+  return FfiConverterTypeOmniDropRuntimeHandle.lower(value)
+}
+
+/// Startup summary returned by [`OmniDropRuntimeHandle::start_info`].
+public struct RuntimeStartInfo: Equatable, Hashable {
+  /**
+   * `"hosted"` or `"attached"`.
+   */
+  public var mode: String
+  /**
+   * `"desktop"`, `"daemon"`, or `"cli_ephemeral"`.
+   */
+  public var ownerKind: String
+  public var clientSessionId: String
+  public var epoch: UInt64
+  public var pid: UInt32
+  public var attachedClients: UInt32
+  public var ipcEndpoint: String
+  public var lanListenPort: UInt16?
+
+  // Default memberwise initializers are never public by default, so we
+  // declare one manually.
+  public init(
+    /**
+     * `"hosted"` or `"attached"`.
+     */
+    mode: String,
+    /**
+     * `"desktop"`, `"daemon"`, or `"cli_ephemeral"`.
+     */
+    ownerKind: String, clientSessionId: String, epoch: UInt64, pid: UInt32, attachedClients: UInt32,
+    ipcEndpoint: String, lanListenPort: UInt16?
+  ) {
+    self.mode = mode
+    self.ownerKind = ownerKind
+    self.clientSessionId = clientSessionId
+    self.epoch = epoch
+    self.pid = pid
+    self.attachedClients = attachedClients
+    self.ipcEndpoint = ipcEndpoint
+    self.lanListenPort = lanListenPort
+  }
+
+}
+
+#if compiler(>=6)
+  extension RuntimeStartInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRuntimeStartInfo: FfiConverterRustBuffer {
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
+    -> RuntimeStartInfo
+  {
+    return
+      try RuntimeStartInfo(
+        mode: FfiConverterString.read(from: &buf),
+        ownerKind: FfiConverterString.read(from: &buf),
+        clientSessionId: FfiConverterString.read(from: &buf),
+        epoch: FfiConverterUInt64.read(from: &buf),
+        pid: FfiConverterUInt32.read(from: &buf),
+        attachedClients: FfiConverterUInt32.read(from: &buf),
+        ipcEndpoint: FfiConverterString.read(from: &buf),
+        lanListenPort: FfiConverterOptionUInt16.read(from: &buf)
+      )
+  }
+
+  public static func write(_ value: RuntimeStartInfo, into buf: inout [UInt8]) {
+    FfiConverterString.write(value.mode, into: &buf)
+    FfiConverterString.write(value.ownerKind, into: &buf)
+    FfiConverterString.write(value.clientSessionId, into: &buf)
+    FfiConverterUInt64.write(value.epoch, into: &buf)
+    FfiConverterUInt32.write(value.pid, into: &buf)
+    FfiConverterUInt32.write(value.attachedClients, into: &buf)
+    FfiConverterString.write(value.ipcEndpoint, into: &buf)
+    FfiConverterOptionUInt16.write(value.lanListenPort, into: &buf)
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeStartInfo_lift(_ buf: RustBuffer) throws -> RuntimeStartInfo {
+  return try FfiConverterTypeRuntimeStartInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeStartInfo_lower(_ value: RuntimeStartInfo) -> RustBuffer {
+  return FfiConverterTypeRuntimeStartInfo.lower(value)
+}
+
+/// Structured FFI error returned across the UniFFI boundary.
+public enum RuntimeFfiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+  case Control(
+    code: String, message: String, retryable: Bool, detailsJson: String?
+  )
+  case Transport(
+    code: String, message: String
+  )
+  case InvalidArgument(
+    message: String
+  )
+
+  public var errorDescription: String? {
+    String(reflecting: self)
+  }
+
+}
+
+#if compiler(>=6)
+  extension RuntimeFfiError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRuntimeFfiError: FfiConverterRustBuffer {
+  typealias SwiftType = RuntimeFfiError
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
+    -> RuntimeFfiError
+  {
+    let variant: Int32 = try readInt(&buf)
+    switch variant {
+
+    case 1:
+      return .Control(
+        code: try FfiConverterString.read(from: &buf),
+        message: try FfiConverterString.read(from: &buf),
+        retryable: try FfiConverterBool.read(from: &buf),
+        detailsJson: try FfiConverterOptionString.read(from: &buf)
+      )
+    case 2:
+      return .Transport(
+        code: try FfiConverterString.read(from: &buf),
+        message: try FfiConverterString.read(from: &buf)
+      )
+    case 3:
+      return .InvalidArgument(
+        message: try FfiConverterString.read(from: &buf)
+      )
+
+    default: throw UniffiInternalError.unexpectedEnumCase
+    }
+  }
+
+  public static func write(_ value: RuntimeFfiError, into buf: inout [UInt8]) {
+    switch value {
+
+    case .Control(let code, let message, let retryable, let detailsJson):
+      writeInt(&buf, Int32(1))
+      FfiConverterString.write(code, into: &buf)
+      FfiConverterString.write(message, into: &buf)
+      FfiConverterBool.write(retryable, into: &buf)
+      FfiConverterOptionString.write(detailsJson, into: &buf)
+
+    case .Transport(let code, let message):
+      writeInt(&buf, Int32(2))
+      FfiConverterString.write(code, into: &buf)
+      FfiConverterString.write(message, into: &buf)
+
+    case .InvalidArgument(let message):
+      writeInt(&buf, Int32(3))
+      FfiConverterString.write(message, into: &buf)
+
+    }
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeFfiError_lift(_ buf: RustBuffer) throws -> RuntimeFfiError {
+  return try FfiConverterTypeRuntimeFfiError.lift(buf)
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeFfiError_lower(_ value: RuntimeFfiError) -> RustBuffer {
+  return FfiConverterTypeRuntimeFfiError.lower(value)
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+private struct FfiConverterOptionUInt16: FfiConverterRustBuffer {
+  typealias SwiftType = UInt16?
+
+  public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+    guard let value = value else {
+      writeInt(&buf, Int8(0))
+      return
+    }
+    writeInt(&buf, Int8(1))
+    FfiConverterUInt16.write(value, into: &buf)
+  }
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+    switch try readInt(&buf) as Int8 {
+    case 0: return nil
+    case 1: return try FfiConverterUInt16.read(from: &buf)
+    default: throw UniffiInternalError.unexpectedOptionalTag
+    }
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+private struct FfiConverterOptionString: FfiConverterRustBuffer {
+  typealias SwiftType = String?
+
+  public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+    guard let value = value else {
+      writeInt(&buf, Int8(0))
+      return
+    }
+    writeInt(&buf, Int8(1))
+    FfiConverterString.write(value, into: &buf)
+  }
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+    switch try readInt(&buf) as Int8 {
+    case 0: return nil
+    case 1: return try FfiConverterString.read(from: &buf)
+    default: throw UniffiInternalError.unexpectedOptionalTag
+    }
+  }
+}
+private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
+private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
+
+private let uniffiContinuationHandleMap = UniffiHandleMap<UnsafeContinuation<Int8, Never>>()
+
+private func uniffiRustCallAsync<F, T>(
+  rustFutureFunc: () -> UInt64,
+  pollFunc: (UInt64, @escaping UniffiRustFutureContinuationCallback, UInt64) -> Void,
+  completeFunc: (UInt64, UnsafeMutablePointer<RustCallStatus>) -> F,
+  freeFunc: (UInt64) -> Void,
+  liftFunc: (F) throws -> T,
+  errorHandler: ((RustBuffer) throws -> Swift.Error)?
+) async throws -> T {
+  // Make sure to call the ensure init function since future creation doesn't have a
+  // RustCallStatus param, so doesn't use makeRustCall()
+  uniffiEnsureOmnidropRuntimeInitialized()
+  let rustFuture = rustFutureFunc()
+  defer {
+    freeFunc(rustFuture)
+  }
+  var pollResult: Int8
+  repeat {
+    pollResult = await withUnsafeContinuation {
+      pollFunc(
+        rustFuture,
+        { handle, pollResult in
+          uniffiFutureContinuationCallback(handle: handle, pollResult: pollResult)
+        },
+        uniffiContinuationHandleMap.insert(obj: $0)
+      )
+    }
+  } while pollResult != UNIFFI_RUST_FUTURE_POLL_READY
+
+  return try liftFunc(
+    makeRustCall(
+      { completeFunc(rustFuture, $0) },
+      errorHandler: errorHandler
+    ))
+}
+
+// Callback handlers for an async calls.  These are invoked by Rust when the future is ready.  They
+// lift the return value or error and resume the suspended function.
+private func uniffiFutureContinuationCallback(handle: UInt64, pollResult: Int8) {
+  if let continuation = try? uniffiContinuationHandleMap.remove(handle: handle) {
+    continuation.resume(returning: pollResult)
+  } else {
+    print("uniffiFutureContinuationCallback invalid handle")
+  }
+}
 public func greet(name: String) -> String {
   return try! FfiConverterString.lift(
     try! rustCall {
@@ -488,6 +1038,45 @@ public func runtimeVersion() -> String {
       )
     })
 }
+/// Starts or attaches a desktop runtime using Attach-First semantics:
+/// 1. Attempts to attach over local IPC if an existing host is running (or if `explicit_ipc` is set).
+/// 2. Otherwise starts an in-process [`HostedRuntime`] with `RuntimeOwnerKind::Desktop` and local IPC enabled.
+public func startDesktop(dataDir: String?, explicitIpc: String?, defaultReceiveDir: String?)
+  async throws -> OmniDropRuntimeHandle
+{
+  return
+    try await uniffiRustCallAsync(
+      rustFutureFunc: {
+        uniffi_omnidrop_runtime_fn_func_start_desktop(
+          FfiConverterOptionString.lower(dataDir), FfiConverterOptionString.lower(explicitIpc),
+          FfiConverterOptionString.lower(defaultReceiveDir)
+        )
+      },
+      pollFunc: ffi_omnidrop_runtime_rust_future_poll_u64,
+      completeFunc: ffi_omnidrop_runtime_rust_future_complete_u64,
+      freeFunc: ffi_omnidrop_runtime_rust_future_free_u64,
+      liftFunc: FfiConverterTypeOmniDropRuntimeHandle_lift,
+      errorHandler: FfiConverterTypeRuntimeFfiError_lift
+    )
+}
+/// Starts an in-process mobile runtime without binding a local Unix IPC socket.
+public func startMobile(dataDir: String, defaultReceiveDir: String) async throws
+  -> OmniDropRuntimeHandle
+{
+  return
+    try await uniffiRustCallAsync(
+      rustFutureFunc: {
+        uniffi_omnidrop_runtime_fn_func_start_mobile(
+          FfiConverterString.lower(dataDir), FfiConverterString.lower(defaultReceiveDir)
+        )
+      },
+      pollFunc: ffi_omnidrop_runtime_rust_future_poll_u64,
+      completeFunc: ffi_omnidrop_runtime_rust_future_complete_u64,
+      freeFunc: ffi_omnidrop_runtime_rust_future_free_u64,
+      liftFunc: FfiConverterTypeOmniDropRuntimeHandle_lift,
+      errorHandler: FfiConverterTypeRuntimeFfiError_lift
+    )
+}
 
 private enum InitializationResult {
   case ok
@@ -504,13 +1093,31 @@ private let initializationResult: InitializationResult = {
   if bindings_contract_version != scaffolding_contract_version {
     return InitializationResult.contractVersionMismatch
   }
-  if uniffi_omnidrop_runtime_checksum_func_greet() != 1848 {
+  if uniffi_omnidrop_runtime_checksum_func_greet() != 14838 {
     return InitializationResult.apiChecksumMismatch
   }
-  if uniffi_omnidrop_runtime_checksum_func_ping() != 81 {
+  if uniffi_omnidrop_runtime_checksum_func_ping() != 22631 {
     return InitializationResult.apiChecksumMismatch
   }
-  if uniffi_omnidrop_runtime_checksum_func_runtime_version() != 64350 {
+  if uniffi_omnidrop_runtime_checksum_func_runtime_version() != 54244 {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_omnidrop_runtime_checksum_func_start_desktop() != 38986 {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_omnidrop_runtime_checksum_func_start_mobile() != 43860 {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_omnidrop_runtime_checksum_method_omnidropruntimehandle_call() != 34716 {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_omnidrop_runtime_checksum_method_omnidropruntimehandle_next_event() != 14808 {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_omnidrop_runtime_checksum_method_omnidropruntimehandle_shutdown() != 45702 {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_omnidrop_runtime_checksum_method_omnidropruntimehandle_start_info() != 54158 {
     return InitializationResult.apiChecksumMismatch
   }
 
