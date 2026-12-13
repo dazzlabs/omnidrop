@@ -1006,3 +1006,94 @@ async fn trust_invariants_and_step1_network_methods_dispatch_cleanly() {
 
     host.shutdown_drain().await.unwrap();
 }
+
+#[tokio::test]
+async fn legacy_tmp_receive_directory_auto_migrates_when_missing() {
+    let tmp = tempdir().unwrap();
+    let data_dir = tmp.path().join("legacy-data");
+    let layout = DataDirLayout::new(&data_dir).unwrap();
+    layout.ensure_private_dir().unwrap();
+
+    // Seed `db.sqlite3` with the legacy hardcoded `/tmp/omnidrop-downloads` path.
+    let legacy_path = "/tmp/omnidrop-downloads";
+    {
+        let store = SqliteStateStore::open_in_data_dir(&layout).unwrap();
+        let legacy_settings =
+            omnidrop_core::ReceiveSettings::with_defaults(legacy_path, 1_700_000_000_000);
+        store.save_settings(&legacy_settings).await.unwrap();
+    }
+
+    let migrated_target = tmp.path().join("migrated-downloads");
+    let host = HostedRuntime::start_with_options(
+        layout.clone(),
+        RuntimeOwnerKind::Daemon,
+        omnidrop_engine::HostedRuntimeOptions {
+            bind_ipc: false,
+            default_receive_dir: Some(migrated_target.clone()),
+            device_kind: omnidrop_core::DeviceKind::Desktop,
+        },
+    )
+    .await
+    .unwrap();
+
+    let got = host
+        .dispatch_local(req("get-settings", ControlMethod::SettingsGet, None))
+        .await;
+    assert!(got.ok);
+    let actual_dir = got.result.unwrap()["receive_directory"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    if !std::path::Path::new(legacy_path).exists() {
+        assert_eq!(actual_dir, migrated_target.display().to_string());
+    } else {
+        assert_eq!(actual_dir, legacy_path);
+    }
+
+    host.shutdown_drain().await.unwrap();
+    drop(host);
+
+    // Verify migration was persisted back into `db.sqlite3`.
+    let reopened = SqliteStateStore::open_in_data_dir(&layout).unwrap();
+    let persisted = reopened.load_settings().await.unwrap().unwrap();
+    if !std::path::Path::new(legacy_path).exists() {
+        assert_eq!(
+            persisted.receive_directory,
+            migrated_target.display().to_string()
+        );
+    }
+
+    // Verify fresh `HostedRuntime::start_with_options` with `default_receive_dir: None`
+    // resolves to user Downloads (`<HOME>/Downloads/OmniDrop` on Unix) instead of `/tmp/omnidrop-downloads`.
+    let fresh_layout = DataDirLayout::new(tmp.path().join("fresh-data")).unwrap();
+    let fresh_host = HostedRuntime::start_with_options(
+        fresh_layout,
+        RuntimeOwnerKind::Daemon,
+        omnidrop_engine::HostedRuntimeOptions {
+            bind_ipc: false,
+            default_receive_dir: None,
+            device_kind: omnidrop_core::DeviceKind::Desktop,
+        },
+    )
+    .await
+    .unwrap();
+    let fresh_settings = fresh_host
+        .dispatch_local(req("get-fresh", ControlMethod::SettingsGet, None))
+        .await
+        .result
+        .unwrap();
+    let fresh_dir = fresh_settings["receive_directory"].as_str().unwrap();
+    assert_ne!(fresh_dir, legacy_path);
+    if let Ok(home) = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() && std::path::Path::new(trimmed).is_absolute() {
+            let expected = std::path::PathBuf::from(trimmed)
+                .join("Downloads")
+                .join("OmniDrop");
+            assert_eq!(fresh_dir, expected.display().to_string());
+        }
+    }
+
+    fresh_host.shutdown_drain().await.unwrap();
+}

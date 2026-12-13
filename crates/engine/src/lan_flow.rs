@@ -1723,6 +1723,7 @@ pub(crate) async fn start_outgoing_lan_transfer(
     peer_device_id: &str,
     explicit_protocol: Option<ProtocolKind>,
     preferred_channel: Option<ChannelKind>,
+    verification_pin: Option<String>,
     detach_on_disconnect: bool,
 ) -> CoreResult<(Transfer, Vec<TransferItem>)> {
     // 1. Resolve target device, protocol, adapter route, and LAN address hint.
@@ -1753,6 +1754,21 @@ pub(crate) async fn start_outgoing_lan_transfer(
             local_lan_peer_info(&state.identity),
         )
     };
+
+    // Route LocalSend v2 transfers to `localsend_flow` before OmniDrop-specific checks.
+    if protocol == ProtocolKind::Localsend {
+        return crate::localsend_flow::start_outgoing_localsend_transfer(
+            core,
+            client_session_id,
+            transfer,
+            raw_items,
+            device,
+            preferred_channel,
+            verification_pin,
+            detach_on_disconnect,
+        )
+        .await;
+    }
 
     // 2. Check TrustRecord for Blocked before touching disk or dialing.
     let trust = core.store.get_trust_record(peer_device_id).await?;
@@ -3297,13 +3313,13 @@ pub(crate) async fn reject_incoming_transfer(
 // Coalesced Progress Emitter & Transfer State Finalizers
 // -----------------------------------------------------------------------------
 
-struct ProgressSignal {
-    tick: TransferProgressTick,
-    completed_items: u32,
-    force_flush: bool,
+pub(crate) struct ProgressSignal {
+    pub(crate) tick: TransferProgressTick,
+    pub(crate) completed_items: u32,
+    pub(crate) force_flush: bool,
 }
 
-fn spawn_progress_emitter(
+pub(crate) fn spawn_progress_emitter(
     core: Arc<EngineCore>,
     transfer_id: String,
     total_items: u32,
@@ -3366,7 +3382,7 @@ fn spawn_progress_emitter(
     (tx, handle)
 }
 
-async fn transition_and_persist(
+pub(crate) async fn transition_and_persist(
     core: &EngineCore,
     transfer: &mut Transfer,
     next_state: TransferState,
@@ -3400,7 +3416,7 @@ async fn transition_and_persist(
     true
 }
 
-async fn finalize_transfer_completed(
+pub(crate) async fn finalize_transfer_completed(
     core: &EngineCore,
     transfer: &mut Transfer,
     items: &[TransferItem],
@@ -3445,7 +3461,7 @@ async fn finalize_transfer_completed(
     }
 }
 
-async fn finalize_transfer_failure(
+pub(crate) async fn finalize_transfer_failure(
     core: &EngineCore,
     transfer: &mut Transfer,
     code: ErrorCode,
@@ -3484,7 +3500,11 @@ async fn finalize_transfer_failure(
     }
 }
 
-async fn finalize_transfer_rejected(core: &EngineCore, transfer: &mut Transfer, reason: ErrorCode) {
+pub(crate) async fn finalize_transfer_rejected(
+    core: &EngineCore,
+    transfer: &mut Transfer,
+    reason: ErrorCode,
+) {
     let mut state = core.state.lock().await;
     state.active_transfer_cancels.remove(&transfer.transfer_id);
     state.pending_incoming_offers.remove(&transfer.transfer_id);
@@ -3512,7 +3532,7 @@ async fn finalize_transfer_rejected(core: &EngineCore, transfer: &mut Transfer, 
     }
 }
 
-async fn finalize_transfer_expired(core: &EngineCore, transfer: &mut Transfer) {
+pub(crate) async fn finalize_transfer_expired(core: &EngineCore, transfer: &mut Transfer) {
     let mut state = core.state.lock().await;
     state.active_transfer_cancels.remove(&transfer.transfer_id);
     state.pending_incoming_offers.remove(&transfer.transfer_id);
@@ -3548,7 +3568,7 @@ async fn finalize_transfer_expired(core: &EngineCore, transfer: &mut Transfer) {
     }
 }
 
-async fn finalize_transfer_cancelled(
+pub(crate) async fn finalize_transfer_cancelled(
     core: &EngineCore,
     transfer: &mut Transfer,
     reason: ErrorCode,
@@ -3598,15 +3618,7 @@ async fn remove_active_cancel(core: &EngineCore, transfer_id: &str) {
 
 fn create_confined_directory(receive_dir: &Path, sanitized_rel_path: &str) -> CoreResult<PathBuf> {
     let normalized = sanitize_relative_path(sanitized_rel_path)?;
-    let canonical_root = fs::canonicalize(receive_dir).map_err(|err| {
-        CoreError::new(
-            ErrorCode::StoragePathNotWritable,
-            format!(
-                "receive directory '{}' is inaccessible: {err}",
-                receive_dir.display()
-            ),
-        )
-    })?;
+    let canonical_root = StagingPaths::new(receive_dir)?.ensure_receive_directory()?;
 
     let mut current = receive_dir.to_path_buf();
     for segment in normalized.split('/') {
@@ -3673,40 +3685,9 @@ fn create_confined_directory(receive_dir: &Path, sanitized_rel_path: &str) -> Co
 }
 
 fn ensure_dir_writable(dir: &Path) -> CoreResult<()> {
-    let meta = fs::metadata(dir).map_err(|err| {
-        CoreError::new(
-            ErrorCode::StoragePathNotWritable,
-            format!(
-                "receive_directory '{}' is not accessible: {err}",
-                dir.display()
-            ),
-        )
-    })?;
-    if !meta.is_dir() {
-        return Err(CoreError::new(
-            ErrorCode::StoragePathNotWritable,
-            format!("receive_directory '{}' is not a directory", dir.display()),
-        ));
-    }
-    let probe_path = dir.join(format!(".omnidrop-write-probe-{}", Uuid::new_v4()));
-    match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe_path)
-    {
-        Ok(file) => {
-            drop(file);
-            let _ = fs::remove_file(&probe_path);
-            Ok(())
-        }
-        Err(err) => Err(CoreError::new(
-            ErrorCode::StoragePathNotWritable,
-            format!(
-                "receive_directory '{}' is not writable: {err}",
-                dir.display()
-            ),
-        )),
-    }
+    let staging = StagingPaths::new(dir)?;
+    staging.ensure_receive_directory_writable()?;
+    Ok(())
 }
 
 fn build_transient_peer_device(
@@ -3750,7 +3731,7 @@ fn transfer_with_items_value(transfer: &Transfer, items: &[TransferItem]) -> Val
     val
 }
 
-async fn wait_for_flag(rx: &mut watch::Receiver<bool>) {
+pub(crate) async fn wait_for_flag(rx: &mut watch::Receiver<bool>) {
     if *rx.borrow() {
         return;
     }

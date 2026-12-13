@@ -1087,3 +1087,127 @@ async fn test_5_auto_rename_offer_reject_cancel_and_trust_key_mismatch() {
     alice.shutdown().await;
     bob.shutdown().await;
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_6_lan_receive_auto_creates_missing_receive_directory() {
+    let alice = TestNode::start("Alice MissingDir").await;
+    let bob = TestNode::start("Bob MissingDir").await;
+
+    pair_nodes_via_qr(&alice, &bob).await;
+
+    let bob_ipc = bob.subscribe_ipc().await;
+    let alice_ipc = alice.subscribe_ipc().await;
+
+    let src_tmp = tempdir().unwrap();
+    let src_file = src_tmp.path().join("lan-missing-dir.bin");
+    let payload: Vec<u8> = (0..(64 * 1024))
+        .map(|i| ((i * 31 + 7) % 251) as u8)
+        .collect();
+    fs::write(&src_file, &payload).unwrap();
+
+    // 1. Delete Bob's configured receive_directory before accepting an incoming LAN offer.
+    fs::remove_dir_all(&bob.recv_dir).unwrap();
+    assert!(!bob.recv_dir.exists());
+
+    let send1 = alice
+        .host
+        .dispatch_local(req(
+            "send-lan-missing-1",
+            ControlMethod::TransferCreateAndSend,
+            Some(json!({
+                "target": { "peer_device_id": bob.device_id },
+                "items": [{ "kind": "file", "source_path": src_file.to_str().unwrap() }],
+            })),
+        ))
+        .await;
+    assert!(send1.ok, "send1 failed: {:?}", send1.error);
+    let tid1 = send1.result.unwrap()["transfer_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    wait_for_event(&bob_ipc, Duration::from_secs(5), |ev| {
+        ev.event == EventKind::TransferOfferReceived
+            && ev.payload["transfer"]["transfer_id"] == tid1
+    })
+    .await;
+
+    let acc1 = bob
+        .host
+        .dispatch_local(req(
+            "acc-lan-missing-1",
+            ControlMethod::TransferAccept,
+            Some(json!({ "transfer_id": tid1 })),
+        ))
+        .await;
+    assert!(acc1.ok, "transfer.accept failed: {:?}", acc1.error);
+
+    wait_for_event(&bob_ipc, Duration::from_secs(10), |ev| {
+        ev.event == EventKind::TransferCompleted && ev.payload["transfer_id"] == tid1
+    })
+    .await;
+    wait_for_event(&alice_ipc, Duration::from_secs(10), |ev| {
+        ev.event == EventKind::TransferCompleted && ev.payload["transfer_id"] == tid1
+    })
+    .await;
+
+    assert!(bob.recv_dir.is_dir());
+    assert_eq!(
+        fs::read(bob.recv_dir.join("lan-missing-dir.bin")).unwrap(),
+        payload
+    );
+    assert_staging_clean(&bob.recv_dir);
+
+    // 2. Trusted auto-accept when `receive_directory` has been deleted on disk also auto-creates it.
+    let policy_resp = bob
+        .host
+        .dispatch_local(req(
+            "set-trusted-auto",
+            ControlMethod::SettingsUpdate,
+            Some(json!({ "auto_accept_policy": "trusted_only" })),
+        ))
+        .await;
+    assert!(policy_resp.ok);
+
+    fs::remove_dir_all(&bob.recv_dir).unwrap();
+    assert!(!bob.recv_dir.exists());
+
+    let send2 = alice
+        .host
+        .dispatch_local(req(
+            "send-lan-missing-2",
+            ControlMethod::TransferCreateAndSend,
+            Some(json!({
+                "target": { "peer_device_id": bob.device_id },
+                "items": [{ "kind": "file", "source_path": src_file.to_str().unwrap() }],
+            })),
+        ))
+        .await;
+    assert!(send2.ok, "send2 failed: {:?}", send2.error);
+    let tid2 = send2.result.unwrap()["transfer_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    wait_for_event(&bob_ipc, Duration::from_secs(10), |ev| {
+        ev.event == EventKind::TransferCompleted && ev.payload["transfer_id"] == tid2
+    })
+    .await;
+    wait_for_event(&alice_ipc, Duration::from_secs(10), |ev| {
+        ev.event == EventKind::TransferCompleted && ev.payload["transfer_id"] == tid2
+    })
+    .await;
+
+    assert!(bob.recv_dir.is_dir());
+    assert_eq!(
+        fs::read(bob.recv_dir.join("lan-missing-dir.bin")).unwrap(),
+        payload
+    );
+    assert_staging_clean(&bob.recv_dir);
+
+    alice_ipc.close().await;
+    bob_ipc.close().await;
+    alice.shutdown().await;
+    bob.shutdown().await;
+}

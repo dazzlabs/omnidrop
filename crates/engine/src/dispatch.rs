@@ -2,7 +2,6 @@
 //! (`specs/protocol.md` §2 & §3).
 
 use std::collections::HashSet;
-use std::fs::OpenOptions;
 use std::path::{Component, Path};
 use std::sync::Arc;
 
@@ -16,8 +15,7 @@ use omnidrop_protocol::{
     compute_key_fingerprint, decode_public_key_b64, ControlMethod, ControlRequest, ControlResponse,
     EventKind,
 };
-use omnidrop_storage::{CredentialStore, StateStore};
-use omnidrop_transport::resolve_web_session_channel;
+use omnidrop_storage::{CredentialStore, StagingPaths, StateStore};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
@@ -28,7 +26,7 @@ use crate::hosted::{
     cleanup_transfer_staging_dirs, pin_secret_key, public_identity_json,
     transfer_state_changed_payload, EngineCore, EngineMutableState, TransferOwnership,
 };
-use crate::lan_flow;
+use crate::{lan_flow, localsend_flow, web_flow};
 
 const MAX_DISPLAY_NAME_LEN: usize = 64;
 
@@ -122,15 +120,18 @@ impl EngineCore {
             }
 
             // 2.6 Web Sessions
-            ControlMethod::WebSessionCreate => self.handle_web_session_create(request.params).await,
+            ControlMethod::WebSessionCreate => {
+                self.handle_web_session_create(client_session_id, request.params)
+                    .await
+            }
             ControlMethod::WebSessionApprovePeer => {
-                self.handle_web_session_approve_peer(request.params)
+                self.handle_web_session_approve_peer(request.params).await
             }
             ControlMethod::WebSessionRejectPeer => {
-                self.handle_web_session_reject_peer(request.params)
+                self.handle_web_session_reject_peer(request.params).await
             }
-            ControlMethod::WebSessionClose => self.handle_web_session_close(request.params),
-            ControlMethod::WebSessionList => self.handle_web_session_list(request.params),
+            ControlMethod::WebSessionClose => self.handle_web_session_close(request.params).await,
+            ControlMethod::WebSessionList => self.handle_web_session_list(request.params).await,
 
             // 2.7 Events
             ControlMethod::EventsSubscribe => {
@@ -221,7 +222,7 @@ impl EngineCore {
         to_json_value(&state.settings)
     }
 
-    async fn handle_settings_update(&self, params: Option<Value>) -> CoreResult<Value> {
+    async fn handle_settings_update(self: &Arc<Self>, params: Option<Value>) -> CoreResult<Value> {
         #[derive(Deserialize)]
         struct ProtocolConfigUpdate {
             protocol: ProtocolKind,
@@ -413,6 +414,7 @@ impl EngineCore {
         let now = current_timestamp_ms();
         let mut changed_adapters = Vec::new();
         let mut disabled_protocols = Vec::new();
+        let mut enabled_protocols = Vec::new();
 
         for change in planned_changes {
             match change.pin_action {
@@ -436,6 +438,8 @@ impl EngineCore {
                     .set_enabled(change.protocol, change.new_enabled)?;
                 if change.prev_enabled && !updated_adapter.enabled {
                     disabled_protocols.push(change.protocol);
+                } else if !change.prev_enabled && updated_adapter.enabled {
+                    enabled_protocols.push(change.protocol);
                 }
                 changed_adapters.push(updated_adapter);
             }
@@ -454,15 +458,13 @@ impl EngineCore {
         next_settings.updated_at = now;
         self.store.save_settings(&next_settings).await?;
         state.settings = next_settings;
-        lan_flow::sync_mdns_advertisement(
-            self,
-            &state.identity,
-            state.settings.discoverable,
-            state.discovery_active,
-        );
+        let discoverable = state.settings.discoverable;
+        let discovery_active = state.discovery_active;
+        let allow_web_sessions = state.settings.allow_web_sessions;
+        lan_flow::sync_mdns_advertisement(self, &state.identity, discoverable, discovery_active);
 
-        for protocol in disabled_protocols {
-            self.cancel_inflight_transfers_for_protocol(&mut state, protocol, now)
+        for protocol in &disabled_protocols {
+            self.cancel_inflight_transfers_for_protocol(&mut state, *protocol, now)
                 .await?;
         }
         for adapter_state in changed_adapters {
@@ -473,7 +475,20 @@ impl EngineCore {
             );
         }
 
-        to_json_value(&state.settings)
+        let response = to_json_value(&state.settings)?;
+        drop(state);
+
+        if disabled_protocols.contains(&ProtocolKind::Localsend) {
+            localsend_flow::stop_localsend_runtime(self).await;
+        } else if enabled_protocols.contains(&ProtocolKind::Localsend) {
+            let _ = localsend_flow::start_localsend_runtime(self).await;
+        }
+        localsend_flow::sync_localsend_discoverable(self, discoverable, discovery_active).await;
+        if allow_web_sessions {
+            let _ = web_flow::ensure_web_server_started(self).await;
+        }
+
+        Ok(response)
     }
 
     fn handle_transport_get_capabilities(&self) -> CoreResult<Value> {
@@ -494,7 +509,10 @@ impl EngineCore {
         to_json_value(&list)
     }
 
-    async fn handle_adapter_set_enabled(&self, params: Option<Value>) -> CoreResult<Value> {
+    async fn handle_adapter_set_enabled(
+        self: &Arc<Self>,
+        params: Option<Value>,
+    ) -> CoreResult<Value> {
         #[derive(Deserialize)]
         struct Params {
             protocol: ProtocolKind,
@@ -502,42 +520,56 @@ impl EngineCore {
         }
         let params: Params = parse_params(params)?;
 
-        let mut state = self.state.lock().await;
-        ensure_not_shutting_down(&state)?;
+        let (payload, start_localsend, stop_localsend) = {
+            let mut state = self.state.lock().await;
+            ensure_not_shutting_down(&state)?;
 
-        let was_enabled = state.adapters.get(params.protocol).state().enabled;
-        let updated = state
-            .adapters
-            .set_enabled(params.protocol, params.enabled)?;
+            let was_enabled = state.adapters.get(params.protocol).state().enabled;
+            let updated = state
+                .adapters
+                .set_enabled(params.protocol, params.enabled)?;
 
-        let now = current_timestamp_ms();
-        let mut next_settings = state.settings.clone();
-        if let Some(cfg) = next_settings
-            .protocol_configs
-            .iter_mut()
-            .find(|cfg| cfg.protocol == params.protocol)
-        {
-            cfg.enabled = updated.enabled;
+            let now = current_timestamp_ms();
+            let mut next_settings = state.settings.clone();
+            if let Some(cfg) = next_settings
+                .protocol_configs
+                .iter_mut()
+                .find(|cfg| cfg.protocol == params.protocol)
+            {
+                cfg.enabled = updated.enabled;
+            }
+            next_settings.updated_at = now;
+            self.store.save_settings(&next_settings).await?;
+            state.settings = next_settings;
+            lan_flow::sync_mdns_advertisement(
+                self,
+                &state.identity,
+                state.settings.discoverable,
+                state.discovery_active,
+            );
+
+            if was_enabled && !updated.enabled {
+                self.cancel_inflight_transfers_for_protocol(&mut state, params.protocol, now)
+                    .await?;
+            }
+
+            let payload = to_json_value(&updated)?;
+            state
+                .events
+                .broadcast(now, EventKind::AdapterStateChanged, payload.clone());
+
+            let start_ls =
+                params.protocol == ProtocolKind::Localsend && !was_enabled && updated.enabled;
+            let stop_ls =
+                params.protocol == ProtocolKind::Localsend && was_enabled && !updated.enabled;
+            (payload, start_ls, stop_ls)
+        };
+
+        if stop_localsend {
+            localsend_flow::stop_localsend_runtime(self).await;
+        } else if start_localsend {
+            let _ = localsend_flow::start_localsend_runtime(self).await;
         }
-        next_settings.updated_at = now;
-        self.store.save_settings(&next_settings).await?;
-        state.settings = next_settings;
-        lan_flow::sync_mdns_advertisement(
-            self,
-            &state.identity,
-            state.settings.discoverable,
-            state.discovery_active,
-        );
-
-        if was_enabled && !updated.enabled {
-            self.cancel_inflight_transfers_for_protocol(&mut state, params.protocol, now)
-                .await?;
-        }
-
-        let payload = to_json_value(&updated)?;
-        state
-            .events
-            .broadcast(now, EventKind::AdapterStateChanged, payload.clone());
 
         Ok(payload)
     }
@@ -547,35 +579,51 @@ impl EngineCore {
     // -------------------------------------------------------------------------
 
     async fn handle_discovery_start(&self) -> CoreResult<Value> {
-        let mut state = self.state.lock().await;
-        ensure_not_shutting_down(&state)?;
-        state.discovery_active = true;
-        lan_flow::sync_mdns_advertisement(self, &state.identity, state.settings.discoverable, true);
+        let discoverable = {
+            let mut state = self.state.lock().await;
+            ensure_not_shutting_down(&state)?;
+            state.discovery_active = true;
+            lan_flow::sync_mdns_advertisement(
+                self,
+                &state.identity,
+                state.settings.discoverable,
+                true,
+            );
+            state.settings.discoverable
+        };
+        localsend_flow::sync_localsend_discoverable(self, discoverable, true).await;
         Ok(json!({ "active": true, "ok": true }))
     }
 
     async fn handle_discovery_stop(&self) -> CoreResult<Value> {
-        let mut state = self.state.lock().await;
-        ensure_not_shutting_down(&state)?;
-        state.discovery_active = false;
-        lan_flow::sync_mdns_advertisement(
-            self,
-            &state.identity,
-            state.settings.discoverable,
-            false,
-        );
+        let discoverable = {
+            let mut state = self.state.lock().await;
+            ensure_not_shutting_down(&state)?;
+            state.discovery_active = false;
+            lan_flow::sync_mdns_advertisement(
+                self,
+                &state.identity,
+                state.settings.discoverable,
+                false,
+            );
+            state.settings.discoverable
+        };
+        localsend_flow::sync_localsend_discoverable(self, discoverable, false).await;
         Ok(json!({ "active": false, "ok": true }))
     }
 
     async fn handle_discovery_refresh(&self) -> CoreResult<Value> {
-        let state = self.state.lock().await;
-        ensure_not_shutting_down(&state)?;
-        lan_flow::sync_mdns_advertisement(
-            self,
-            &state.identity,
-            state.settings.discoverable,
-            state.discovery_active,
-        );
+        {
+            let state = self.state.lock().await;
+            ensure_not_shutting_down(&state)?;
+            lan_flow::sync_mdns_advertisement(
+                self,
+                &state.identity,
+                state.settings.discoverable,
+                state.discovery_active,
+            );
+        }
+        localsend_flow::refresh_localsend_discovery(self).await;
         let now = current_timestamp_ms();
         Ok(json!({ "refreshed_at": now, "ok": true }))
     }
@@ -595,6 +643,8 @@ impl EngineCore {
         #[derive(Default, Deserialize)]
         struct Params {
             #[serde(default)]
+            protocol: Option<ProtocolKind>,
+            #[serde(default)]
             endpoint: Option<String>,
             #[serde(default)]
             host: Option<String>,
@@ -604,14 +654,28 @@ impl EngineCore {
             expected_device_id: Option<String>,
         }
         let params: Params = parse_params(params)?;
-        let device = lan_flow::probe_endpoint(
-            self,
-            params.endpoint,
-            params.host,
-            params.port,
-            params.expected_device_id,
-        )
-        .await?;
+        let is_http_endpoint = params.endpoint.as_deref().is_some_and(|ep| {
+            let lower = ep.trim().to_ascii_lowercase();
+            lower.starts_with("http://") || lower.starts_with("https://")
+        });
+        let device = if params.protocol == Some(ProtocolKind::Localsend) || is_http_endpoint {
+            localsend_flow::probe_localsend_endpoint(
+                self,
+                params.endpoint,
+                params.host,
+                params.port,
+            )
+            .await?
+        } else {
+            lan_flow::probe_endpoint(
+                self,
+                params.endpoint,
+                params.host,
+                params.port,
+                params.expected_device_id,
+            )
+            .await?
+        };
         to_json_value(&device)
     }
 
@@ -1027,7 +1091,7 @@ impl EngineCore {
             #[serde(default)]
             preferred_channel: Option<ChannelKind>,
             #[serde(default)]
-            _verification_pin: Option<String>,
+            verification_pin: Option<String>,
             #[serde(default)]
             detach_on_disconnect: Option<bool>,
         }
@@ -1084,18 +1148,17 @@ impl EngineCore {
         };
 
         if let Some(ref ws_id) = params.target.web_session_id {
-            if let Some(proto) = params.protocol {
-                if proto != ProtocolKind::Omnidrop {
-                    return Err(CoreError::new(
-                        ErrorCode::AdapterCapabilityUnsupported,
-                        "web session targets require protocol omnidrop",
-                    ));
-                }
-            }
-            return Err(CoreError::new(
-                ErrorCode::WebSessionNotFound,
-                format!("web session '{ws_id}' not found"),
-            ));
+            let (submitted, expanded_items) = web_flow::start_outgoing_web_transfer(
+                self,
+                client_session_id,
+                transfer,
+                items,
+                ws_id.trim(),
+                params.protocol,
+                effective_detach,
+            )
+            .await?;
+            return transfer_with_items_json(&submitted, &expanded_items);
         }
 
         let Some(peer_id) = params
@@ -1119,6 +1182,7 @@ impl EngineCore {
             peer_id,
             params.protocol,
             params.preferred_channel,
+            params.verification_pin,
             effective_detach,
         )
         .await?;
@@ -1147,7 +1211,7 @@ impl EngineCore {
             #[serde(default)]
             preferred_channel: Option<ChannelKind>,
             #[serde(default)]
-            _verification_pin: Option<String>,
+            verification_pin: Option<String>,
             #[serde(default)]
             detach_on_disconnect: Option<bool>,
         }
@@ -1169,34 +1233,6 @@ impl EngineCore {
         let transfer_id = Uuid::new_v4().to_string();
         // Validate canonical paths / UTF-8 payloads before checking peer availability.
         let raw_items = build_draft_items(&transfer_id, &params.items)?;
-
-        if let Some(ref ws_id) = params.target.web_session_id {
-            if let Some(proto) = params.protocol {
-                if proto != ProtocolKind::Omnidrop {
-                    return Err(CoreError::new(
-                        ErrorCode::AdapterCapabilityUnsupported,
-                        "web session targets require protocol omnidrop",
-                    ));
-                }
-            }
-            return Err(CoreError::new(
-                ErrorCode::WebSessionNotFound,
-                format!("web session '{ws_id}' not found"),
-            ));
-        }
-
-        let Some(peer_id) = params
-            .target
-            .peer_device_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            return Err(CoreError::new(
-                ErrorCode::InvalidArgument,
-                "target must specify peer_device_id or web_session_id",
-            ));
-        };
 
         let now = current_timestamp_ms();
         let total_bytes: u64 = raw_items.iter().map(|i| i.size_bytes).sum();
@@ -1224,6 +1260,33 @@ impl EngineCore {
             finished_at: None,
         };
 
+        if let Some(ref ws_id) = params.target.web_session_id {
+            let (submitted, expanded_items) = web_flow::start_outgoing_web_transfer(
+                self,
+                client_session_id,
+                transfer,
+                raw_items,
+                ws_id.trim(),
+                params.protocol,
+                detach_on_disconnect,
+            )
+            .await?;
+            return transfer_with_items_json(&submitted, &expanded_items);
+        }
+
+        let Some(peer_id) = params
+            .target
+            .peer_device_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Err(CoreError::new(
+                ErrorCode::InvalidArgument,
+                "target must specify peer_device_id or web_session_id",
+            ));
+        };
+
         let (submitted, expanded_items) = lan_flow::start_outgoing_lan_transfer(
             self,
             client_session_id,
@@ -1232,6 +1295,7 @@ impl EngineCore {
             peer_id,
             params.protocol,
             params.preferred_channel,
+            params.verification_pin,
             detach_on_disconnect,
         )
         .await?;
@@ -1338,6 +1402,18 @@ impl EngineCore {
             .volatile_verification_codes
             .remove(&transfer.transfer_id);
         state.pending_incoming_offers.remove(&transfer.transfer_id);
+        localsend_flow::remove_incoming_session_by_transfer_id(
+            &mut state.localsend_incoming_sessions,
+            &transfer.transfer_id,
+        );
+        if let Some(up) = state.web_incoming_uploads.remove(&transfer.transfer_id) {
+            let _ = up
+                .decision_tx
+                .send(web_flow::WebIncomingUploadDecision::Cancelled(
+                    ErrorCode::TransferCancelledLocal,
+                ));
+        }
+        state.web_outgoing_downloads.remove(&transfer.transfer_id);
         if let Some(cancel_tx) = state.active_transfer_cancels.remove(&transfer.transfer_id) {
             let _ = cancel_tx.send(true);
         }
@@ -1511,117 +1587,120 @@ impl EngineCore {
     // 2.6 Web Sessions
     // -------------------------------------------------------------------------
 
-    async fn handle_web_session_create(&self, params: Option<Value>) -> CoreResult<Value> {
+    async fn handle_web_session_create(
+        self: &Arc<Self>,
+        client_session_id: &str,
+        params: Option<Value>,
+    ) -> CoreResult<Value> {
         #[derive(Deserialize)]
         struct Params {
-            #[serde(rename = "mode")]
-            _mode: WebSessionMode,
+            mode: WebSessionMode,
             #[serde(default)]
-            _preset_transfer_id: Option<String>,
+            preset_transfer_id: Option<String>,
             #[serde(default)]
             items: Option<Vec<DraftItemInput>>,
             #[serde(default)]
             preferred_channel: Option<ChannelKind>,
             #[serde(default)]
-            _max_transfers: Option<u32>,
+            max_transfers: Option<u32>,
             #[serde(default)]
-            _ttl_seconds: Option<u32>,
+            ttl_seconds: Option<u32>,
             #[serde(default)]
             detach_on_disconnect: Option<bool>,
         }
         let params: Params = parse_params(params)?;
+        let inline_items = match params.items {
+            Some(ref raw) => Some(build_draft_items("web-preflight", raw)?),
+            None => None,
+        };
 
-        if params.detach_on_disconnect == Some(true)
-            && self.owner_kind == RuntimeOwnerKind::CliEphemeral
-        {
-            return Err(CoreError::new(
-                ErrorCode::RuntimeDetachUnsupported,
-                "detach_on_disconnect=true requires a persistent desktop or daemon runtime owner",
-            ));
-        }
-
-        if let Some(ref items) = params.items {
-            let _validated = build_draft_items("web-preflight", items)?;
-        }
-
-        let state = self.state.lock().await;
-        ensure_not_shutting_down(&state)?;
-        let _resolved_channel = resolve_web_session_channel(
+        let session = web_flow::create_web_session(
+            self,
+            client_session_id,
+            params.mode,
+            params.preset_transfer_id,
+            inline_items,
             params.preferred_channel,
-            state.settings.allow_web_sessions,
-            state.settings.allow_encrypted_relay,
-        )?;
+            params.max_transfers,
+            params.ttl_seconds,
+            params.detach_on_disconnect.unwrap_or(false),
+        )
+        .await?;
 
-        Err(CoreError::new(
-            ErrorCode::ChannelUnavailable,
-            "web session endpoint host is not available in this runtime build",
-        ))
+        to_json_value(&session)
     }
 
-    fn handle_web_session_approve_peer(&self, params: Option<Value>) -> CoreResult<Value> {
+    async fn handle_web_session_approve_peer(&self, params: Option<Value>) -> CoreResult<Value> {
         #[derive(Deserialize)]
         struct Params {
             session_id: String,
             pending_peer_id: String,
         }
         let params: Params = parse_params(params)?;
-        if params.session_id.trim().is_empty() || params.pending_peer_id.trim().is_empty() {
+        let sid = params.session_id.trim();
+        let pid = params.pending_peer_id.trim();
+        if sid.is_empty() || pid.is_empty() {
             return Err(CoreError::new(
                 ErrorCode::InvalidArgument,
                 "session_id and pending_peer_id must be non-empty",
             ));
         }
-        Err(CoreError::new(
-            ErrorCode::WebSessionNotFound,
-            format!("web session '{}' not found", params.session_id),
-        ))
+        let session = web_flow::approve_web_session_peer(self, sid, pid).await?;
+        to_json_value(&session)
     }
 
-    fn handle_web_session_reject_peer(&self, params: Option<Value>) -> CoreResult<Value> {
+    async fn handle_web_session_reject_peer(&self, params: Option<Value>) -> CoreResult<Value> {
         #[derive(Deserialize)]
         struct Params {
             session_id: String,
             pending_peer_id: String,
         }
         let params: Params = parse_params(params)?;
-        if params.session_id.trim().is_empty() || params.pending_peer_id.trim().is_empty() {
+        let sid = params.session_id.trim();
+        let pid = params.pending_peer_id.trim();
+        if sid.is_empty() || pid.is_empty() {
             return Err(CoreError::new(
                 ErrorCode::InvalidArgument,
                 "session_id and pending_peer_id must be non-empty",
             ));
         }
-        Err(CoreError::new(
-            ErrorCode::WebSessionNotFound,
-            format!("web session '{}' not found", params.session_id),
-        ))
+        let session = web_flow::reject_web_session_peer(self, sid, pid).await?;
+        to_json_value(&session)
     }
 
-    fn handle_web_session_close(&self, params: Option<Value>) -> CoreResult<Value> {
+    async fn handle_web_session_close(&self, params: Option<Value>) -> CoreResult<Value> {
         #[derive(Deserialize)]
         struct Params {
             session_id: String,
         }
         let params: Params = parse_params(params)?;
-        if params.session_id.trim().is_empty() {
+        let sid = params.session_id.trim();
+        if sid.is_empty() {
             return Err(CoreError::new(
                 ErrorCode::InvalidArgument,
                 "session_id must not be empty",
             ));
         }
-        Err(CoreError::new(
-            ErrorCode::WebSessionNotFound,
-            format!("web session '{}' not found", params.session_id),
-        ))
+        let session = web_flow::close_or_expire_web_session(
+            self,
+            sid,
+            omnidrop_core::WebSessionState::Closed,
+            ErrorCode::TransferCancelledLocal,
+            "closed by host web_session.close",
+        )
+        .await?;
+        to_json_value(&session)
     }
 
-    fn handle_web_session_list(&self, params: Option<Value>) -> CoreResult<Value> {
+    async fn handle_web_session_list(&self, params: Option<Value>) -> CoreResult<Value> {
         #[derive(Default, Deserialize)]
         struct Params {
             #[serde(default)]
-            _include_closed: bool,
+            include_closed: bool,
         }
-        let _params: Params = parse_params(params)?;
-        Ok(json!([]))
+        let params: Params = parse_params(params)?;
+        let sessions = web_flow::list_web_sessions(self, params.include_closed).await;
+        to_json_value(&sessions)
     }
 
     // -------------------------------------------------------------------------
@@ -1668,6 +1747,14 @@ impl EngineCore {
         live_devices.sort_by(|a, b| a.device_id.cmp(&b.device_id));
         let devices_json = to_json_value(&live_devices)?;
         let active_transfers_json = to_json_value(&active_transfers)?;
+        let mut active_web_sessions: Vec<&omnidrop_core::WebSession> = state
+            .web_sessions
+            .values()
+            .filter(|s| !s.session.state.is_terminal())
+            .map(|s| &s.session)
+            .collect();
+        active_web_sessions.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+        let active_web_sessions_json = to_json_value(&active_web_sessions)?;
 
         let reg = state.events.subscribe(
             client_session_id,
@@ -1681,7 +1768,7 @@ impl EngineCore {
                     "adapters": adapters_json,
                     "devices": devices_json,
                     "active_transfers": active_transfers_json,
-                    "active_web_sessions": [],
+                    "active_web_sessions": active_web_sessions_json,
                     "snapshot_seq": snapshot_seq,
                 })
             },
@@ -1775,7 +1862,14 @@ impl EngineCore {
                 .into_iter()
                 .filter(|tr| !tr.state.is_terminal())
                 .count();
-            let active_web_sessions = 0usize;
+            let active_web_sessions = {
+                let state = self.state.lock().await;
+                state
+                    .web_sessions
+                    .values()
+                    .filter(|s| !s.session.state.is_terminal())
+                    .count()
+            };
 
             if active_transfers > 0 || active_web_sessions > 0 {
                 return Err(CoreError::new(
@@ -1837,6 +1931,10 @@ impl EngineCore {
                 .volatile_verification_codes
                 .remove(&transfer.transfer_id);
             state.pending_incoming_offers.remove(&transfer.transfer_id);
+            localsend_flow::remove_incoming_session_by_transfer_id(
+                &mut state.localsend_incoming_sessions,
+                &transfer.transfer_id,
+            );
             if let Some(cancel_tx) = state.active_transfer_cancels.remove(&transfer.transfer_id) {
                 let _ = cancel_tx.send(true);
             }
@@ -1896,6 +1994,10 @@ impl EngineCore {
                 .volatile_verification_codes
                 .remove(&transfer.transfer_id);
             state.pending_incoming_offers.remove(&transfer.transfer_id);
+            localsend_flow::remove_incoming_session_by_transfer_id(
+                &mut state.localsend_incoming_sessions,
+                &transfer.transfer_id,
+            );
             if let Some(cancel_tx) = state.active_transfer_cancels.remove(&transfer.transfer_id) {
                 let _ = cancel_tx.send(true);
             }
@@ -2131,41 +2233,9 @@ fn validate_canonical_absolute_path(field_name: &str, raw: &str) -> CoreResult<(
 }
 
 fn validate_writable_directory(dir: &Path) -> CoreResult<()> {
-    let meta = std::fs::metadata(dir).map_err(|err| {
-        CoreError::new(
-            ErrorCode::StoragePathNotWritable,
-            format!(
-                "receive_directory '{}' is not accessible: {err}",
-                dir.display()
-            ),
-        )
-    })?;
-    if !meta.is_dir() {
-        return Err(CoreError::new(
-            ErrorCode::StoragePathNotWritable,
-            format!("receive_directory '{}' is not a directory", dir.display()),
-        ));
-    }
-
-    let probe_path = dir.join(format!(".omnidrop-write-probe-{}", Uuid::new_v4()));
-    let probe = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe_path);
-    match probe {
-        Ok(file) => {
-            drop(file);
-            let _ = std::fs::remove_file(&probe_path);
-            Ok(())
-        }
-        Err(err) => Err(CoreError::new(
-            ErrorCode::StoragePathNotWritable,
-            format!(
-                "receive_directory '{}' is not writable: {err}",
-                dir.display()
-            ),
-        )),
-    }
+    let staging = StagingPaths::new(dir)?;
+    staging.ensure_receive_directory_writable()?;
+    Ok(())
 }
 
 fn parse_params<T: DeserializeOwned>(params: Option<Value>) -> CoreResult<T> {

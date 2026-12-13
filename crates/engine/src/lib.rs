@@ -9,11 +9,14 @@ pub mod dispatch;
 pub mod events;
 pub mod hosted;
 pub(crate) mod lan_flow;
+pub(crate) mod localsend_flow;
+pub(crate) mod web_flow;
 
 pub use events::{EventBus, SubscriptionRegistration};
 pub use hosted::{connect_hosted_ipc, HostedRuntime, HostedRuntimeOptions};
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -328,12 +331,39 @@ fn default_ipc_endpoint() -> String {
     }
 }
 
+/// Legacy default receive directory used before user-Downloads resolution.
+pub(crate) const LEGACY_DEFAULT_RECEIVE_DIRECTORY: &str = "/tmp/omnidrop-downloads";
+
 pub(crate) fn default_receive_directory() -> String {
-    if cfg!(windows) {
-        r"C:\Users\Public\Downloads".to_string()
-    } else {
-        "/tmp/omnidrop-downloads".to_string()
+    default_receive_directory_for(None)
+}
+
+pub(crate) fn default_receive_directory_for(data_dir: Option<&Path>) -> String {
+    let home_env = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    if let Ok(home) = std::env::var(home_env) {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            let home_path = PathBuf::from(trimmed);
+            if home_path.is_absolute() {
+                return home_path
+                    .join("Downloads")
+                    .join("OmniDrop")
+                    .display()
+                    .to_string();
+            }
+        }
     }
+
+    if let Some(dir) = data_dir {
+        if dir.is_absolute() {
+            return dir.join("downloads").display().to_string();
+        }
+    }
+
+    std::env::temp_dir()
+        .join("omnidrop-downloads")
+        .display()
+        .to_string()
 }
 
 #[cfg(test)]

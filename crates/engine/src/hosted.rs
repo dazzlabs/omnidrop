@@ -9,7 +9,7 @@ use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -29,7 +29,7 @@ use omnidrop_storage::{
 };
 use omnidrop_transport::{
     LocalIpcDescriptor, LocalIpcHandler, LocalIpcTransportClient, LocalIpcTransportServer,
-    MdnsLanDiscovery, OmniDropLanServer,
+    MdnsLanDiscovery, OmniDropLanServer, WebLocalServer,
 };
 use serde_json::json;
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, RwLock};
@@ -38,7 +38,14 @@ use uuid::Uuid;
 
 use crate::events::EventBus;
 use crate::lan_flow::{self, LivePairingSession, PendingIncomingOffer, PendingPairingInvitation};
-use crate::{current_timestamp_ms, default_display_name, default_receive_directory, ClientSession};
+use crate::localsend_flow::{
+    self, LocalSendIncomingSession, LocalSendRuntimeHandle, LocalSendRuntimeMeta,
+};
+use crate::web_flow::{self, LiveWebSession, WebIncomingUploadState};
+use crate::{
+    current_timestamp_ms, default_display_name, default_receive_directory_for, ClientSession,
+    LEGACY_DEFAULT_RECEIVE_DIRECTORY,
+};
 
 /// Internal session identifier used by direct in-process `dispatch_local` calls.
 pub(crate) const LOCAL_DISPATCH_SESSION_ID: &str = "__local_host__";
@@ -69,6 +76,11 @@ pub(crate) struct EngineMutableState {
     pub(crate) pending_pairings: HashMap<String, Arc<LivePairingSession>>,
     pub(crate) pending_incoming_offers: HashMap<String, PendingIncomingOffer>,
     pub(crate) active_transfer_cancels: HashMap<String, watch::Sender<bool>>,
+    pub(crate) localsend_incoming_sessions: HashMap<String, LocalSendIncomingSession>,
+    pub(crate) web_sessions: HashMap<String, LiveWebSession>,
+    pub(crate) web_session_tokens: HashMap<String, String>,
+    pub(crate) web_incoming_uploads: HashMap<String, WebIncomingUploadState>,
+    pub(crate) web_outgoing_downloads: HashMap<String, HashSet<String>>,
 }
 
 /// Shared state owned by [`HostedRuntime`] and invoked by [`LocalIpcTransportServer`].
@@ -80,6 +92,10 @@ pub(crate) struct EngineCore {
     pub(crate) lan_server: Arc<OmniDropLanServer>,
     pub(crate) lan_listen_addr: SocketAddr,
     pub(crate) mdns: Option<Arc<MdnsLanDiscovery>>,
+    pub(crate) localsend_runtime: AsyncMutex<Option<LocalSendRuntimeHandle>>,
+    pub(crate) localsend_meta: StdRwLock<Option<LocalSendRuntimeMeta>>,
+    pub(crate) web_server: AsyncMutex<Option<WebLocalServer>>,
+    pub(crate) web_listen_addr: StdRwLock<Option<SocketAddr>>,
     pub(crate) state: AsyncMutex<EngineMutableState>,
     pub(crate) shutdown_tx: watch::Sender<bool>,
     pub(crate) owner_kind: RuntimeOwnerKind,
@@ -163,65 +179,88 @@ impl EngineCore {
     }
 
     /// Detaches `client_session_id` (idempotent), unregisters its event
-    /// subscriptions, and cancels any non-terminal foreground transfers owned
-    /// by that session where `detach_on_disconnect == false`.
+    /// subscriptions, closes foreground web sessions (`detach_on_disconnect == false`),
+    /// and cancels any non-terminal foreground transfers owned by that session
+    /// where `detach_on_disconnect == false` (preserving preset drafts bound to
+    /// detached web sessions).
     pub(crate) async fn detach_session(&self, client_session_id: &str) -> bool {
-        let mut state = self.state.lock().await;
-        let removed = state.sessions.remove(client_session_id).is_some();
-        state.events.remove_session(client_session_id);
-        self.attached_clients
-            .store(state.sessions.len() as u32, Ordering::SeqCst);
+        let removed = {
+            let mut state = self.state.lock().await;
+            let removed = state.sessions.remove(client_session_id).is_some();
+            state.events.remove_session(client_session_id);
+            self.attached_clients
+                .store(state.sessions.len() as u32, Ordering::SeqCst);
 
-        let foreground_transfer_ids: Vec<String> = state
-            .transfer_owners
-            .iter()
-            .filter(|(_, owner)| {
-                owner.owner_session_id == client_session_id && !owner.detach_on_disconnect
-            })
-            .map(|(transfer_id, _)| transfer_id.clone())
-            .collect();
+            let detached_presets = web_flow::detached_preset_transfer_ids(&state.web_sessions);
 
-        if !foreground_transfer_ids.is_empty() {
-            let now = current_timestamp_ms();
-            let default_receive_dir = state.settings.receive_directory.clone();
-            for transfer_id in foreground_transfer_ids {
-                state.transfer_owners.remove(&transfer_id);
-                state.volatile_verification_codes.remove(&transfer_id);
-                state.pending_incoming_offers.remove(&transfer_id);
-                if let Some(cancel_tx) = state.active_transfer_cancels.remove(&transfer_id) {
-                    let _ = cancel_tx.send(true);
-                }
+            let foreground_transfer_ids: Vec<String> = state
+                .transfer_owners
+                .iter()
+                .filter(|(transfer_id, owner)| {
+                    owner.owner_session_id == client_session_id
+                        && !owner.detach_on_disconnect
+                        && !detached_presets.contains(*transfer_id)
+                })
+                .map(|(transfer_id, _)| transfer_id.clone())
+                .collect();
 
-                if let Ok(Some(mut transfer)) = self.store.get_transfer(&transfer_id).await {
-                    if !transfer.state.is_terminal() {
-                        let prev = transfer.state;
-                        if TransferState::transition_at(
-                            &mut transfer,
-                            TransferState::Cancelled,
-                            Some(ErrorCode::TransferCancelledLocal),
-                            now,
-                        )
-                        .is_ok()
-                        {
-                            transfer.error_message =
-                                Some("cancelled because owning client detached".to_string());
-                            let _ = self.store.save_transfer(&transfer).await;
-                            cleanup_transfer_staging_dirs(
-                                &transfer_id,
-                                &default_receive_dir,
-                                transfer.receive_directory_applied.as_deref(),
-                            );
-                            state.events.broadcast(
+            if !foreground_transfer_ids.is_empty() {
+                let now = current_timestamp_ms();
+                let default_receive_dir = state.settings.receive_directory.clone();
+                for transfer_id in foreground_transfer_ids {
+                    state.transfer_owners.remove(&transfer_id);
+                    state.volatile_verification_codes.remove(&transfer_id);
+                    state.pending_incoming_offers.remove(&transfer_id);
+                    localsend_flow::remove_incoming_session_by_transfer_id(
+                        &mut state.localsend_incoming_sessions,
+                        &transfer_id,
+                    );
+                    if let Some(up) = state.web_incoming_uploads.remove(&transfer_id) {
+                        let _ =
+                            up.decision_tx
+                                .send(web_flow::WebIncomingUploadDecision::Cancelled(
+                                    ErrorCode::TransferCancelledLocal,
+                                ));
+                    }
+                    state.web_outgoing_downloads.remove(&transfer_id);
+                    if let Some(cancel_tx) = state.active_transfer_cancels.remove(&transfer_id) {
+                        let _ = cancel_tx.send(true);
+                    }
+
+                    if let Ok(Some(mut transfer)) = self.store.get_transfer(&transfer_id).await {
+                        if !transfer.state.is_terminal() {
+                            let prev = transfer.state;
+                            if TransferState::transition_at(
+                                &mut transfer,
+                                TransferState::Cancelled,
+                                Some(ErrorCode::TransferCancelledLocal),
                                 now,
-                                EventKind::TransferStateChanged,
-                                transfer_state_changed_payload(&transfer, Some(prev)),
-                            );
+                            )
+                            .is_ok()
+                            {
+                                transfer.error_message =
+                                    Some("cancelled because owning client detached".to_string());
+                                let _ = self.store.save_transfer(&transfer).await;
+                                cleanup_transfer_staging_dirs(
+                                    &transfer_id,
+                                    &default_receive_dir,
+                                    transfer.receive_directory_applied.as_deref(),
+                                );
+                                state.events.broadcast(
+                                    now,
+                                    EventKind::TransferStateChanged,
+                                    transfer_state_changed_payload(&transfer, Some(prev)),
+                                );
+                            }
                         }
                     }
                 }
             }
-        }
 
+            removed
+        };
+
+        web_flow::detach_web_sessions_for_client(self, client_session_id).await;
         removed
     }
 
@@ -262,6 +301,15 @@ impl EngineCore {
             let _ = cancel_tx.send(true);
         }
         state.pending_incoming_offers.clear();
+        state.localsend_incoming_sessions.clear();
+        for (_, up) in state.web_incoming_uploads.drain() {
+            let _ = up
+                .decision_tx
+                .send(web_flow::WebIncomingUploadDecision::Cancelled(
+                    ErrorCode::TransferCancelledLocal,
+                ));
+        }
+        state.web_outgoing_downloads.clear();
         state.pending_invitations.clear();
         let drained_pairings: Vec<Arc<LivePairingSession>> =
             state.pending_pairings.drain().map(|(_, s)| s).collect();
@@ -468,6 +516,7 @@ impl HostedRuntime {
             &store,
             &credentials,
             &mut adapters,
+            layout.data_dir(),
             options.default_receive_dir.as_deref(),
             now,
         )
@@ -504,6 +553,9 @@ impl HostedRuntime {
             }
         };
 
+        let localsend_enabled = adapters.get(ProtocolKind::Localsend).state().enabled;
+        let allow_web_sessions = settings.allow_web_sessions;
+
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let core = Arc::new(EngineCore {
             layout: layout.clone(),
@@ -513,6 +565,10 @@ impl HostedRuntime {
             lan_server: Arc::clone(&lan_server),
             lan_listen_addr,
             mdns: mdns.clone(),
+            localsend_runtime: AsyncMutex::new(None),
+            localsend_meta: StdRwLock::new(None),
+            web_server: AsyncMutex::new(None),
+            web_listen_addr: StdRwLock::new(None),
             state: AsyncMutex::new(EngineMutableState {
                 identity,
                 settings,
@@ -529,6 +585,11 @@ impl HostedRuntime {
                 pending_pairings: HashMap::new(),
                 pending_incoming_offers: HashMap::new(),
                 active_transfer_cancels: HashMap::new(),
+                localsend_incoming_sessions: HashMap::new(),
+                web_sessions: HashMap::new(),
+                web_session_tokens: HashMap::new(),
+                web_incoming_uploads: HashMap::new(),
+                web_outgoing_downloads: HashMap::new(),
             }),
             shutdown_tx,
             owner_kind,
@@ -539,6 +600,15 @@ impl HostedRuntime {
             attached_clients: AtomicU32::new(0),
             shutting_down_flag: AtomicBool::new(false),
         });
+
+        // 5b. Start LocalSend v2 server & multicast discovery when `localsend` is enabled,
+        //     and bind the `web_local` HTTP server when `allow_web_sessions == true`.
+        if localsend_enabled {
+            let _ = localsend_flow::start_localsend_runtime(&core).await;
+        }
+        if allow_web_sessions {
+            let _ = web_flow::ensure_web_server_started(&core).await;
+        }
 
         // 6. Optionally generate fresh 32-byte per-epoch IPC auth token, write `ipc.token` (0600),
         //    bind local-only IPC server (0600), update `runtime.lock` metadata, and write
@@ -667,6 +737,32 @@ impl HostedRuntime {
         self.core.lan_listen_addr
     }
 
+    /// Returns the currently bound LocalSend v2 HTTP/HTTPS listener address,
+    /// or `None` when the `localsend` adapter is disabled.
+    pub fn localsend_listen_addr(&self) -> Option<SocketAddr> {
+        self.core
+            .localsend_meta
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|m| m.listen_addr))
+    }
+
+    /// Returns the active LocalSend v2 wire protocol (`"https"` or `"http"`),
+    /// or `None` when the `localsend` adapter is disabled.
+    pub fn localsend_protocol(&self) -> Option<String> {
+        self.core
+            .localsend_meta
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|m| m.protocol.clone()))
+    }
+
+    /// Returns the currently bound clientless `WebSession` (`web_local`) HTTP
+    /// listener socket address, if bound.
+    pub fn web_listen_addr(&self) -> Option<SocketAddr> {
+        self.core.web_listen_addr.read().ok().and_then(|g| *g)
+    }
+
     /// Returns a live snapshot of [`RuntimeInstanceInfo`] including the current
     /// `attached_clients` count.
     pub fn runtime_info(&self) -> RuntimeInstanceInfo {
@@ -755,10 +851,28 @@ impl HostedRuntime {
         let had_clients_or_subs = self.core.begin_drain().await?;
 
         let mut resources = self.resources.lock().await;
+        // Tear down LocalSend v2 server/multicast and WebLocalServer cleanly.
+        localsend_flow::stop_localsend_runtime(&self.core).await;
+        web_flow::shutdown_web_runtime(&self.core).await;
+
         // Tear down LAN TCP listener and mDNS discovery cleanly.
         self.core.lan_server.shutdown().await;
         if let Some(ref mdns) = self.core.mdns {
             mdns.shutdown();
+        }
+        if let Ok(mut ls_guard) = self.core.localsend_runtime.try_lock() {
+            if let Some(mut handle) = ls_guard.take() {
+                handle.server.shutdown();
+                if let Some(ref mut disc) = handle.discovery {
+                    disc.shutdown();
+                }
+                if let Some(task) = handle.discovery_task.take() {
+                    task.abort();
+                }
+            }
+        }
+        if let Ok(mut web_guard) = self.core.web_server.try_lock() {
+            let _ = web_guard.take();
         }
         if let Some(handle) = resources.lan_accept_task.take() {
             let _ = tokio::time::timeout(Duration::from_millis(500), handle).await;
@@ -797,6 +911,20 @@ impl Drop for HostedRuntime {
         let _ = self.core.shutdown_tx.send(true);
         if let Some(ref mdns) = self.core.mdns {
             mdns.shutdown();
+        }
+        if let Ok(mut ls_guard) = self.core.localsend_runtime.try_lock() {
+            if let Some(mut handle) = ls_guard.take() {
+                handle.server.shutdown();
+                if let Some(ref mut disc) = handle.discovery {
+                    disc.shutdown();
+                }
+                if let Some(task) = handle.discovery_task.take() {
+                    task.abort();
+                }
+            }
+        }
+        if let Ok(mut web_guard) = self.core.web_server.try_lock() {
+            let _ = web_guard.take();
         }
         if let Ok(mut resources) = self.resources.try_lock() {
             if let Some(handle) = resources.lan_accept_task.take() {
@@ -991,18 +1119,26 @@ async fn load_or_create_settings(
     store: &SqliteStateStore,
     credentials: &PrivateFileCredentialStore,
     adapters: &mut AdapterRegistry,
+    data_dir: &Path,
     default_receive_dir: Option<&Path>,
     now: u64,
 ) -> CoreResult<ReceiveSettings> {
+    let resolved_default_dir = default_receive_dir
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.display().to_string())
+        .unwrap_or_else(|| default_receive_directory_for(Some(data_dir)));
+
     let mut settings = match store.load_settings().await? {
-        Some(loaded) => loaded,
-        None => {
-            let initial_dir = default_receive_dir
-                .filter(|dir| !dir.as_os_str().is_empty())
-                .map(|dir| dir.display().to_string())
-                .unwrap_or_else(default_receive_directory);
-            ReceiveSettings::with_defaults(initial_dir, now)
+        Some(mut loaded) => {
+            if loaded.receive_directory == LEGACY_DEFAULT_RECEIVE_DIRECTORY
+                && !Path::new(LEGACY_DEFAULT_RECEIVE_DIRECTORY).exists()
+            {
+                loaded.receive_directory = resolved_default_dir;
+                loaded.updated_at = now;
+            }
+            loaded
         }
+        None => ReceiveSettings::with_defaults(resolved_default_dir, now),
     };
 
     // Ensure canonical ordering of all 4 protocol configs and synchronize
