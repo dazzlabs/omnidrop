@@ -1,0 +1,10 @@
+[package]
+name = "omnidrop-adapters"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+omnidrop-core = { path = "../core" }
+omnidrop-protocol = { path = "../protocol" }
+omnidrop-transport = { path = "../transport" }
+serde = { workspace = true }

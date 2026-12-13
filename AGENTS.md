@@ -1,69 +1,85 @@
 # AGENTS.md — OmniDrop
 
-OmniDrop (`omnidrop.dazzlabs.io`) is powered by a shared Rust core (`crates/core`) and UniFFI runtime (`packages/runtime/rust`, `uniffi = "=0.31.2"`). Native desktop (`apps/desktop`) and mobile (`apps/mobile`) clients are SwiftUI Xcode projects designed to cross-compile to Windows, Linux, Android, and HarmonyOS via `libnativeapi/crossswift` (`CrossXcodeBuild`).
+OmniDrop (`omnidrop.dazzlabs.io`) is a multi-protocol cross-device drop system (OmniDrop Protocol, LocalSend, Quick Share, AirDrop) built on a 6-crate Rust core/engine workspace, a single Rust CLI + embedded headless daemon (`apps/cli`), a UniFFI bridge (`packages/runtime/rust`, `uniffi = "=0.31.2"`), and native SwiftUI desktop/mobile Xcode projects cross-compiled via `libnativeapi/crossswift` (`CrossXcodeBuild`).
 
 ## Repository Layout
 
 ```text
 omnidrop/
-├── Cargo.toml                 # Rust workspace root (pinned uniffi + macos-size profile)
-├── docs/
-│   └── architecture.md        # Tech stack, dependency DAG, FFI codegen & build pipelines
+├── Cargo.toml                           # Rust workspace root (pinned uniffi + macos-size profile)
+├── specs/                               # Implementation-agnostic product, adapter, transport & protocol specs
+├── docs/architecture.md                 # Tech stack, crate DAG, FFI codegen, IPC & physical SQLite schema
 ├── crates/
-│   └── core/                  # Pure platform-agnostic Rust core (omnidrop-core)
-├── packages/
-│   └── runtime/
-│       ├── rust/              # Shared Rust UniFFI runtime (omnidrop_runtime) + uniffi-bindgen
-│       └── swift/             # Shared SwiftPM bindings (omnidrop-runtime) for desktop & mobile
+│   ├── core/                            # omnidrop-core: entities, enums, 65 ErrorCodes, state machines, path confinement, ProtocolAdapter trait
+│   ├── protocol/                        # omnidrop-protocol: wire framing, E2E AEAD/pairing crypto, 41 Control API & 16 event DTOs
+│   ├── storage/                         # omnidrop-storage: SQLite WAL, OS credential store trait, atomic staging, runtime.lock recovery
+│   ├── transport/                       # omnidrop-transport: LAN discovery/direct, relay client, WebSession endpoint, local IPC
+│   ├── adapters/                        # omnidrop-adapters: adapter registry, deterministic dedup, omnidrop/localsend/quick_share/airdrop
+│   └── engine/                          # omnidrop-engine: local runtime engine, (epoch, seq) event bus, arbitration, detach & shutdown drain
+├── packages/runtime/
+│   ├── rust/                            # omnidrop_runtime: UniFFI bridge + embedded uniffi-bindgen
+│   └── swift/omnidrop_runtime/          # Shared decoupled SwiftPM bindings (omnidrop-runtime)
 ├── apps/
-│   ├── desktop/               # Native macOS Xcode project (+ CrossSwift Win/Linux)
-│   └── mobile/                # Native iOS Xcode project (+ CrossSwift Android/HarmonyOS)
-└── scripts/                   # Codegen (codegen.py) and formatting (format.py)
+│   ├── cli/                             # omnidrop-cli (bin: omnidrop): noun+verb CLI + omnidrop daemon
+│   ├── desktop/                         # macOS SwiftUI Xcode 16 project (+ CrossSwift Win/Linux)
+│   ├── mobile/                          # iOS SwiftUI Xcode 16 project (+ CrossSwift Android/HarmonyOS)
+│   ├── relay/                           # [planned] Stateless zero-knowledge relay service
+│   └── web/                             # [planned] Clientless browser guest UI
+└── scripts/                             # codegen.py, format.py, generate/runtime_bindings.py
 ```
+
+## Specs & Architecture First
+
+- Read [`specs/README.md`](specs/README.md) before changing domain behavior, adapter rules, wire framing, Control APIs, error codes, or client flows, and [`docs/architecture.md`](docs/architecture.md) for concrete crate boundaries, storage schema, and build pipelines.
+- Keep `specs/` implementation-agnostic, schedule-free, and free of unrelated external projects; update affected specs alongside behavioral or protocol changes.
+- Never duplicate domain field catalogs from `specs/` into `docs/` or `AGENTS.md` — link instead.
 
 ## Core Conventions & Invariants
 
 - **Canonical Identifiers**:
-  - Domain: `omnidrop.dazzlabs.io`
-  - macOS & iOS Bundle ID: `io.dazzlabs.omnidrop`
-  - iOS Unit Tests Target ID: `io.dazzlabs.omnidrop.tests`
-  - App Group: `group.io.dazzlabs.omnidrop`
-  - Custom URL Scheme: `omnidrop://`
-  - Rust crates: `omnidrop-core` (`crates/core`), `omnidrop_runtime` (`packages/runtime/rust`)
-  - SwiftPM product & modules: product `omnidrop-runtime`, Swift module `omnidrop_runtime`, C FFI module `omnidrop_runtimeFFI`
-- **Rust Dependency Hygiene**: Keep `crates/core` completely free of UI and platform-specific dependencies. Expose FFI boundaries strictly through `packages/runtime/rust`.
-- **Decoupled Shared SwiftPM Runtime Package**: Never hardcode binary library paths inside `packages/runtime/swift/omnidrop_runtime/Package.swift`. Both `apps/desktop` and `apps/mobile` share this single SwiftPM package across macOS, iOS, Windows, Linux, Android, and HarmonyOS, while each client's build phase compiles and links the active target's native binary (`libomnidrop_desktop_runtime.dylib` on macOS, `libomnidrop_runtime.a` on iOS, `libomnidrop_runtime.so` on Android/Linux, `omnidrop_runtime.dll` on Windows).
-- **Codegen & Portability**:
-  - Never hand-edit generated bindings under `packages/runtime/swift/omnidrop_runtime/Sources/`.
-  - After changing any `#[uniffi::export]` item in `packages/runtime/rust/`, run `python3 scripts/codegen.py`.
-  - `scripts/generate/runtime_bindings.py` strips Apple-only `use ...` directives from `module.modulemap` so non-Apple Swift toolchains can compile `omnidrop_runtimeFFI`.
-  - Guard Apple-only Swift APIs (`AppKit`, `UIKit`, `os`) with `#if os(...)` / `#if canImport(...)`.
-- **Native Client Layering**: Organize `apps/desktop/OmniDrop/` and `apps/mobile/OmniDrop/` into `App/`, `Scenes/`, `Features/`, and `Shared/`. Do not create generic `Components/` directories, and never place `.gitkeep` files inside Xcode `PBXFileSystemSynchronizedRootGroup` folders.
+  - Domain / default relay: `omnidrop.dazzlabs.io` (`_omnidrop._tcp.local.`, URL scheme `omnidrop://`).
+  - Bundle IDs & containers: `io.dazzlabs.omnidrop` (macOS/iOS app), `io.dazzlabs.omnidrop.tests` (iOS tests), `group.io.dazzlabs.omnidrop` (App Group), `io.dazzlabs.omnidrop` (OS credential namespace).
+  - SwiftPM product/modules: product `omnidrop-runtime`, Swift module `omnidrop_runtime`, C FFI module `omnidrop_runtimeFFI`.
+- **Strict Rust Crate DAG & FFI Hygiene**:
+  - Enforce acyclic layering: `core` <- `protocol`/`storage` <- `transport` <- `adapters` <- `engine` <- `apps/cli` & `packages/runtime/rust`.
+  - Keep `crates/core` completely free of UI, networking, async runtime, and OS-specific dependencies.
+  - Expose Swift FFI boundaries strictly through `packages/runtime/rust`; never leak raw FFI types into `crates/`.
+- **Decoupled SwiftPM, Codegen & CrossSwift Portability**:
+  - Never hardcode native binary paths in `packages/runtime/swift/omnidrop_runtime/Package.swift`; each client links its active target binary (`libomnidrop_desktop_runtime.dylib`, `libomnidrop_runtime.a`, `libomnidrop_runtime.so`, `omnidrop_runtime.dll`).
+  - Never hand-edit generated files under `packages/runtime/swift/omnidrop_runtime/Sources/`. After changing any `#[uniffi::export]` item, run `python3 scripts/codegen.py`.
+  - Keep `module.modulemap` stripped of Apple-only `use ...` lines (handled by `scripts/generate/runtime_bindings.py`).
+  - Guard Apple-only Swift APIs (`AppKit`, `UIKit`, `Security`, `os`) with `#if os(...)` / `#if canImport(...)` (use `#if (os(macOS) || os(iOS)) && canImport(...)` when CrossSwift ships partial shims).
+  - Be mindful of macOS App Sandbox entitlements (`apps/desktop/OmniDrop/{DebugProfile,Release}.entitlements`) when touching local IPC or App Group paths (`group.io.dazzlabs.omnidrop`; see [`docs/architecture.md`](docs/architecture.md) §5).
+- **Native Client Layering**:
+  - Organize `apps/desktop/OmniDrop/` and `apps/mobile/OmniDrop/` into `App/`, `Scenes/` (subfolders by UI role such as `Views/` + `Dialogs/` or `Views/` + `Tabs/`, never generic `Components/`), `Features/` (`<Feature>/{Views,Components,...}`), and `Shared/`.
+  - Never place `.gitkeep` files inside Xcode `PBXFileSystemSynchronizedRootGroup` folders.
+- **Security & Single-Instance Runtime Invariants**:
+  - Never store raw private keys, session keys, or plaintext/hashed PINs in SQLite, config files, logs, events, or wire payloads; keep secrets strictly in the OS credential store (`io.dazzlabs.omnidrop`) or volatile memory.
+  - Only the exclusive `runtime.lock` owner may write `state.db`, manipulate staging files, or run crash recovery (`RUNTIME_INTERRUPTED`). Attached clients must use local-only IPC (never TCP/UDP) with per-epoch token auth and canonicalized absolute paths.
+  - Route all 4 protocol adapters through the unified path-confinement, symlink-rejection, and same-volume atomic staging pipeline. Never silently downgrade across protocols, auto-accept third-party protocols, or create `TrustRecord` entries for non-`omnidrop` endpoints.
 
 ## Common Commands
 
 ```bash
-# Rust tests
+# Rust workspace tests & CLI smoke check
 cargo test --workspace
+cargo run -p omnidrop-cli -- --help
 
-# Regenerate UniFFI bindings and format Rust + Swift
+# Regenerate UniFFI bindings and check Rust + Swift formatting
 python3 scripts/codegen.py
 python3 scripts/format.py --check
 
-# Desktop (macOS) build
+# Desktop (macOS) & Mobile (iOS Simulator) builds
 xcodebuild -project apps/desktop/OmniDrop.xcodeproj -scheme OmniDrop -configuration Debug CODE_SIGNING_ALLOWED=NO build
-
-# Mobile (iOS Simulator) build & unit tests
 xcodebuild -project apps/mobile/OmniDrop.xcodeproj -scheme OmniDrop -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 
-# Standalone mobile iOS runtime staticlib build (normally invoked by Xcode)
+# Standalone iOS runtime staticlib & optional CrossSwift checkout
 python3 apps/mobile/scripts/build_runtime.py --platform iphonesimulator --configuration Debug
-
-# Optional CrossSwift checkout for non-Apple builds
 python3 apps/desktop/scripts/bootstrap.py --crossswift-only
 ```
 
 ## Commits & PRs
 
-- Write concise, clear imperative English commit messages focused on a single concern.
-- Do not append attribution trailers to commits or pull request descriptions.
+- Write concise, clear imperative English commit messages (short subject line + brief body when helpful) focused on a single concern.
+- Never append attribution trailers (`Co-Authored-By:`, tool/model names) to commit messages or PR descriptions.
+- Never reference unrelated external projects or competitors in specs, docs, code, or commits.

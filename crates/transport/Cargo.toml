@@ -1,0 +1,14 @@
+[package]
+name = "omnidrop-transport"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+async-trait = { workspace = true }
+omnidrop-core = { path = "../core" }
+omnidrop-protocol = { path = "../protocol" }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tokio = { workspace = true }

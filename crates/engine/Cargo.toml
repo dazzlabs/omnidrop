@@ -1,0 +1,13 @@
+[package]
+name = "omnidrop-engine"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+omnidrop-adapters = { path = "../adapters" }
+omnidrop-core = { path = "../core" }
+omnidrop-protocol = { path = "../protocol" }
+omnidrop-storage = { path = "../storage" }
+omnidrop-transport = { path = "../transport" }
+serde = { workspace = true }
+uuid = { workspace = true }
