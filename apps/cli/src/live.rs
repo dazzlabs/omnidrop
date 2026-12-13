@@ -1,5 +1,4 @@
-//! Live event-driven CLI workflows for `device`, `pair`, `send`, `receive`,
-//! and `transfer view --watch` (`specs/clients/cli.md` §§2.3, 4.4, 4.7, 4.8, 5, 6).
+//! Live event-driven CLI workflows for `device`, `send`, `receive`, and `web`.
 
 use std::collections::{HashSet, VecDeque};
 use std::io::{self, BufRead, Read, Write};
@@ -8,14 +7,15 @@ use std::time::Duration;
 
 use omnidrop_core::{
     ChannelKind, ConflictPolicy, CoreError, CoreResult, ErrorCode, ItemKind, ProtocolKind,
-    RuntimeOwnerKind, TransferState,
+    RuntimeOwnerKind, TransferState, WebSessionMode,
 };
 use omnidrop_protocol::{ControlMethod, EventEnvelope, EventKind};
 use omnidrop_storage::DataDirLayout;
 use serde_json::{json, Value};
 
 use crate::cli::{
-    Cli, DeviceCommand, PairCommand, PairCreateArgs, PairJoinArgs, ReceiveArgs, SendArgs,
+    Cli, DeviceArgs, DeviceCommand, DeviceListArgs, DevicePairArgs, DeviceProbeArgs, JsonOutput,
+    ReceiveArgs, SendArgs, WebArgs, WebCommand, WebCreateArgs, WebPeerArgs,
 };
 use crate::exit_code::CliExitCode;
 use crate::session::{
@@ -23,10 +23,10 @@ use crate::session::{
     CliRuntime,
 };
 use crate::{
-    emit_core_error, epoch_json_value, parse_protocol_key, project_object, read_pin_from_stdin,
-    write_projected_json_array, write_projected_json_object, DEVICE_JSON_FIELDS, EVENT_JSON_FIELDS,
-    PAIR_CONFIRM_JSON_FIELDS, PAIR_CREATE_JSON_FIELDS, PAIR_JOIN_JSON_FIELDS,
-    PAIR_REJECT_JSON_FIELDS, TRANSFER_JSON_FIELDS,
+    emit_core_error, epoch_json_value, handle_device_trust, parse_protocol_key,
+    read_pin_from_stdin, write_json_array, write_json_object, write_ndjson_line,
+    DEVICE_JSON_FIELDS, EVENT_JSON_FIELDS, PAIR_CONFIRM_JSON_FIELDS, PAIR_CREATE_JSON_FIELDS,
+    PAIR_JOIN_JSON_FIELDS, PAIR_REJECT_JSON_FIELDS, TRANSFER_JSON_FIELDS, WEB_JSON_FIELDS,
 };
 
 /// Maximum duration to wait for a `RuntimeSnapshot` immediately after
@@ -34,28 +34,103 @@ use crate::{
 const SNAPSHOT_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
 
 // -----------------------------------------------------------------------------
-// Device commands (`device list`, `device probe`)
+// Device commands (`device` [default: list], `list`/`ls`, `pair`, `trust`, `probe`)
 // -----------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn handle_device<WOut: Write, WErr: Write>(
     cli: &Cli,
-    command: &DeviceCommand,
+    args: &DeviceArgs,
+    layout: &DataDirLayout,
+    explicit_ipc: Option<&Path>,
+    is_tty: bool,
+    non_interactive: bool,
+    stdout: &mut WOut,
+    stderr: &mut WErr,
+) -> CliExitCode {
+    match &args.command {
+        None => {
+            handle_device_list(
+                cli,
+                &args.list,
+                layout,
+                explicit_ipc,
+                is_tty,
+                stdout,
+                stderr,
+            )
+            .await
+        }
+        Some(DeviceCommand::List(list_args)) => {
+            handle_device_list(cli, list_args, layout, explicit_ipc, is_tty, stdout, stderr).await
+        }
+        Some(DeviceCommand::Pair(pair_args)) => {
+            handle_device_pair(
+                cli,
+                pair_args,
+                layout,
+                explicit_ipc,
+                is_tty,
+                non_interactive,
+                stdout,
+                stderr,
+            )
+            .await
+        }
+        Some(DeviceCommand::Trust(trust_args)) => {
+            let runtime = match CliRuntime::connect_attach_first(layout, explicit_ipc, false).await
+            {
+                Ok(rt) => rt,
+                Err(err) => return emit_core_error(cli, &err, stderr),
+            };
+            let code = handle_device_trust(
+                cli,
+                trust_args,
+                &runtime,
+                is_tty,
+                non_interactive,
+                stdout,
+                stderr,
+            )
+            .await;
+            let _ = runtime.finish().await;
+            code
+        }
+        Some(DeviceCommand::Probe(probe_args)) => {
+            handle_device_probe(
+                cli,
+                probe_args,
+                layout,
+                explicit_ipc,
+                is_tty,
+                stdout,
+                stderr,
+            )
+            .await
+        }
+    }
+}
+
+async fn handle_device_list<WOut: Write, WErr: Write>(
+    cli: &Cli,
+    args: &DeviceListArgs,
     layout: &DataDirLayout,
     explicit_ipc: Option<&Path>,
     is_tty: bool,
     stdout: &mut WOut,
     stderr: &mut WErr,
 ) -> CliExitCode {
-    let allowed_fields = match command {
-        DeviceCommand::List(args) if args.watch => EVENT_JSON_FIELDS,
-        _ => DEVICE_JSON_FIELDS,
+    let allowed_fields = if args.watch {
+        EVENT_JSON_FIELDS
+    } else {
+        DEVICE_JSON_FIELDS
     };
-    let fields = match cli.parse_json_fields(allowed_fields) {
+    let json_out = match cli.parse_json_output(allowed_fields) {
         Err(err) => {
             let _ = writeln!(stderr, "{err}");
             return CliExitCode::UsageError;
         }
-        Ok(fields) => fields,
+        Ok(j) => j,
     };
 
     let mut runtime = match CliRuntime::connect_attach_first(layout, explicit_ipc, false).await {
@@ -63,97 +138,124 @@ pub(crate) async fn handle_device<WOut: Write, WErr: Write>(
         Err(err) => return emit_core_error(cli, &err, stderr),
     };
 
-    let exit_code = match command {
-        DeviceCommand::List(args) => {
-            if !runtime.is_attached() {
-                let _ = runtime.call(ControlMethod::DiscoveryStart, None).await;
-                if let Some(secs) = args.wait {
-                    if secs > 0 {
-                        tokio::time::sleep(Duration::from_secs(secs)).await;
-                    }
-                }
-            }
-            if args.refresh {
-                let _ = runtime.call(ControlMethod::DiscoveryRefresh, None).await;
-            }
-
-            if args.watch {
-                handle_device_watch(
-                    cli,
-                    &mut runtime,
-                    args.protocol,
-                    fields.as_deref(),
-                    stdout,
-                    stderr,
-                )
-                .await
-            } else {
-                match runtime
-                    .call(
-                        ControlMethod::DiscoveryListDevices,
-                        Some(json!({ "include_offline_trusted": args.include_offline_trusted })),
-                    )
-                    .await
-                {
-                    Ok(val) => {
-                        let mut devices: Vec<Value> = val
-                            .as_array()
-                            .cloned()
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(enrich_device_json)
-                            .collect();
-                        if let Some(proto_arg) = args.protocol {
-                            let proto: ProtocolKind = proto_arg.into();
-                            let proto_str = proto.as_str();
-                            devices.retain(|d| {
-                                d["supported_protocols"]
-                                    .as_array()
-                                    .is_some_and(|arr| arr.iter().any(|p| p == proto_str))
-                            });
-                        }
-                        if let Some(limit) = args.limit {
-                            devices.truncate(limit as usize);
-                        }
-
-                        if let Some(fields) = fields {
-                            write_projected_json_array(&devices, &fields, stdout, stderr)
-                        } else {
-                            write_device_list(&devices, is_tty, stdout);
-                            CliExitCode::Success
-                        }
-                    }
-                    Err(err) => emit_core_error(cli, &err, stderr),
-                }
+    if !runtime.is_attached() {
+        let _ = runtime.call(ControlMethod::DiscoveryStart, None).await;
+        if let Some(secs) = args.wait {
+            if secs > 0 {
+                tokio::time::sleep(Duration::from_secs(secs)).await;
             }
         }
-        DeviceCommand::Probe(args) => match parse_host_port(&args.endpoint) {
-            Ok(_) => {
-                let mut params = json!({ "endpoint": args.endpoint.trim() });
-                if let Some(ref expected) = args.expected_device_id {
-                    params["expected_device_id"] = json!(expected);
+    }
+    if args.refresh {
+        let _ = runtime.call(ControlMethod::DiscoveryRefresh, None).await;
+    }
+
+    let exit_code = if args.watch {
+        handle_device_watch(
+            cli,
+            &mut runtime,
+            args.protocol,
+            json_out.as_ref(),
+            stdout,
+            stderr,
+        )
+        .await
+    } else {
+        match runtime
+            .call(
+                ControlMethod::DiscoveryListDevices,
+                Some(json!({ "include_offline_trusted": args.all })),
+            )
+            .await
+        {
+            Ok(val) => {
+                let mut devices: Vec<Value> = val
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(enrich_device_json)
+                    .collect();
+                if let Some(proto_arg) = args.protocol {
+                    let proto: ProtocolKind = proto_arg.into();
+                    let proto_str = proto.as_str();
+                    devices.retain(|d| {
+                        d["supported_protocols"]
+                            .as_array()
+                            .is_some_and(|arr| arr.iter().any(|p| p == proto_str))
+                    });
                 }
-                match runtime
-                    .call(ControlMethod::DiscoveryProbeEndpoint, Some(params))
-                    .await
-                {
-                    Ok(val) => {
-                        let enriched = enrich_device_json(val);
-                        if let Some(fields) = fields {
-                            write_projected_json_object(&enriched, &fields, stdout, stderr)
-                        } else {
-                            write_single_device(&enriched, is_tty, stdout);
-                            CliExitCode::Success
-                        }
-                    }
-                    Err(err) => {
-                        emit_key_mismatch_details_if_any(&err, stderr);
-                        emit_core_error(cli, &err, stderr)
-                    }
+                if let Some(limit) = args.limit {
+                    devices.truncate(limit as usize);
+                }
+
+                if let Some(ref json_out) = json_out {
+                    write_json_array(&devices, json_out, stdout, stderr)
+                } else {
+                    write_device_list(&devices, is_tty, stdout);
+                    CliExitCode::Success
                 }
             }
             Err(err) => emit_core_error(cli, &err, stderr),
-        },
+        }
+    };
+
+    let _ = runtime.finish().await;
+    exit_code
+}
+
+async fn handle_device_probe<WOut: Write, WErr: Write>(
+    cli: &Cli,
+    args: &DeviceProbeArgs,
+    layout: &DataDirLayout,
+    explicit_ipc: Option<&Path>,
+    is_tty: bool,
+    stdout: &mut WOut,
+    stderr: &mut WErr,
+) -> CliExitCode {
+    let json_out = match cli.parse_json_output(DEVICE_JSON_FIELDS) {
+        Err(err) => {
+            let _ = writeln!(stderr, "{err}");
+            return CliExitCode::UsageError;
+        }
+        Ok(j) => j,
+    };
+
+    let runtime = match CliRuntime::connect_attach_first(layout, explicit_ipc, false).await {
+        Ok(rt) => rt,
+        Err(err) => return emit_core_error(cli, &err, stderr),
+    };
+
+    let requested_protocol = args.protocol.map(ProtocolKind::from);
+    let exit_code = match validate_probe_endpoint(&args.endpoint, requested_protocol) {
+        Ok(effective_protocol) => {
+            let mut params = json!({ "endpoint": args.endpoint.trim() });
+            if let Some(proto) = effective_protocol {
+                params["protocol"] = json!(proto);
+            }
+            if let Some(ref expected) = args.expected_device_id {
+                params["expected_device_id"] = json!(expected);
+            }
+            match runtime
+                .call(ControlMethod::DiscoveryProbeEndpoint, Some(params))
+                .await
+            {
+                Ok(val) => {
+                    let enriched = enrich_device_json(val);
+                    if let Some(ref json_out) = json_out {
+                        write_json_object(&enriched, json_out, stdout, stderr)
+                    } else {
+                        write_single_device(&enriched, is_tty, stdout);
+                        CliExitCode::Success
+                    }
+                }
+                Err(err) => {
+                    emit_key_mismatch_details_if_any(&err, stderr);
+                    emit_core_error(cli, &err, stderr)
+                }
+            }
+        }
+        Err(err) => emit_core_error(cli, &err, stderr),
     };
 
     let _ = runtime.finish().await;
@@ -164,7 +266,7 @@ async fn handle_device_watch<WOut: Write, WErr: Write>(
     cli: &Cli,
     runtime: &mut CliRuntime,
     protocol_filter: Option<crate::cli::ProtocolArg>,
-    fields: Option<&[String]>,
+    json_out: Option<&JsonOutput>,
     stdout: &mut WOut,
     stderr: &mut WErr,
 ) -> CliExitCode {
@@ -204,7 +306,7 @@ async fn handle_device_watch<WOut: Write, WErr: Write>(
                         }
                     }
                 }
-                if let Some(fields) = fields {
+                if let Some(json_out) = json_out {
                     let ev_val = json!({
                         "epoch": epoch_json_value(&ev.epoch),
                         "seq": ev.seq,
@@ -212,11 +314,7 @@ async fn handle_device_watch<WOut: Write, WErr: Write>(
                         "event": ev.event,
                         "payload": ev.payload,
                     });
-                    let projected = project_object(&ev_val, fields);
-                    if let Ok(line) = serde_json::to_string(&projected) {
-                        let _ = writeln!(stdout, "{line}");
-                        let _ = stdout.flush();
-                    }
+                    let _ = write_ndjson_line(&ev_val, json_out, stdout, stderr);
                 } else if ev.event == EventKind::DeviceLost {
                     let _ = writeln!(
                         stdout,
@@ -245,8 +343,7 @@ async fn handle_device_watch<WOut: Write, WErr: Write>(
 }
 
 /// Adds a convenience top-level `"address_hint"` string (or null) derived from
-/// the preferred/omnidrop endpoint so `--json ...,address_hint` and human/TSV
-/// renderers share a single normalized representation.
+/// the preferred/omnidrop endpoint.
 pub(crate) fn enrich_device_json(mut val: Value) -> Value {
     if let Value::Object(ref mut map) = val {
         if !map.contains_key("address_hint") {
@@ -371,8 +468,62 @@ fn write_single_device<WOut: Write>(d: &Value, is_tty: bool, stdout: &mut WOut) 
     }
 }
 
+pub(crate) fn looks_like_http_endpoint(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+fn validate_probe_endpoint(
+    raw: &str,
+    protocol: Option<ProtocolKind>,
+) -> CoreResult<Option<ProtocolKind>> {
+    if let Some(proto @ (ProtocolKind::QuickShare | ProtocolKind::Airdrop)) = protocol {
+        return Err(CoreError::new(
+            ErrorCode::AdapterCapabilityUnsupported,
+            format!("direct endpoint probing is not supported for protocol '{proto}'"),
+        ));
+    }
+
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::new(
+            ErrorCode::InvalidArgument,
+            "endpoint must not be empty",
+        ));
+    }
+
+    if looks_like_http_endpoint(trimmed) {
+        if protocol == Some(ProtocolKind::Omnidrop) {
+            return Err(CoreError::new(
+                ErrorCode::InvalidArgument,
+                "omnidrop probe expects `host:port`, not an HTTP(S) URL",
+            ));
+        }
+        let authority = trimmed
+            .split_once("://")
+            .map(|(_, rest)| rest.split('/').next().unwrap_or(""))
+            .unwrap_or("");
+        if authority.is_empty() || authority.chars().any(char::is_whitespace) {
+            return Err(CoreError::new(
+                ErrorCode::InvalidArgument,
+                format!("invalid HTTP(S) endpoint `{raw}`"),
+            ));
+        }
+        return Ok(Some(ProtocolKind::Localsend));
+    }
+
+    parse_host_port(trimmed)?;
+    Ok(protocol)
+}
+
 pub(crate) fn parse_host_port(raw: &str) -> CoreResult<(String, u16)> {
     let trimmed = raw.trim();
+    if trimmed.contains("://") {
+        return Err(CoreError::new(
+            ErrorCode::InvalidArgument,
+            format!("invalid endpoint `{raw}` (expected `host:port` without URI scheme)"),
+        ));
+    }
     let (host, port_str) = if let Some(rest) = trimmed.strip_prefix('[') {
         let (h, after) = rest.split_once("]:").ok_or_else(|| {
             CoreError::new(
@@ -422,13 +573,13 @@ fn looks_like_host_port(raw: &str) -> bool {
 }
 
 // -----------------------------------------------------------------------------
-// Pair commands (`pair create | join | confirm | reject`)
+// Device Pair (`omnidrop device pair [qr-or-code]`)
 // -----------------------------------------------------------------------------
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn handle_pair<WOut: Write, WErr: Write>(
+async fn handle_device_pair<WOut: Write, WErr: Write>(
     cli: &Cli,
-    command: &PairCommand,
+    args: &DevicePairArgs,
     layout: &DataDirLayout,
     explicit_ipc: Option<&Path>,
     is_tty: bool,
@@ -436,18 +587,21 @@ pub(crate) async fn handle_pair<WOut: Write, WErr: Write>(
     stdout: &mut WOut,
     stderr: &mut WErr,
 ) -> CliExitCode {
-    let allowed_fields = match command {
-        PairCommand::Create(_) => PAIR_CREATE_JSON_FIELDS,
-        PairCommand::Join(_) => PAIR_JOIN_JSON_FIELDS,
-        PairCommand::Confirm(_) => PAIR_CONFIRM_JSON_FIELDS,
-        PairCommand::Reject(_) => PAIR_REJECT_JSON_FIELDS,
+    let allowed_fields = if args.confirm.is_some() {
+        PAIR_CONFIRM_JSON_FIELDS
+    } else if args.reject.is_some() {
+        PAIR_REJECT_JSON_FIELDS
+    } else if args.target.is_some() {
+        PAIR_JOIN_JSON_FIELDS
+    } else {
+        PAIR_CREATE_JSON_FIELDS
     };
-    let fields = match cli.parse_json_fields(allowed_fields) {
+    let json_out = match cli.parse_json_output(allowed_fields) {
         Err(err) => {
             let _ = writeln!(stderr, "{err}");
             return CliExitCode::UsageError;
         }
-        Ok(fields) => fields,
+        Ok(j) => j,
     };
 
     let mut runtime = match CliRuntime::connect_attach_first(layout, explicit_ipc, false).await {
@@ -455,85 +609,81 @@ pub(crate) async fn handle_pair<WOut: Write, WErr: Write>(
         Err(err) => return emit_core_error(cli, &err, stderr),
     };
 
-    let exit_code = match command {
-        PairCommand::Create(args) => {
-            handle_pair_create(
-                cli,
-                args,
-                &mut runtime,
-                fields.as_deref(),
-                is_tty,
-                non_interactive,
-                stdout,
-                stderr,
-            )
+    let exit_code = if let Some(ref pairing_id) = args.confirm {
+        let mut params = json!({ "pairing_id": pairing_id });
+        if let Some(ref fp) = args.fingerprint {
+            params["expected_key_fingerprint"] = json!(fp);
+        }
+        match runtime
+            .call(ControlMethod::PairingConfirm, Some(params))
             .await
+        {
+            Ok(val) => {
+                if let Some(ref json_out) = json_out {
+                    write_json_object(&val, json_out, stdout, stderr)
+                } else {
+                    write_pair_confirm_output(&val, is_tty, stdout);
+                    CliExitCode::Success
+                }
+            }
+            Err(err) => emit_core_error(cli, &err, stderr),
         }
-        PairCommand::Join(args) => {
-            handle_pair_join(
-                cli,
-                args,
-                &mut runtime,
-                fields.as_deref(),
-                is_tty,
-                non_interactive,
-                stdout,
-                stderr,
-            )
+    } else if let Some(ref pairing_id) = args.reject {
+        let mut params = json!({ "pairing_id": pairing_id });
+        if let Some(ref reason) = args.reason {
+            params["reason"] = json!(reason);
+        }
+        match runtime
+            .call(ControlMethod::PairingReject, Some(params))
             .await
-        }
-        PairCommand::Confirm(args) => {
-            let mut params = json!({ "pairing_id": args.pairing_id });
-            if let Some(ref fp) = args.fingerprint {
-                params["expected_key_fingerprint"] = json!(fp);
-            }
-            match runtime
-                .call(ControlMethod::PairingConfirm, Some(params))
-                .await
-            {
-                Ok(val) => {
-                    if let Some(ref fields) = fields {
-                        write_projected_json_object(&val, fields, stdout, stderr)
-                    } else {
-                        write_pair_confirm_output(&val, is_tty, stdout);
-                        CliExitCode::Success
-                    }
+        {
+            Ok(val) => {
+                if let Some(ref json_out) = json_out {
+                    write_json_object(&val, json_out, stdout, stderr)
+                } else if is_tty {
+                    let _ = writeln!(
+                        stdout,
+                        "Pairing {} rejected.",
+                        val["pairing_id"].as_str().unwrap_or(pairing_id)
+                    );
+                    CliExitCode::Success
+                } else {
+                    let _ = writeln!(
+                        stdout,
+                        "{}\t{}",
+                        val["pairing_id"].as_str().unwrap_or(pairing_id),
+                        val["status"].as_str().unwrap_or("rejected")
+                    );
+                    CliExitCode::Success
                 }
-                Err(err) => emit_core_error(cli, &err, stderr),
             }
+            Err(err) => emit_core_error(cli, &err, stderr),
         }
-        PairCommand::Reject(args) => {
-            let mut params = json!({ "pairing_id": args.pairing_id });
-            if let Some(ref reason) = args.reason {
-                params["reason"] = json!(reason);
-            }
-            match runtime
-                .call(ControlMethod::PairingReject, Some(params))
-                .await
-            {
-                Ok(val) => {
-                    if let Some(ref fields) = fields {
-                        write_projected_json_object(&val, fields, stdout, stderr)
-                    } else if is_tty {
-                        let _ = writeln!(
-                            stdout,
-                            "Pairing {} rejected.",
-                            val["pairing_id"].as_str().unwrap_or("")
-                        );
-                        CliExitCode::Success
-                    } else {
-                        let _ = writeln!(
-                            stdout,
-                            "{}\t{}",
-                            val["pairing_id"].as_str().unwrap_or(""),
-                            val["status"].as_str().unwrap_or("rejected")
-                        );
-                        CliExitCode::Success
-                    }
-                }
-                Err(err) => emit_core_error(cli, &err, stderr),
-            }
-        }
+    } else if let Some(ref target) = args.target {
+        handle_pair_join(
+            cli,
+            target,
+            args,
+            &mut runtime,
+            json_out.as_ref(),
+            is_tty,
+            non_interactive,
+            stdout,
+            stderr,
+        )
+        .await
+    } else {
+        handle_pair_create(
+            cli,
+            args,
+            &mut runtime,
+            json_out.as_ref(),
+            is_tty,
+            non_interactive,
+            stdout,
+            stderr,
+        )
+        .await
     };
 
     let _ = runtime.finish().await;
@@ -543,9 +693,9 @@ pub(crate) async fn handle_pair<WOut: Write, WErr: Write>(
 #[allow(clippy::too_many_arguments)]
 async fn handle_pair_create<WOut: Write, WErr: Write>(
     cli: &Cli,
-    args: &PairCreateArgs,
+    args: &DevicePairArgs,
     runtime: &mut CliRuntime,
-    fields: Option<&[String]>,
+    json_out: Option<&JsonOutput>,
     is_tty: bool,
     non_interactive: bool,
     stdout: &mut WOut,
@@ -554,7 +704,7 @@ async fn handle_pair_create<WOut: Write, WErr: Write>(
     if args.no_wait && runtime.owner_kind() == RuntimeOwnerKind::CliEphemeral {
         let err = CoreError::new(
             ErrorCode::RuntimeDetachUnsupported,
-            "`pair create --no-wait` requires attaching to a persistent `desktop` or `daemon` host",
+            "`device pair --no-wait` requires attaching to a persistent `desktop` or `daemon` host",
         );
         return emit_core_error(cli, &err, stderr);
     }
@@ -582,16 +732,16 @@ async fn handle_pair_create<WOut: Write, WErr: Write>(
     let pairing_id = inv["pairing_id"].as_str().unwrap_or("").to_string();
 
     if !wait_foreground {
-        if let Some(fields) = fields {
-            return write_projected_json_object(&inv, fields, stdout, stderr);
+        if let Some(json_out) = json_out {
+            return write_json_object(&inv, json_out, stdout, stderr);
         }
         write_pair_invitation(&inv, is_tty, stdout);
         return CliExitCode::Success;
     }
 
     // Foreground mode: emit invitation immediately and flush so callers/users can share it.
-    if let Some(fields) = fields {
-        if let Err(code) = write_projected_ndjson_line(&inv, fields, stdout, stderr) {
+    if let Some(json_out) = json_out {
+        if let Err(code) = write_ndjson_line(&inv, json_out, stdout, stderr) {
             return code;
         }
     } else {
@@ -723,31 +873,29 @@ async fn handle_pair_create<WOut: Write, WErr: Write>(
         Err(err) => return emit_core_error(cli, &err, stderr),
     };
 
-    // If mutual confirmation already finalized, return immediately.
     if confirm_res.get("trust_level").is_some() {
-        if let Some(fields) = fields {
+        if let Some(json_out) = json_out {
             let mut done = inv.clone();
             if let Value::Object(ref mut m) = done {
                 m.insert("device_id".into(), confirm_res["device_id"].clone());
                 m.insert("trust_record".into(), confirm_res.clone());
             }
-            let _ = write_projected_ndjson_line(&done, fields, stdout, stderr);
+            let _ = write_ndjson_line(&done, json_out, stdout, stderr);
         } else if !cli.global.quiet {
             let _ = writeln!(stderr, "Pairing completed with {peer_name} ({peer_id}).");
         }
         return CliExitCode::Success;
     }
 
-    // Otherwise wait for `pairing.completed` or `pairing.failed`.
     match wait_for_pairing_terminal(runtime, &pairing_id).await {
         Ok(completed) => {
-            if let Some(fields) = fields {
+            if let Some(json_out) = json_out {
                 let mut done = inv;
                 if let Value::Object(ref mut m) = done {
                     m.insert("device_id".into(), completed["device_id"].clone());
                     m.insert("trust_record".into(), completed["trust_record"].clone());
                 }
-                let _ = write_projected_ndjson_line(&done, fields, stdout, stderr);
+                let _ = write_ndjson_line(&done, json_out, stdout, stderr);
             } else if !cli.global.quiet {
                 let _ = writeln!(stderr, "Pairing completed with {peer_name} ({peer_id}).");
             }
@@ -771,9 +919,10 @@ async fn handle_pair_create<WOut: Write, WErr: Write>(
 #[allow(clippy::too_many_arguments)]
 async fn handle_pair_join<WOut: Write, WErr: Write>(
     cli: &Cli,
-    args: &PairJoinArgs,
+    raw_target: &str,
+    args: &DevicePairArgs,
     runtime: &mut CliRuntime,
-    fields: Option<&[String]>,
+    json_out: Option<&JsonOutput>,
     is_tty: bool,
     non_interactive: bool,
     stdout: &mut WOut,
@@ -782,7 +931,7 @@ async fn handle_pair_join<WOut: Write, WErr: Write>(
     if args.no_wait && runtime.owner_kind() == RuntimeOwnerKind::CliEphemeral {
         let err = CoreError::new(
             ErrorCode::RuntimeDetachUnsupported,
-            "`pair join --no-wait` requires attaching to a persistent `desktop` or `daemon` host",
+            "`device pair <target> --no-wait` requires attaching to a persistent `desktop` or `daemon` host",
         );
         return emit_core_error(cli, &err, stderr);
     }
@@ -790,7 +939,7 @@ async fn handle_pair_join<WOut: Write, WErr: Write>(
     if !args.no_wait && non_interactive && !args.yes {
         let err = CoreError::new(
             ErrorCode::InvalidArgument,
-            "`pair join` requires `-y/--yes` or `--no-wait` in non-interactive mode",
+            "`device pair <target>` requires `-y/--yes` or `--no-wait` in non-interactive mode",
         );
         return emit_core_error(cli, &err, stderr);
     }
@@ -801,7 +950,7 @@ async fn handle_pair_join<WOut: Write, WErr: Write>(
         }
     }
 
-    let target = args.target.trim();
+    let target = raw_target.trim();
     let params = if target.starts_with("omnidrop://") {
         json!({ "qr_payload": target })
     } else if !target.is_empty() && target.chars().all(|c| c.is_ascii_digit() || c == '-') {
@@ -835,8 +984,8 @@ async fn handle_pair_join<WOut: Write, WErr: Write>(
     }
 
     if args.no_wait {
-        if let Some(fields) = fields {
-            return write_projected_json_object(&join_val, fields, stdout, stderr);
+        if let Some(json_out) = json_out {
+            return write_json_object(&join_val, json_out, stdout, stderr);
         }
         if is_tty {
             let _ = writeln!(stdout, "Pairing pending: {pairing_id}");
@@ -901,14 +1050,14 @@ async fn handle_pair_join<WOut: Write, WErr: Write>(
     };
 
     if confirm_res.get("trust_level").is_some() {
-        return emit_pair_join_completed(&join_val, &confirm_res, fields, is_tty, stdout, stderr);
+        return emit_pair_join_completed(&join_val, &confirm_res, json_out, is_tty, stdout, stderr);
     }
 
     match wait_for_pairing_terminal(runtime, &pairing_id).await {
         Ok(completed) => emit_pair_join_completed(
             &join_val,
             &completed["trust_record"],
-            fields,
+            json_out,
             is_tty,
             stdout,
             stderr,
@@ -931,12 +1080,12 @@ async fn handle_pair_join<WOut: Write, WErr: Write>(
 fn emit_pair_join_completed<WOut: Write, WErr: Write>(
     join_val: &Value,
     trust_record: &Value,
-    fields: Option<&[String]>,
+    json_out: Option<&JsonOutput>,
     is_tty: bool,
     stdout: &mut WOut,
     stderr: &mut WErr,
 ) -> CliExitCode {
-    if let Some(fields) = fields {
+    if let Some(json_out) = json_out {
         let mut merged = join_val.clone();
         if let Value::Object(ref mut m) = merged {
             m.insert(
@@ -948,7 +1097,7 @@ fn emit_pair_join_completed<WOut: Write, WErr: Write>(
             );
             m.insert("trust_record".into(), trust_record.clone());
         }
-        return write_projected_json_object(&merged, fields, stdout, stderr);
+        return write_json_object(&merged, json_out, stdout, stderr);
     }
     let dev_id = trust_record["device_id"]
         .as_str()
@@ -1058,7 +1207,7 @@ fn write_pair_confirm_output<WOut: Write>(val: &Value, is_tty: bool, stdout: &mu
 }
 
 // -----------------------------------------------------------------------------
-// Live `send` / `transfer send`
+// Live `send`
 // -----------------------------------------------------------------------------
 
 #[allow(clippy::too_many_arguments)]
@@ -1069,15 +1218,16 @@ pub(crate) async fn handle_send<WOut: Write, WErr: Write>(
     explicit_ipc: Option<&Path>,
     is_tty: bool,
     stdin_is_tty: bool,
+    non_interactive: bool,
     stdout: &mut WOut,
     stderr: &mut WErr,
 ) -> CliExitCode {
-    let fields = match cli.parse_json_fields(TRANSFER_JSON_FIELDS) {
+    let json_out = match cli.parse_json_output(TRANSFER_JSON_FIELDS) {
         Err(err) => {
             let _ = writeln!(stderr, "{err}");
             return CliExitCode::UsageError;
         }
-        Ok(fields) => fields,
+        Ok(j) => j,
     };
 
     let mut runtime = match CliRuntime::connect_attach_first(layout, explicit_ipc, false).await {
@@ -1121,13 +1271,6 @@ pub(crate) async fn handle_send<WOut: Write, WErr: Write>(
         args.pin.clone()
     };
 
-    let raw_target_device = args.device.clone().or_else(|| {
-        std::env::var("OMNIDROP_DEVICE")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-    });
-
     let protocol_override: Option<ProtocolKind> = match args.protocol {
         Some(p) => Some(p.into()),
         None => match std::env::var("OMNIDROP_PROTOCOL") {
@@ -1146,25 +1289,44 @@ pub(crate) async fn handle_send<WOut: Write, WErr: Write>(
         },
     };
 
-    if raw_target_device.is_none() && args.web_session.is_none() {
-        let _ = runtime.finish().await;
-        let err = CoreError::new(
-            ErrorCode::InvalidArgument,
-            "missing target device or web session (pass `-d/--device <id_or_name>` or `--web-session <id>`)",
-        );
-        return emit_core_error(cli, &err, stderr);
-    }
+    let raw_target_device = args.device.clone().or_else(|| {
+        std::env::var("OMNIDROP_DEVICE")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    });
 
-    let resolved_target_device = match raw_target_device {
-        Some(raw) => match resolve_send_target_device(&runtime, &raw).await {
-            Ok(id) => Some(id),
+    let (resolved_target_device, effective_protocol) = match raw_target_device {
+        Some(raw) => match resolve_send_target_device(&runtime, &raw, protocol_override).await {
+            Ok((id, eff_proto)) => (Some(id), eff_proto),
             Err(err) => {
                 emit_key_mismatch_details_if_any(&err, stderr);
                 let _ = runtime.finish().await;
                 return emit_core_error(cli, &err, stderr);
             }
         },
-        None => None,
+        None if args.web_session.is_some() => (None, protocol_override),
+        None => {
+            if non_interactive || !stdin_is_tty {
+                let _ = runtime.finish().await;
+                let err = CoreError::new(
+                    ErrorCode::InvalidArgument,
+                    "missing target device (pass `-d/--to <device>`)",
+                );
+                return emit_core_error(cli, &err, stderr);
+            }
+            match pick_device_interactive(&runtime, protocol_override, stderr).await {
+                DevicePickerOutcome::Selected(device_id) => (Some(device_id), protocol_override),
+                DevicePickerOutcome::Cancelled => {
+                    let _ = runtime.finish().await;
+                    return CliExitCode::Cancelled;
+                }
+                DevicePickerOutcome::Error(err) => {
+                    let _ = runtime.finish().await;
+                    return emit_core_error(cli, &err, stderr);
+                }
+            }
+        }
     };
 
     // Subscribe to events BEFORE calling `transfer.create_and_send` in foreground mode
@@ -1176,23 +1338,24 @@ pub(crate) async fn handle_send<WOut: Write, WErr: Write>(
         }
     }
 
+    let target_json = json!({
+        "peer_device_id": resolved_target_device,
+        "web_session_id": args.web_session,
+    });
     let mut params = json!({
-        "target": {
-            "peer_device_id": resolved_target_device,
-            "web_session_id": args.web_session,
-        },
+        "target": target_json,
         "items": items,
         "detach_on_disconnect": args.detach,
     });
-    if let Some(proto) = protocol_override {
+    if let Some(proto) = effective_protocol {
         params["protocol"] = json!(proto);
     }
     if let Some(ch) = args.channel {
         let channel: ChannelKind = ch.into();
         params["preferred_channel"] = json!(channel);
     }
-    if let Some(pin) = pin {
-        params["verification_pin"] = json!(pin);
+    if let Some(ref pin_val) = pin {
+        params["verification_pin"] = json!(pin_val);
     }
 
     let created = match runtime
@@ -1200,6 +1363,34 @@ pub(crate) async fn handle_send<WOut: Write, WErr: Write>(
         .await
     {
         Ok(val) => val,
+        Err(err)
+            if matches!(
+                err.code,
+                ErrorCode::AdapterPinRequired | ErrorCode::AdapterPinInvalid
+            ) && !non_interactive
+                && stdin_is_tty
+                && !args.pin_stdin =>
+        {
+            match retry_send_with_interactive_pin(
+                cli,
+                &runtime,
+                &target_json,
+                &items,
+                effective_protocol,
+                args.channel.map(ChannelKind::from),
+                args.detach,
+                err,
+                stderr,
+            )
+            .await
+            {
+                Ok(val) => val,
+                Err(code) => {
+                    let _ = runtime.finish().await;
+                    return code;
+                }
+            }
+        }
         Err(err) => {
             emit_key_mismatch_details_if_any(&err, stderr);
             let _ = runtime.finish().await;
@@ -1210,7 +1401,7 @@ pub(crate) async fn handle_send<WOut: Write, WErr: Write>(
     // `--detach` mode: hand off to persistent host and exit 0 immediately.
     if args.detach {
         let _ = runtime.finish().await;
-        return emit_transfer_summary(&created, fields.as_deref(), is_tty, false, stdout, stderr);
+        return emit_transfer_summary(&created, json_out.as_ref(), is_tty, false, stdout, stderr);
     }
 
     // If the transfer already reached a terminal state synchronously, emit immediately.
@@ -1220,7 +1411,7 @@ pub(crate) async fn handle_send<WOut: Write, WErr: Write>(
         if created_state == "completed" {
             return emit_transfer_summary(
                 &created,
-                fields.as_deref(),
+                json_out.as_ref(),
                 is_tty,
                 false,
                 stdout,
@@ -1247,7 +1438,7 @@ pub(crate) async fn handle_send<WOut: Write, WErr: Write>(
         &runtime,
         &transfer_id,
         timeout_deadline,
-        fields.as_deref(),
+        json_out.as_ref(),
         is_tty,
         false,
         false,
@@ -1261,13 +1452,226 @@ pub(crate) async fn handle_send<WOut: Write, WErr: Write>(
     exit_code
 }
 
-async fn resolve_send_target_device(runtime: &CliRuntime, raw: &str) -> CoreResult<String> {
+enum DevicePickerOutcome {
+    Selected(String),
+    Cancelled,
+    Error(CoreError),
+}
+
+async fn pick_device_interactive<WErr: Write>(
+    runtime: &CliRuntime,
+    protocol_filter: Option<ProtocolKind>,
+    stderr: &mut WErr,
+) -> DevicePickerOutcome {
+    if !runtime.is_attached() {
+        let _ = runtime.call(ControlMethod::DiscoveryStart, None).await;
+        let _ = writeln!(stderr, "Scanning for nearby devices...");
+        let _ = stderr.flush();
+        tokio::select! {
+            _ = wait_for_termination_signal() => return DevicePickerOutcome::Cancelled,
+            _ = tokio::time::sleep(Duration::from_millis(1200)) => {}
+        }
+    }
+
+    let val = match runtime
+        .call(
+            ControlMethod::DiscoveryListDevices,
+            Some(json!({ "include_offline_trusted": false })),
+        )
+        .await
+    {
+        Ok(v) => v,
+        Err(err) => return DevicePickerOutcome::Error(err),
+    };
+
+    let mut devices: Vec<Value> = val
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(enrich_device_json)
+        .collect();
+
+    if let Some(proto) = protocol_filter {
+        let proto_str = proto.as_str();
+        devices.retain(|d| {
+            d["supported_protocols"]
+                .as_array()
+                .is_some_and(|arr| arr.iter().any(|p| p == proto_str))
+        });
+    }
+
+    if devices.is_empty() {
+        return DevicePickerOutcome::Error(CoreError::new(
+            ErrorCode::PeerNotFound,
+            "no nearby devices discovered; pass `-d/--to <host:port>` to target directly",
+        ));
+    }
+
+    let _ = writeln!(stderr, "Select a target device:");
+    for (idx, dev) in devices.iter().enumerate() {
+        let name = dev["display_name"].as_str().unwrap_or("Unknown");
+        let protos = format_supported_protocols(dev);
+        let trust = dev["trust_level"].as_str().unwrap_or("untrusted");
+        let _ = writeln!(stderr, "  {}) {}  [{}]  ({})", idx + 1, name, protos, trust);
+    }
+
+    loop {
+        let _ = write!(
+            stderr,
+            "Enter number (1-{}, empty or Ctrl+C to cancel): ",
+            devices.len()
+        );
+        let _ = stderr.flush();
+
+        let line = tokio::select! {
+            _ = wait_for_termination_signal() => return DevicePickerOutcome::Cancelled,
+            res = tokio::task::spawn_blocking(read_pin_line_interactive) => res.ok().flatten(),
+        };
+
+        let Some(choice) = line else {
+            return DevicePickerOutcome::Cancelled;
+        };
+
+        if let Ok(num) = choice.trim().parse::<usize>() {
+            if num >= 1 && num <= devices.len() {
+                if let Some(id) = devices[num - 1]["device_id"].as_str() {
+                    return DevicePickerOutcome::Selected(id.to_string());
+                }
+            }
+        }
+        let _ = writeln!(stderr, "Invalid selection '{choice}'.");
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn retry_send_with_interactive_pin<WErr: Write>(
+    cli: &Cli,
+    runtime: &CliRuntime,
+    target_json: &Value,
+    items: &[Value],
+    protocol: Option<ProtocolKind>,
+    preferred_channel: Option<ChannelKind>,
+    detach: bool,
+    initial_err: CoreError,
+    stderr: &mut WErr,
+) -> Result<Value, CliExitCode> {
+    let mut draft_params = json!({
+        "items": items,
+        "detach_on_disconnect": detach,
+    });
+    if let Some(proto) = protocol {
+        draft_params["target_protocol"] = json!(proto);
+    }
+    let draft = runtime
+        .call(ControlMethod::TransferCreateDraft, Some(draft_params))
+        .await
+        .map_err(|err| emit_core_error(cli, &err, stderr))?;
+    let draft_id = draft["transfer_id"].as_str().unwrap_or("").to_string();
+
+    let mut last_err = initial_err;
+    loop {
+        let _ = writeln!(stderr, "error [{}]: {}", last_err.code, last_err.message);
+        let _ = write!(stderr, "Enter receiver PIN (empty or Ctrl+C to cancel): ");
+        let _ = stderr.flush();
+
+        let pin_line = tokio::select! {
+            _ = wait_for_termination_signal() => None,
+            res = tokio::task::spawn_blocking(read_pin_line_interactive) => res.ok().flatten(),
+        };
+
+        let Some(entered_pin) = pin_line else {
+            let _ = runtime
+                .call(
+                    ControlMethod::TransferCancel,
+                    Some(json!({ "transfer_id": draft_id })),
+                )
+                .await;
+            return Err(CliExitCode::Cancelled);
+        };
+
+        let mut submit_params = json!({
+            "transfer_id": draft_id,
+            "target": target_json,
+            "verification_pin": entered_pin,
+            "detach_on_disconnect": detach,
+        });
+        if let Some(proto) = protocol {
+            submit_params["protocol"] = json!(proto);
+        }
+        if let Some(ch) = preferred_channel {
+            submit_params["preferred_channel"] = json!(ch);
+        }
+
+        match runtime
+            .call(ControlMethod::TransferSubmitDraft, Some(submit_params))
+            .await
+        {
+            Ok(val) => return Ok(val),
+            Err(err)
+                if matches!(
+                    err.code,
+                    ErrorCode::AdapterPinRequired | ErrorCode::AdapterPinInvalid
+                ) =>
+            {
+                last_err = err;
+            }
+            Err(err) => {
+                let _ = runtime
+                    .call(
+                        ControlMethod::TransferCancel,
+                        Some(json!({ "transfer_id": draft_id })),
+                    )
+                    .await;
+                emit_key_mismatch_details_if_any(&err, stderr);
+                return Err(emit_core_error(cli, &err, stderr));
+            }
+        }
+    }
+}
+
+fn read_pin_line_interactive() -> Option<String> {
+    let mut line = String::new();
+    let stdin = io::stdin();
+    let mut handle = stdin.lock();
+    match handle.read_line(&mut line) {
+        Ok(0) => None,
+        Ok(_) => {
+            let trimmed = line.trim_end_matches(['\r', '\n']);
+            if trimmed.trim().is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        Err(_) => None,
+    }
+}
+
+async fn resolve_send_target_device(
+    runtime: &CliRuntime,
+    raw: &str,
+    protocol_override: Option<ProtocolKind>,
+) -> CoreResult<(String, Option<ProtocolKind>)> {
     let trimmed = raw.trim();
-    if looks_like_host_port(trimmed) {
+    if looks_like_http_endpoint(trimmed) {
+        if let Some(proto) = protocol_override {
+            if proto != ProtocolKind::Localsend {
+                return Err(CoreError::new(
+                    ErrorCode::AdapterCapabilityUnsupported,
+                    format!(
+                        "HTTP(S) endpoint '{trimmed}' is only supported for protocol 'localsend' (got '{proto}')"
+                    ),
+                ));
+            }
+        }
         let probed = runtime
             .call(
                 ControlMethod::DiscoveryProbeEndpoint,
-                Some(json!({ "endpoint": trimmed })),
+                Some(json!({
+                    "endpoint": trimmed,
+                    "protocol": ProtocolKind::Localsend,
+                })),
             )
             .await?;
         let device_id = probed["device_id"]
@@ -1280,7 +1684,35 @@ async fn resolve_send_target_device(runtime: &CliRuntime, raw: &str) -> CoreResu
                     format!("probe of '{trimmed}' returned device without device_id"),
                 )
             })?;
-        return Ok(device_id.to_string());
+        return Ok((device_id.to_string(), Some(ProtocolKind::Localsend)));
+    }
+
+    if looks_like_host_port(trimmed) {
+        if let Some(proto @ (ProtocolKind::QuickShare | ProtocolKind::Airdrop)) = protocol_override
+        {
+            return Err(CoreError::new(
+                ErrorCode::AdapterCapabilityUnsupported,
+                format!("direct endpoint probing is not supported for protocol '{proto}'"),
+            ));
+        }
+        let mut params = json!({ "endpoint": trimmed });
+        if let Some(proto) = protocol_override {
+            params["protocol"] = json!(proto);
+        }
+        let probed = runtime
+            .call(ControlMethod::DiscoveryProbeEndpoint, Some(params))
+            .await?;
+        let device_id = probed["device_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                CoreError::new(
+                    ErrorCode::InternalError,
+                    format!("probe of '{trimmed}' returned device without device_id"),
+                )
+            })?;
+        return Ok((device_id.to_string(), protocol_override));
     }
 
     let devices_val = runtime
@@ -1296,7 +1728,7 @@ async fn resolve_send_target_device(runtime: &CliRuntime, raw: &str) -> CoreResu
         .iter()
         .any(|d| d["device_id"].as_str() == Some(trimmed))
     {
-        return Ok(trimmed.to_string());
+        return Ok((trimmed.to_string(), protocol_override));
     }
 
     // 2. Exact `display_name` match (preferring online devices if unique).
@@ -1306,7 +1738,7 @@ async fn resolve_send_target_device(runtime: &CliRuntime, raw: &str) -> CoreResu
         .collect();
     if exact_matches.len() == 1 {
         if let Some(id) = exact_matches[0]["device_id"].as_str() {
-            return Ok(id.to_string());
+            return Ok((id.to_string(), protocol_override));
         }
     } else if exact_matches.len() > 1 {
         let online_matches: Vec<&Value> = exact_matches
@@ -1316,19 +1748,19 @@ async fn resolve_send_target_device(runtime: &CliRuntime, raw: &str) -> CoreResu
             .collect();
         if online_matches.len() == 1 {
             if let Some(id) = online_matches[0]["device_id"].as_str() {
-                return Ok(id.to_string());
+                return Ok((id.to_string(), protocol_override));
             }
         }
         return Err(CoreError::new(
             ErrorCode::InvalidArgument,
             format!(
-                "multiple devices match display name '{trimmed}'; specify a device_id with `-d/--device`"
+                "multiple devices match display name '{trimmed}'; specify a device_id with `-d/--to`"
             ),
         ));
     }
 
     // 3. No local match — pass through so engine emits canonical `PEER_NOT_FOUND`.
-    Ok(trimmed.to_string())
+    Ok((trimmed.to_string(), protocol_override))
 }
 
 fn build_send_items(args: &SendArgs, stdin_is_tty: bool) -> CoreResult<Vec<Value>> {
@@ -1401,14 +1833,15 @@ fn build_send_items(args: &SendArgs, stdin_is_tty: bool) -> CoreResult<Vec<Value
     }
 
     if args.clipboard {
-        return Err(CoreError::new(
-            ErrorCode::AdapterCapabilityUnsupported,
-            "`--clipboard` snapshot capture is not available in headless CLI mode",
-        ));
+        let clip_text = read_clipboard_text()?;
+        items.push(json!({
+            "kind": ItemKind::Text,
+            "inline_text": clip_text,
+        }));
     }
 
-    // Support implicit piped UTF-8 stdin when no payload flags/paths were passed
-    // and stdin is redirected (`specs/clients/cli.md` §2.3 item 3).
+    // Automatically read piped UTF-8 stdin when stdin is not a TTY and no
+    // explicit path / `--text` / `--clipboard` payload was given.
     if items.is_empty() && !stdin_is_tty {
         if args.pin_stdin {
             return Err(CoreError::new(
@@ -1426,11 +1859,51 @@ fn build_send_items(args: &SendArgs, stdin_is_tty: bool) -> CoreResult<Vec<Value
     if items.is_empty() {
         return Err(CoreError::new(
             ErrorCode::InvalidArgument,
-            "no payload items specified (pass file/directory paths, `--text`, `--link`, or `-` for stdin)",
+            "no payload items specified (pass file/folder paths, `--text`, `--clipboard`, or pipe UTF-8 text to stdin)",
         ));
     }
 
     Ok(items)
+}
+
+fn read_clipboard_text() -> CoreResult<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let output = std::process::Command::new("pbpaste")
+            .output()
+            .map_err(|err| {
+                CoreError::new(
+                    ErrorCode::AdapterCapabilityUnsupported,
+                    format!("failed to read clipboard via pbpaste: {err}"),
+                )
+            })?;
+        if !output.status.success() {
+            return Err(CoreError::new(
+                ErrorCode::AdapterCapabilityUnsupported,
+                "failed to read clipboard content",
+            ));
+        }
+        let text = String::from_utf8(output.stdout).map_err(|_| {
+            CoreError::new(
+                ErrorCode::InvalidArgument,
+                "clipboard content must be valid UTF-8 text",
+            )
+        })?;
+        if text.is_empty() {
+            return Err(CoreError::new(
+                ErrorCode::InvalidArgument,
+                "clipboard is empty",
+            ));
+        }
+        Ok(text)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(CoreError::new(
+            ErrorCode::AdapterCapabilityUnsupported,
+            "`--clipboard` snapshot capture is not available in headless CLI mode on this platform",
+        ))
+    }
 }
 
 fn read_utf8_payload_from_stdin() -> CoreResult<String> {
@@ -1457,7 +1930,7 @@ fn read_utf8_payload_from_stdin() -> CoreResult<String> {
 }
 
 // -----------------------------------------------------------------------------
-// Live `receive` / `transfer receive`
+// Live `receive`
 // -----------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -1478,15 +1951,15 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
     stdout: &mut WOut,
     stderr: &mut WErr,
 ) -> CliExitCode {
-    let fields = match cli.parse_json_fields(TRANSFER_JSON_FIELDS) {
+    let json_out = match cli.parse_json_output(TRANSFER_JSON_FIELDS) {
         Err(err) => {
             let _ = writeln!(stderr, "{err}");
             return CliExitCode::UsageError;
         }
-        Ok(fields) => fields,
+        Ok(j) => j,
     };
 
-    let receive_dir_raw = args.receive_dir.clone().or_else(|| {
+    let receive_dir_raw = args.dir.clone().or_else(|| {
         std::env::var("OMNIDROP_RECEIVE_DIR")
             .ok()
             .map(|v| v.trim().to_string())
@@ -1508,7 +1981,7 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
         return emit_core_error(cli, &err, stderr);
     }
 
-    // `receive` always attaches with `claims_incoming_ui = true` (`specs/clients/cli.md` §2.3).
+    // `receive` always attaches with `claims_incoming_ui = true`.
     let mut runtime = match CliRuntime::connect_attach_first(layout, explicit_ipc, true).await {
         Ok(rt) => rt,
         Err(err) => return emit_core_error(cli, &err, stderr),
@@ -1532,7 +2005,6 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
     let mut pending_offers: VecDeque<QueuedOffer> = VecDeque::new();
     let mut seen_offer_ids: HashSet<String> = HashSet::new();
 
-    // If `--transfer-id` was explicitly specified, verify it exists right away.
     if let Some(ref tid) = args.transfer_id {
         match runtime
             .call(
@@ -1610,7 +2082,6 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
     }
 
     let exit_code = loop {
-        // 1. Acquire next matching offer from pending queue or live event stream.
         let offer = match pop_matching_offer(&mut pending_offers, args) {
             Some(found) => found,
             None => {
@@ -1635,7 +2106,6 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
             .unwrap_or("")
             .to_string();
 
-        // 2. If not already auto-accepted by the runtime, verify & accept/reject.
         if !offer.auto_accepted {
             if let Some(expected_code) = offer.transfer["verification_code"]
                 .as_str()
@@ -1718,12 +2188,6 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
                     break CliExitCode::Cancelled;
                 }
                 OfferPromptDecision::AlreadyHandledExternally => {
-                    if !cli.global.quiet {
-                        let _ = writeln!(
-                            stderr,
-                            "Transfer {transfer_id} was already handled by another client."
-                        );
-                    }
                     if !args.watch {
                         break CliExitCode::Success;
                     }
@@ -1761,13 +2225,7 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
                     err.code,
                     ErrorCode::StaleOperationRejected | ErrorCode::InvalidStateTransition
                 ) {
-                    // Single-winner arbitration: another attached client already handled this offer.
-                    if !cli.global.quiet {
-                        let _ = writeln!(
-                            stderr,
-                            "Transfer {transfer_id} was already handled by another client."
-                        );
-                    }
+                    // Single-winner arbitration: silently dismiss when another client won.
                     if !args.watch {
                         break CliExitCode::Success;
                     }
@@ -1777,13 +2235,12 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
             }
         }
 
-        // 3. Track the accepted transfer through progress ticks to completion.
         let code = track_transfer_until_terminal(
             cli,
             &runtime,
             &transfer_id,
             timeout_deadline,
-            fields.as_deref(),
+            json_out.as_ref(),
             is_tty,
             args.watch,
             args.fail_on_skip,
@@ -1796,8 +2253,6 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
         if !args.watch {
             break code;
         }
-        // In `--watch` mode, Ctrl+C or runtime shutdown terminates the loop;
-        // individual transfer failures keep watching for subsequent offers.
         if code == CliExitCode::Cancelled || code == CliExitCode::Timeout {
             break code;
         }
@@ -1920,111 +2375,6 @@ async fn wait_for_next_matching_offer<WErr: Write>(
 }
 
 // -----------------------------------------------------------------------------
-// Live `transfer view --watch`
-// -----------------------------------------------------------------------------
-
-pub(crate) async fn handle_transfer_view_watch<WOut: Write, WErr: Write>(
-    cli: &Cli,
-    runtime: &mut CliRuntime,
-    transfer_id: &str,
-    fields: Option<&[String]>,
-    is_tty: bool,
-    stdout: &mut WOut,
-    stderr: &mut WErr,
-) -> CliExitCode {
-    if let Err(err) = runtime.subscribe_events(false).await {
-        return emit_core_error(cli, &err, stderr);
-    }
-
-    let initial = match runtime
-        .call(
-            ControlMethod::TransferGet,
-            Some(json!({ "transfer_id": transfer_id })),
-        )
-        .await
-    {
-        Ok(v) => v,
-        Err(err) => return emit_core_error(cli, &err, stderr),
-    };
-
-    if is_terminal_state_str(initial["state"].as_str()) {
-        return emit_transfer_summary(&initial, fields, is_tty, false, stdout, stderr);
-    }
-
-    // Read-only watch: Ctrl+C exits 4 WITHOUT cancelling the observed transfer (`specs/clients/cli.md` §4.8).
-    loop {
-        tokio::select! {
-            _ = wait_for_termination_signal() => {
-                return CliExitCode::Cancelled;
-            }
-            maybe_ev = runtime.recv_event() => {
-                let Some(ev) = maybe_ev else {
-                    let err = CoreError::new(
-                        ErrorCode::RuntimeIpcUnavailable,
-                        "local OmniDrop runtime IPC stream closed",
-                    );
-                    return emit_core_error(cli, &err, stderr);
-                };
-                if is_owner_shutting_down(&ev) {
-                    let err = CoreError::new(
-                        ErrorCode::RuntimeOwnerShuttingDown,
-                        "local OmniDrop runtime host is shutting down",
-                    );
-                    return emit_core_error(cli, &err, stderr);
-                }
-                match ev.event {
-                    EventKind::TransferProgress
-                        if ev.payload["transfer_id"].as_str() == Some(transfer_id) =>
-                    {
-                        if !cli.global.quiet {
-                            write_progress_line(&ev.payload, stderr);
-                        }
-                    }
-                    EventKind::TransferCompleted
-                        if ev.payload["transfer_id"].as_str() == Some(transfer_id) =>
-                    {
-                        let final_tr = runtime
-                            .call(
-                                ControlMethod::TransferGet,
-                                Some(json!({ "transfer_id": transfer_id })),
-                            )
-                            .await
-                            .unwrap_or(initial);
-                        return emit_transfer_summary(&final_tr, fields, is_tty, false, stdout, stderr);
-                    }
-                    EventKind::TransferStateChanged
-                        if ev.payload["transfer_id"].as_str() == Some(transfer_id) =>
-                    {
-                        let state = ev.payload["state"].as_str().unwrap_or("");
-                        if is_terminal_state_str(Some(state)) {
-                            let final_tr = runtime
-                                .call(
-                                    ControlMethod::TransferGet,
-                                    Some(json!({ "transfer_id": transfer_id })),
-                                )
-                                .await
-                                .unwrap_or(initial);
-                            if state == "completed" {
-                                return emit_transfer_summary(
-                                    &final_tr, fields, is_tty, false, stdout, stderr,
-                                );
-                            }
-                            let code = resolve_terminal_error_code(state, &ev.payload, &final_tr);
-                            let msg = final_tr["error_message"]
-                                .as_str()
-                                .map(str::to_string)
-                                .unwrap_or_else(|| format!("transfer ended in state '{state}'"));
-                            return emit_core_error(cli, &CoreError::new(code, msg), stderr);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-}
-
-// -----------------------------------------------------------------------------
 // Shared transfer progress / completion / cancellation tracker
 // -----------------------------------------------------------------------------
 
@@ -2034,7 +2384,7 @@ async fn track_transfer_until_terminal<WOut: Write, WErr: Write>(
     runtime: &CliRuntime,
     transfer_id: &str,
     timeout_deadline: Option<tokio::time::Instant>,
-    fields: Option<&[String]>,
+    json_out: Option<&JsonOutput>,
     is_tty: bool,
     ndjson_mode: bool,
     fail_on_skip: bool,
@@ -2123,7 +2473,7 @@ async fn track_transfer_until_terminal<WOut: Write, WErr: Write>(
                         let final_tr = fetch_or_fallback_transfer(runtime, transfer_id, &ev.payload).await;
                         let code = emit_transfer_summary(
                             &final_tr,
-                            fields,
+                            json_out,
                             is_tty,
                             ndjson_mode,
                             stdout,
@@ -2154,7 +2504,7 @@ async fn track_transfer_until_terminal<WOut: Write, WErr: Write>(
                                 fetch_or_fallback_transfer(runtime, transfer_id, &ev.payload).await;
                             let code = emit_transfer_summary(
                                 &final_tr,
-                                fields,
+                                json_out,
                                 is_tty,
                                 ndjson_mode,
                                 stdout,
@@ -2281,20 +2631,20 @@ fn write_progress_line<WErr: Write>(payload: &Value, stderr: &mut WErr) {
 
 fn emit_transfer_summary<WOut: Write, WErr: Write>(
     val: &Value,
-    fields: Option<&[String]>,
+    json_out: Option<&JsonOutput>,
     is_tty: bool,
     ndjson_mode: bool,
     stdout: &mut WOut,
     stderr: &mut WErr,
 ) -> CliExitCode {
-    if let Some(fields) = fields {
+    if let Some(json_out) = json_out {
         if ndjson_mode {
-            return match write_projected_ndjson_line(val, fields, stdout, stderr) {
+            return match write_ndjson_line(val, json_out, stdout, stderr) {
                 Ok(()) => CliExitCode::Success,
                 Err(code) => code,
             };
         }
-        return write_projected_json_object(val, fields, stdout, stderr);
+        return write_json_object(val, json_out, stdout, stderr);
     }
 
     let tid = val["transfer_id"].as_str().unwrap_or("");
@@ -2330,29 +2680,18 @@ fn emit_transfer_summary<WOut: Write, WErr: Write>(
     CliExitCode::Success
 }
 
-fn write_projected_ndjson_line<WOut: Write, WErr: Write>(
-    val: &Value,
-    fields: &[String],
-    stdout: &mut WOut,
-    stderr: &mut WErr,
-) -> Result<(), CliExitCode> {
-    let projected = project_object(val, fields);
-    match serde_json::to_string(&projected) {
-        Ok(line) => {
-            let _ = writeln!(stdout, "{line}");
-            let _ = stdout.flush();
-            Ok(())
-        }
-        Err(err) => {
-            let _ = writeln!(stderr, "INTERNAL_ERROR: failed to serialize JSON: {err}");
-            Err(CliExitCode::RuntimeError)
-        }
-    }
-}
-
 // -----------------------------------------------------------------------------
 // Interactive confirmation prompts (non-blocking w.r.t. Ctrl+C and live events)
 // -----------------------------------------------------------------------------
+
+pub(crate) async fn prompt_simple_yes_no<WErr: Write>(prompt: &str, stderr: &mut WErr) -> bool {
+    let _ = write!(stderr, "{prompt}");
+    let _ = stderr.flush();
+    tokio::select! {
+        _ = wait_for_termination_signal() => false,
+        res = tokio::task::spawn_blocking(read_confirmation_line) => matches!(res, Ok(Some(true))),
+    }
+}
 
 enum PromptOutcome {
     Accepted,
@@ -2488,7 +2827,789 @@ fn read_confirmation_line() -> Option<bool> {
     }
 }
 
-// Keep `TransferState` imported and verified if needed.
+// -----------------------------------------------------------------------------
+// Live `web` (`web [path...]` default create, `list`/`ls`, `approve`, `reject`, `close`)
+// -----------------------------------------------------------------------------
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn handle_web<WOut: Write, WErr: Write>(
+    cli: &Cli,
+    args: &WebArgs,
+    layout: &DataDirLayout,
+    explicit_ipc: Option<&Path>,
+    is_tty: bool,
+    non_interactive: bool,
+    stdout: &mut WOut,
+    stderr: &mut WErr,
+) -> CliExitCode {
+    let json_out = match cli.parse_json_output(WEB_JSON_FIELDS) {
+        Err(err) => {
+            let _ = writeln!(stderr, "{err}");
+            return CliExitCode::UsageError;
+        }
+        Ok(j) => j,
+    };
+
+    let claims_incoming_ui = match &args.command {
+        None => {
+            let mode = effective_web_mode(&args.create);
+            !args.create.detach
+                && matches!(
+                    mode,
+                    WebSessionMode::ReceiveFromWeb | WebSessionMode::Bidirectional
+                )
+        }
+        Some(_) => false,
+    };
+
+    let mut runtime =
+        match CliRuntime::connect_attach_first(layout, explicit_ipc, claims_incoming_ui).await {
+            Ok(rt) => rt,
+            Err(err) => return emit_core_error(cli, &err, stderr),
+        };
+
+    let exit_code = match &args.command {
+        None => {
+            handle_web_create(
+                cli,
+                &args.create,
+                &mut runtime,
+                claims_incoming_ui,
+                json_out.as_ref(),
+                is_tty,
+                non_interactive,
+                stdout,
+                stderr,
+            )
+            .await
+        }
+        Some(WebCommand::List(list_args)) => {
+            match runtime
+                .call(
+                    ControlMethod::WebSessionList,
+                    Some(json!({ "include_closed": list_args.all })),
+                )
+                .await
+            {
+                Ok(val) => {
+                    let sessions = val.as_array().cloned().unwrap_or_default();
+                    if let Some(ref json_out) = json_out {
+                        write_json_array(&sessions, json_out, stdout, stderr)
+                    } else if is_tty {
+                        if sessions.is_empty() {
+                            let _ = writeln!(stdout, "No active web sessions.");
+                        } else {
+                            let _ = writeln!(
+                                stdout,
+                                "{:<36} {:<16} {:<10} CHANNEL",
+                                "SESSION_ID", "MODE", "STATE"
+                            );
+                            for s in &sessions {
+                                let _ = writeln!(
+                                    stdout,
+                                    "{:<36} {:<16} {:<10} {}",
+                                    s["session_id"].as_str().unwrap_or(""),
+                                    s["mode"].as_str().unwrap_or(""),
+                                    s["state"].as_str().unwrap_or(""),
+                                    s["channel"].as_str().unwrap_or("")
+                                );
+                            }
+                        }
+                        CliExitCode::Success
+                    } else {
+                        for s in &sessions {
+                            let _ = writeln!(
+                                stdout,
+                                "{}\t{}\t{}\t{}",
+                                s["session_id"].as_str().unwrap_or(""),
+                                s["mode"].as_str().unwrap_or(""),
+                                s["state"].as_str().unwrap_or(""),
+                                s["channel"].as_str().unwrap_or("")
+                            );
+                        }
+                        CliExitCode::Success
+                    }
+                }
+                Err(err) => emit_core_error(cli, &err, stderr),
+            }
+        }
+        Some(WebCommand::Approve(peer_args)) => {
+            match resolve_web_peer_ids(&runtime, peer_args).await {
+                Ok((session_id, pending_peer_id)) => {
+                    match runtime
+                        .call(
+                            ControlMethod::WebSessionApprovePeer,
+                            Some(json!({
+                                "session_id": session_id,
+                                "pending_peer_id": pending_peer_id,
+                            })),
+                        )
+                        .await
+                    {
+                        Ok(val) => emit_web_session_mutation(
+                            &val,
+                            json_out.as_ref(),
+                            is_tty,
+                            stdout,
+                            stderr,
+                        ),
+                        Err(err) => emit_core_error(cli, &err, stderr),
+                    }
+                }
+                Err(err) => emit_core_error(cli, &err, stderr),
+            }
+        }
+        Some(WebCommand::Reject(peer_args)) => {
+            match resolve_web_peer_ids(&runtime, peer_args).await {
+                Ok((session_id, pending_peer_id)) => {
+                    match runtime
+                        .call(
+                            ControlMethod::WebSessionRejectPeer,
+                            Some(json!({
+                                "session_id": session_id,
+                                "pending_peer_id": pending_peer_id,
+                            })),
+                        )
+                        .await
+                    {
+                        Ok(val) => emit_web_session_mutation(
+                            &val,
+                            json_out.as_ref(),
+                            is_tty,
+                            stdout,
+                            stderr,
+                        ),
+                        Err(err) => emit_core_error(cli, &err, stderr),
+                    }
+                }
+                Err(err) => emit_core_error(cli, &err, stderr),
+            }
+        }
+        Some(WebCommand::Close(close_args)) => {
+            match runtime
+                .call(
+                    ControlMethod::WebSessionClose,
+                    Some(json!({ "session_id": close_args.session_id })),
+                )
+                .await
+            {
+                Ok(val) => {
+                    emit_web_session_mutation(&val, json_out.as_ref(), is_tty, stdout, stderr)
+                }
+                Err(err) => emit_core_error(cli, &err, stderr),
+            }
+        }
+    };
+
+    let _ = runtime.finish().await;
+    exit_code
+}
+
+async fn resolve_web_peer_ids(
+    runtime: &CliRuntime,
+    args: &WebPeerArgs,
+) -> CoreResult<(String, String)> {
+    if let Some(ref peer_id) = args.second {
+        return Ok((args.first.clone(), peer_id.clone()));
+    }
+    // Single-argument convenience: infer the unique active web session.
+    let val = runtime
+        .call(
+            ControlMethod::WebSessionList,
+            Some(json!({ "include_closed": false })),
+        )
+        .await?;
+    let active: Vec<&str> = val
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|s| s["session_id"].as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    if active.len() == 1 {
+        return Ok((active[0].to_string(), args.first.clone()));
+    }
+    Err(CoreError::new(
+        ErrorCode::InvalidArgument,
+        "specify both `<session-id>` and `<peer-id>` (e.g. `omnidrop web approve <session-id> <peer-id>`)",
+    ))
+}
+
+fn effective_web_mode(args: &WebCreateArgs) -> WebSessionMode {
+    if args.receive_only {
+        WebSessionMode::ReceiveFromWeb
+    } else if !args.paths.is_empty() || args.text.is_some() || args.link.is_some() {
+        WebSessionMode::SendToWeb
+    } else {
+        WebSessionMode::Bidirectional
+    }
+}
+
+fn build_web_create_items(args: &WebCreateArgs) -> CoreResult<Vec<Value>> {
+    let mut items = Vec::new();
+    for raw_path in &args.paths {
+        let (canon, is_dir) = canonicalize_source_path_no_symlink(raw_path)?;
+        let kind = if is_dir {
+            ItemKind::Directory
+        } else {
+            ItemKind::File
+        };
+        items.push(json!({
+            "kind": kind,
+            "source_path": canon,
+        }));
+    }
+    if let Some(ref text) = args.text {
+        items.push(json!({ "kind": ItemKind::Text, "inline_text": text }));
+    }
+    if let Some(ref link) = args.link {
+        items.push(json!({ "kind": ItemKind::Link, "inline_text": link }));
+    }
+    Ok(items)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_web_create<WOut: Write, WErr: Write>(
+    cli: &Cli,
+    args: &WebCreateArgs,
+    runtime: &mut CliRuntime,
+    claims_incoming_ui: bool,
+    json_out: Option<&JsonOutput>,
+    is_tty: bool,
+    non_interactive: bool,
+    stdout: &mut WOut,
+    stderr: &mut WErr,
+) -> CliExitCode {
+    if args.detach && runtime.owner_kind() == RuntimeOwnerKind::CliEphemeral {
+        let err = CoreError::new(
+            ErrorCode::RuntimeDetachUnsupported,
+            "`web --detach` requires attaching to a persistent `desktop` or `daemon` host (start one with `omnidrop daemon start`)",
+        );
+        return emit_core_error(cli, &err, stderr);
+    }
+
+    if !args.detach
+        && runtime.is_attached()
+        && runtime.owner_kind() == RuntimeOwnerKind::CliEphemeral
+    {
+        let _ = writeln!(
+            stderr,
+            "warning: attached to an ephemeral CLI runtime; if its primary command exits this web session will close (start `omnidrop daemon start` for concurrent workflows)"
+        );
+    }
+
+    let items = match build_web_create_items(args) {
+        Ok(items) => items,
+        Err(err) => return emit_core_error(cli, &err, stderr),
+    };
+
+    if !args.detach {
+        if let Err(err) = runtime.subscribe_events(claims_incoming_ui).await {
+            return emit_core_error(cli, &err, stderr);
+        }
+    }
+
+    let mode = effective_web_mode(args);
+    let mut params = json!({
+        "mode": mode,
+        "detach_on_disconnect": args.detach,
+    });
+    if !items.is_empty() {
+        params["items"] = Value::Array(items);
+    }
+    if let Some(ch) = args.channel {
+        let channel: ChannelKind = ch.into();
+        params["preferred_channel"] = json!(channel);
+    }
+    if let Some(max_t) = args.max_transfers {
+        params["max_transfers"] = json!(max_t);
+    }
+    if let Some(ttl) = args.ttl {
+        params["ttl_seconds"] = json!(ttl);
+    }
+
+    let created = match runtime
+        .call(ControlMethod::WebSessionCreate, Some(params))
+        .await
+    {
+        Ok(val) => val,
+        Err(err) => return emit_core_error(cli, &err, stderr),
+    };
+
+    if args.detach {
+        if let Some(json_out) = json_out {
+            return write_json_object(&created, json_out, stdout, stderr);
+        }
+        write_web_session_created(&created, is_tty, stdout);
+        let _ = stdout.flush();
+        return CliExitCode::Success;
+    }
+
+    if let Some(json_out) = json_out {
+        if let Err(code) = write_ndjson_line(&created, json_out, stdout, stderr) {
+            return code;
+        }
+    } else {
+        write_web_session_created(&created, is_tty, stdout);
+        let _ = stdout.flush();
+    }
+
+    let session_id = created["session_id"].as_str().unwrap_or("").to_string();
+    let mut tracked_transfers: HashSet<String> = HashSet::new();
+    let mut handled_offers: HashSet<String> = HashSet::new();
+    if let Some(preset_tid) = created["preset_transfer_id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+    {
+        tracked_transfers.insert(preset_tid.to_string());
+    }
+
+    if !cli.global.quiet {
+        let _ = writeln!(
+            stderr,
+            "Waiting for browser guest on web session {session_id} (Ctrl+C to close)..."
+        );
+        let _ = stderr.flush();
+    }
+
+    loop {
+        tokio::select! {
+            _ = wait_for_termination_signal() => {
+                let _ = runtime
+                    .call(
+                        ControlMethod::WebSessionClose,
+                        Some(json!({ "session_id": session_id })),
+                    )
+                    .await;
+                if !cli.global.quiet {
+                    let _ = writeln!(stderr, "Closed web session {session_id}.");
+                    let _ = stderr.flush();
+                }
+                return CliExitCode::Cancelled;
+            }
+            maybe_ev = runtime.recv_event() => {
+                let Some(ev) = maybe_ev else {
+                    let err = CoreError::new(
+                        ErrorCode::RuntimeIpcUnavailable,
+                        "local OmniDrop runtime IPC stream closed during web session",
+                    );
+                    return emit_core_error(cli, &err, stderr);
+                };
+                if is_owner_shutting_down(&ev) {
+                    let err = CoreError::new(
+                        ErrorCode::RuntimeOwnerShuttingDown,
+                        "local OmniDrop runtime host is shutting down",
+                    );
+                    return emit_core_error(cli, &err, stderr);
+                }
+
+                match ev.event {
+                    EventKind::WebSessionUpdated => {
+                        let ev_sid = ev.payload["web_session"]["session_id"].as_str();
+                        if ev_sid != Some(session_id.as_str()) {
+                            continue;
+                        }
+
+                        if let Some(pending) = ev.payload.get("pending_peer").and_then(Value::as_object) {
+                            let pending_peer_id = pending
+                                .get("pending_peer_id")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            let guest_label = pending
+                                .get("paired_guest_label")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Web Guest");
+                            if !pending_peer_id.is_empty() {
+                                let _ = writeln!(
+                                    stderr,
+                                    "web_session.updated: pending guest {guest_label} ({pending_peer_id}) on session {session_id}"
+                                );
+                                let _ = stderr.flush();
+
+                                if args.yes {
+                                    match runtime
+                                        .call(
+                                            ControlMethod::WebSessionApprovePeer,
+                                            Some(json!({
+                                                "session_id": session_id,
+                                                "pending_peer_id": pending_peer_id,
+                                            })),
+                                        )
+                                        .await
+                                    {
+                                        Ok(_) => {
+                                            if !cli.global.quiet {
+                                                let _ = writeln!(
+                                                    stderr,
+                                                    "Approved web guest {guest_label} ({pending_peer_id})."
+                                                );
+                                                let _ = stderr.flush();
+                                            }
+                                        }
+                                        Err(err) if err.code == ErrorCode::StaleOperationRejected => {}
+                                        Err(err) => {
+                                            let _ = writeln!(
+                                                stderr,
+                                                "error [{}]: {}",
+                                                err.code, err.message
+                                            );
+                                            let _ = stderr.flush();
+                                        }
+                                    }
+                                } else if !non_interactive {
+                                    let prompt = format!(
+                                        "Approve web guest {guest_label} ({pending_peer_id})? [y/N] "
+                                    );
+                                    match prompt_web_session_yes_no(
+                                        runtime,
+                                        &session_id,
+                                        &prompt,
+                                        stderr,
+                                    )
+                                    .await
+                                    {
+                                        WebPromptOutcome::Accept => {
+                                            let _ = runtime
+                                                .call(
+                                                    ControlMethod::WebSessionApprovePeer,
+                                                    Some(json!({
+                                                        "session_id": session_id,
+                                                        "pending_peer_id": pending_peer_id,
+                                                    })),
+                                                )
+                                                .await;
+                                        }
+                                        WebPromptOutcome::Reject => {
+                                            let _ = runtime
+                                                .call(
+                                                    ControlMethod::WebSessionRejectPeer,
+                                                    Some(json!({
+                                                        "session_id": session_id,
+                                                        "pending_peer_id": pending_peer_id,
+                                                    })),
+                                                )
+                                                .await;
+                                        }
+                                        WebPromptOutcome::Interrupted => {
+                                            let _ = runtime
+                                                .call(
+                                                    ControlMethod::WebSessionClose,
+                                                    Some(json!({ "session_id": session_id })),
+                                                )
+                                                .await;
+                                            return CliExitCode::Cancelled;
+                                        }
+                                        WebPromptOutcome::SessionClosed => {
+                                            return CliExitCode::Success;
+                                        }
+                                        WebPromptOutcome::SessionExpired => {
+                                            let err = CoreError::new(
+                                                ErrorCode::TimeoutWebSessionExpired,
+                                                format!("web session '{session_id}' expired"),
+                                            );
+                                            return emit_core_error(cli, &err, stderr);
+                                        }
+                                        WebPromptOutcome::RuntimeClosed(err) => {
+                                            return emit_core_error(cli, &err, stderr);
+                                        }
+                                    }
+                                } else {
+                                    let _ = writeln!(
+                                        stderr,
+                                        "Run `omnidrop web approve {session_id} {pending_peer_id}` to approve (or pass `-y/--yes` to auto-approve)."
+                                    );
+                                    let _ = stderr.flush();
+                                }
+                            }
+                            continue;
+                        }
+
+                        let state = ev.payload["web_session"]["state"].as_str().unwrap_or("");
+                        if !cli.global.quiet {
+                            let guest_suffix = ev.payload["web_session"]["paired_guest_label"]
+                                .as_str()
+                                .map(|label| format!(" guest={label}"))
+                                .unwrap_or_default();
+                            let _ = writeln!(
+                                stderr,
+                                "web_session.updated: session={session_id} state={state}{guest_suffix}"
+                            );
+                            let _ = stderr.flush();
+                        }
+                        if state == "expired" {
+                            let err = CoreError::new(
+                                ErrorCode::TimeoutWebSessionExpired,
+                                format!("web session '{session_id}' expired"),
+                            );
+                            return emit_core_error(cli, &err, stderr);
+                        }
+                        if state == "closed" {
+                            return CliExitCode::Success;
+                        }
+                    }
+                    EventKind::TransferOfferReceived => {
+                        let tr = &ev.payload["transfer"];
+                        if tr["web_session_id"].as_str() != Some(session_id.as_str()) {
+                            continue;
+                        }
+                        let tid = tr["transfer_id"].as_str().unwrap_or("").to_string();
+                        if tid.is_empty() {
+                            continue;
+                        }
+                        tracked_transfers.insert(tid.clone());
+
+                        let sender_name = tr["peer_display_name"]
+                            .as_str()
+                            .unwrap_or("Web Guest");
+                        let item_count = tr["item_count"].as_u64().unwrap_or(0);
+                        let total_bytes = tr["total_bytes"].as_u64().unwrap_or(0);
+                        let _ = writeln!(
+                            stderr,
+                            "transfer.offer_received: transfer={tid} from={sender_name} ({item_count} item(s), {total_bytes} bytes)"
+                        );
+                        let _ = stderr.flush();
+
+                        if !handled_offers.insert(tid.clone()) {
+                            continue;
+                        }
+
+                        if args.yes {
+                            match runtime
+                                .call(
+                                    ControlMethod::TransferAccept,
+                                    Some(json!({ "transfer_id": tid })),
+                                )
+                                .await
+                            {
+                                Ok(_) => {
+                                    if !cli.global.quiet {
+                                        let _ = writeln!(
+                                            stderr,
+                                            "Accepted incoming web transfer {tid}."
+                                        );
+                                        let _ = stderr.flush();
+                                    }
+                                }
+                                Err(err)
+                                    if matches!(
+                                        err.code,
+                                        ErrorCode::StaleOperationRejected
+                                            | ErrorCode::InvalidStateTransition
+                                    ) => {}
+                                Err(err) => {
+                                    let _ = writeln!(
+                                        stderr,
+                                        "error [{}]: {}",
+                                        err.code, err.message
+                                    );
+                                    let _ = stderr.flush();
+                                }
+                            }
+                        } else if !non_interactive {
+                            let prompt = format!(
+                                "Accept incoming web transfer {tid} from {sender_name}? [y/N] "
+                            );
+                            match prompt_web_session_yes_no(runtime, &session_id, &prompt, stderr)
+                                .await
+                            {
+                                WebPromptOutcome::Accept => {
+                                    let _ = runtime
+                                        .call(
+                                            ControlMethod::TransferAccept,
+                                            Some(json!({ "transfer_id": tid })),
+                                        )
+                                        .await;
+                                }
+                                WebPromptOutcome::Reject => {
+                                    let _ = runtime
+                                        .call(
+                                            ControlMethod::TransferReject,
+                                            Some(json!({ "transfer_id": tid })),
+                                        )
+                                        .await;
+                                }
+                                WebPromptOutcome::Interrupted => {
+                                    let _ = runtime
+                                        .call(
+                                            ControlMethod::WebSessionClose,
+                                            Some(json!({ "session_id": session_id })),
+                                        )
+                                        .await;
+                                    return CliExitCode::Cancelled;
+                                }
+                                WebPromptOutcome::SessionClosed => {
+                                    return CliExitCode::Success;
+                                }
+                                WebPromptOutcome::SessionExpired => {
+                                    let err = CoreError::new(
+                                        ErrorCode::TimeoutWebSessionExpired,
+                                        format!("web session '{session_id}' expired"),
+                                    );
+                                    return emit_core_error(cli, &err, stderr);
+                                }
+                                WebPromptOutcome::RuntimeClosed(err) => {
+                                    return emit_core_error(cli, &err, stderr);
+                                }
+                            }
+                        } else {
+                            let _ = writeln!(
+                                stderr,
+                                "Run `omnidrop receive -y` to accept incoming transfer {tid}."
+                            );
+                            let _ = stderr.flush();
+                        }
+                    }
+                    EventKind::TransferProgress => {
+                        let tid = ev.payload["transfer_id"].as_str().unwrap_or("");
+                        if tracked_transfers.contains(tid) && !cli.global.quiet {
+                            write_progress_line(&ev.payload, stderr);
+                        }
+                    }
+                    EventKind::TransferStateChanged => {
+                        let tid = ev.payload["transfer_id"].as_str().unwrap_or("");
+                        let belongs = ev.payload["web_session_id"].as_str()
+                            == Some(session_id.as_str())
+                            || tracked_transfers.contains(tid);
+                        if belongs && !tid.is_empty() {
+                            tracked_transfers.insert(tid.to_string());
+                            if !cli.global.quiet {
+                                let state = ev.payload["state"].as_str().unwrap_or("");
+                                let _ = writeln!(
+                                    stderr,
+                                    "transfer.state_changed: transfer={tid} state={state}"
+                                );
+                                let _ = stderr.flush();
+                            }
+                        }
+                    }
+                    EventKind::TransferCompleted => {
+                        let tid = ev.payload["transfer_id"].as_str().unwrap_or("");
+                        if tracked_transfers.contains(tid) && !cli.global.quiet {
+                            let _ = writeln!(stderr, "transfer.completed: transfer={tid}");
+                            let _ = stderr.flush();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+enum WebPromptOutcome {
+    Accept,
+    Reject,
+    Interrupted,
+    SessionClosed,
+    SessionExpired,
+    RuntimeClosed(CoreError),
+}
+
+async fn prompt_web_session_yes_no<WErr: Write>(
+    runtime: &CliRuntime,
+    session_id: &str,
+    prompt: &str,
+    stderr: &mut WErr,
+) -> WebPromptOutcome {
+    let _ = write!(stderr, "{prompt}");
+    let _ = stderr.flush();
+
+    let mut line_task = tokio::task::spawn_blocking(read_confirmation_line);
+
+    loop {
+        tokio::select! {
+            _ = wait_for_termination_signal() => {
+                return WebPromptOutcome::Interrupted;
+            }
+            res = &mut line_task => {
+                return match res {
+                    Ok(Some(true)) => WebPromptOutcome::Accept,
+                    _ => WebPromptOutcome::Reject,
+                };
+            }
+            maybe_ev = runtime.recv_event() => {
+                let Some(ev) = maybe_ev else {
+                    return WebPromptOutcome::RuntimeClosed(CoreError::new(
+                        ErrorCode::RuntimeIpcUnavailable,
+                        "local OmniDrop runtime IPC stream closed",
+                    ));
+                };
+                if is_owner_shutting_down(&ev) {
+                    return WebPromptOutcome::RuntimeClosed(CoreError::new(
+                        ErrorCode::RuntimeOwnerShuttingDown,
+                        "local OmniDrop runtime host is shutting down",
+                    ));
+                }
+                if ev.event == EventKind::WebSessionUpdated
+                    && ev.payload["web_session"]["session_id"].as_str() == Some(session_id)
+                {
+                    match ev.payload["web_session"]["state"].as_str() {
+                        Some("closed") => return WebPromptOutcome::SessionClosed,
+                        Some("expired") => return WebPromptOutcome::SessionExpired,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn write_web_session_created<WOut: Write>(val: &Value, is_tty: bool, stdout: &mut WOut) {
+    let session_id = val["session_id"].as_str().unwrap_or("");
+    let access_url = val["access_url"].as_str().unwrap_or("");
+    let pairing_code = val["pairing_code"].as_str().unwrap_or("");
+    let mode = val["mode"].as_str().unwrap_or("");
+    let state = val["state"].as_str().unwrap_or("");
+    let channel = val["channel"].as_str().unwrap_or("");
+    let expires_at = val["expires_at"].as_u64().unwrap_or(0);
+
+    if is_tty {
+        let _ = writeln!(stdout, "Web Session {session_id}");
+        let _ = writeln!(stdout, "  Mode:         {mode}");
+        let _ = writeln!(stdout, "  State:        {state}");
+        let _ = writeln!(stdout, "  Channel:      {channel}");
+        let _ = writeln!(stdout, "  Access URL:   {access_url}");
+        let _ = writeln!(stdout, "  Pairing Code: {pairing_code}");
+        let _ = writeln!(stdout, "  Expires At:   {expires_at}");
+        if let Some(preset) = val["preset_transfer_id"].as_str().filter(|s| !s.is_empty()) {
+            let _ = writeln!(stdout, "  Preset:       {preset}");
+        }
+    } else {
+        let _ = writeln!(
+            stdout,
+            "{session_id}\t{access_url}\t{pairing_code}\t{mode}\t{state}\t{expires_at}"
+        );
+    }
+}
+
+fn emit_web_session_mutation<WOut: Write, WErr: Write>(
+    val: &Value,
+    json_out: Option<&JsonOutput>,
+    is_tty: bool,
+    stdout: &mut WOut,
+    stderr: &mut WErr,
+) -> CliExitCode {
+    if let Some(json_out) = json_out {
+        return write_json_object(val, json_out, stdout, stderr);
+    }
+    let session_id = val["session_id"].as_str().unwrap_or("");
+    let mode = val["mode"].as_str().unwrap_or("");
+    let state = val["state"].as_str().unwrap_or("");
+    let channel = val["channel"].as_str().unwrap_or("");
+    if is_tty {
+        let _ = writeln!(stdout, "Web Session {session_id}: {state} ({mode})");
+        if let Some(guest) = val["paired_guest_label"].as_str().filter(|s| !s.is_empty()) {
+            let guest_id = val["paired_guest_id"].as_str().unwrap_or("");
+            let _ = writeln!(stdout, "  Guest: {guest} ({guest_id})");
+        }
+    } else {
+        let _ = writeln!(stdout, "{session_id}\t{mode}\t{state}\t{channel}");
+    }
+    CliExitCode::Success
+}
+
 #[allow(dead_code)]
 fn _assert_terminal_matches(state: TransferState) -> bool {
     state.is_terminal()

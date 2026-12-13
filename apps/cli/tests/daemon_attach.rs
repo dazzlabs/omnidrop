@@ -1,6 +1,6 @@
 //! Multi-process end-to-end integration tests for `omnidrop` daemon hosting,
-//! local IPC attachment, lock contention, persistence across restarts, and
-//! Control API command wiring (`specs/clients/cli.md` §§2, 4, 6).
+//! local IPC attachment, lock contention, persistence across restarts, custom help,
+//! `--version`, and lean 7-command Control API wiring.
 
 #![cfg(unix)]
 
@@ -99,10 +99,7 @@ fn spawn_daemon(data_dir: &Path, cwd: Option<&Path>) -> ChildGuard {
 fn wait_until_daemon_ready(data_dir: &Path, timeout: Duration) -> Value {
     let deadline = Instant::now() + timeout;
     loop {
-        let out = run_omnidrop(
-            data_dir,
-            &["daemon", "status", "--json", "owner_kind,epoch,pid"],
-        );
+        let out = run_omnidrop(data_dir, &["daemon", "status", "--json"]);
         if out.status.success() {
             let stdout = String::from_utf8_lossy(&out.stdout);
             return serde_json::from_str(&stdout).unwrap_or_else(|e| {
@@ -116,6 +113,57 @@ fn wait_until_daemon_ready(data_dir: &Path, timeout: Duration) -> Value {
         );
         std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+#[test]
+fn custom_help_and_version_touch_zero_files_on_disk() {
+    let tmp = tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+
+    // `--version` and `-V` print expected banner without touching disk.
+    for flag in ["--version", "-V"] {
+        let out = run_omnidrop(&data_dir, &[flag]);
+        assert_eq!(out.status.code(), Some(0));
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(text.trim(), "omnidrop 0.1.0 (engine 0.1.0, protocol v1)");
+    }
+
+    // Custom uniform help across root and subcommands.
+    for argv in [
+        &["--help"][..],
+        &["send", "--help"][..],
+        &["receive", "--help"][..],
+        &["device", "--help"][..],
+        &["device", "pair", "--help"][..],
+        &["device", "trust", "--help"][..],
+        &["web", "--help"][..],
+        &["status", "--help"][..],
+        &["config", "--help"][..],
+        &["daemon", "--help"][..],
+    ] {
+        let out = run_omnidrop(&data_dir, argv);
+        assert_eq!(out.status.code(), Some(0), "help failed for {argv:?}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains("\nUSAGE\n"),
+            "missing USAGE in {argv:?}:\n{text}"
+        );
+        assert!(
+            text.contains("\nFLAGS\n"),
+            "missing FLAGS in {argv:?}:\n{text}"
+        );
+        assert!(
+            !text.contains("\nOptions:\n") && !text.contains("\nUsage:"),
+            "default clap section leaked in {argv:?}:\n{text}"
+        );
+        assert!(
+            !text.contains("(omnidrop only)") && !text.contains("(overrides OMNIDROP_IPC)"),
+            "jargon leaked in {argv:?}:\n{text}"
+        );
+    }
+
+    assert!(!data_dir.join("db.sqlite3").exists());
+    assert!(!data_dir.join("runtime.lock").exists());
 }
 
 #[test]
@@ -134,7 +182,7 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
     assert!(!data_dir.join("db.sqlite3").exists());
     assert!(!data_dir.join("runtime.lock").exists());
 
-    // 2. Spawn `omnidrop daemon start` in background; wait until `daemon status --json owner_kind,epoch`
+    // 2. Spawn `omnidrop daemon start` in background; wait until `daemon status --json`
     //    succeeds with `owner_kind == "daemon"` and integer `epoch == 1`.
     let mut daemon1 = spawn_daemon(&data_dir, None);
     let ready1 = wait_until_daemon_ready(&data_dir, Duration::from_secs(5));
@@ -154,14 +202,7 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
     assert!(String::from_utf8_lossy(&rival.stderr).contains("RUNTIME_LOCK_BUSY"));
 
     // 4. Verify Attach Mode + persistence over local IPC.
-    let status_out = run_omnidrop(
-        &data_dir,
-        &[
-            "status",
-            "--json",
-            "mode,owner_kind,epoch,pid,attached_clients",
-        ],
-    );
+    let status_out = run_omnidrop(&data_dir, &["status", "--json"]);
     assert_eq!(
         status_out.status.code(),
         Some(0),
@@ -194,8 +235,9 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
         "Workstation Alpha"
     );
 
-    // Disable localsend -> succeeds; disable omnidrop -> exit 2 (INVALID_ARGUMENT).
-    let disable_ls = run_omnidrop(&data_dir, &["adapter", "disable", "localsend"]);
+    // Disable localsend via `config set localsend.enabled false` -> succeeds;
+    // disable omnidrop via `config set omnidrop.enabled false` -> exit 2 (INVALID_ARGUMENT).
+    let disable_ls = run_omnidrop(&data_dir, &["config", "set", "localsend.enabled", "false"]);
     assert_eq!(
         disable_ls.status.code(),
         Some(0),
@@ -203,17 +245,14 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
         String::from_utf8_lossy(&disable_ls.stderr)
     );
 
-    let disable_od = run_omnidrop(&data_dir, &["adapter", "disable", "omnidrop"]);
+    let disable_od = run_omnidrop(&data_dir, &["config", "set", "omnidrop.enabled", "false"]);
     assert_eq!(disable_od.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&disable_od.stderr).contains("INVALID_ARGUMENT"));
 
-    let adapter_list = run_omnidrop(
-        &data_dir,
-        &["adapter", "list", "--json", "protocol,enabled,status"],
-    );
-    assert_eq!(adapter_list.status.code(), Some(0));
-    let adapters: Value = serde_json::from_slice(&adapter_list.stdout).unwrap();
-    let ls = adapters
+    let status_after = run_omnidrop(&data_dir, &["status", "--json=adapters"]);
+    assert_eq!(status_after.status.code(), Some(0));
+    let status_adapters: Value = serde_json::from_slice(&status_after.stdout).unwrap();
+    let ls = status_adapters["adapters"]
         .as_array()
         .unwrap()
         .iter()
@@ -251,22 +290,14 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
         "Workstation Alpha"
     );
 
-    let persisted_adapters = run_omnidrop(
-        &data_dir,
-        &["adapter", "list", "--json", "protocol,enabled,status"],
+    let persisted_ls = run_omnidrop(&data_dir, &["config", "get", "localsend.enabled"]);
+    assert_eq!(persisted_ls.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&persisted_ls.stdout).trim(),
+        "false"
     );
-    assert_eq!(persisted_adapters.status.code(), Some(0));
-    let adapters2: Value = serde_json::from_slice(&persisted_adapters.stdout).unwrap();
-    let ls2 = adapters2
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|a| a["protocol"] == "localsend")
-        .unwrap();
-    assert_eq!(ls2["enabled"], false);
-    assert_eq!(ls2["status"], "disabled");
 
-    // 7. Stop daemon2 cleanly and also verify standalone fallback bumps epoch to 3
+    // 7. Stop daemon2 cleanly and verify standalone fallback bumps epoch to 3
     //    while preserving persisted state.
     let stop2 = run_omnidrop(&data_dir, &["daemon", "stop"]);
     assert_eq!(stop2.status.code(), Some(0));
@@ -275,7 +306,7 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
 
     let standalone_status = run_omnidrop(
         &data_dir,
-        &["status", "--json", "mode,owner_kind,epoch,display_name"],
+        &["status", "--json=mode,owner_kind,epoch,display_name"],
     );
     assert_eq!(standalone_status.status.code(), Some(0));
     let standalone_json: Value = serde_json::from_slice(&standalone_status.stdout).unwrap();
@@ -294,13 +325,6 @@ fn attached_cli_canonicalizes_paths_isolates_pins_and_wires_control_apis() {
     let rel_recv = cli_cwd.join("my-drops");
     fs::create_dir_all(&daemon_cwd).unwrap();
     fs::create_dir_all(&rel_recv).unwrap();
-
-    // Branch A (`completion`) & Branch B (`version`) touch nothing on disk.
-    let comp = run_omnidrop(&data_dir, &["completion", "zsh"]);
-    assert_eq!(comp.status.code(), Some(0));
-    let ver = run_omnidrop(&data_dir, &["version"]);
-    assert_eq!(ver.status.code(), Some(0));
-    assert!(!data_dir.join("db.sqlite3").exists());
 
     // Start daemon in `daemon_cwd`, then run CLI from a DIFFERENT `cli_cwd`.
     let mut daemon = spawn_daemon(&data_dir, Some(&daemon_cwd));
@@ -340,42 +364,45 @@ fn attached_cli_canonicalizes_paths_isolates_pins_and_wires_control_apis() {
     let raw_db = fs::read(data_dir.join("db.sqlite3")).unwrap();
     assert!(!raw_db.windows(6).any(|w| w == b"739152"));
 
-    // Trust CRUD over local IPC.
-    let trust_block = run_omnidrop(&data_dir, &["trust", "set", "peer-dev-99", "blocked"]);
+    // Trust CRUD over local IPC via `device trust`.
+    let trust_block = run_omnidrop(&data_dir, &["device", "trust", "peer-dev-99", "--block"]);
     assert_eq!(trust_block.status.code(), Some(0));
 
-    let trust_list = run_omnidrop(
-        &data_dir,
-        &["trust", "list", "--json", "device_id,trust_level"],
-    );
+    let trust_list = run_omnidrop(&data_dir, &["device", "trust", "--json"]);
     assert_eq!(trust_list.status.code(), Some(0));
     let records: Value = serde_json::from_slice(&trust_list.stdout).unwrap();
     assert_eq!(records.as_array().unwrap().len(), 1);
     assert_eq!(records[0]["device_id"], "peer-dev-99");
     assert_eq!(records[0]["trust_level"], "blocked");
 
-    let trust_rm = run_omnidrop(&data_dir, &["trust", "remove", "peer-dev-99", "-y"]);
+    let trust_rm = run_omnidrop(&data_dir, &["device", "trust", "peer-dev-99", "--remove"]);
     assert_eq!(trust_rm.status.code(), Some(0));
 
-    // Read-only list commands (`transfer list`, `transfer clear -f`, `device list`, `web list`).
+    // Read-only / history / alias commands (`status --history`, `status --clear -f`,
+    // `device`, `device ls`, `web ls`, `config ls`).
     assert_eq!(
-        run_omnidrop(&data_dir, &["transfer", "list", "-L", "10"])
+        run_omnidrop(&data_dir, &["status", "--history", "-L", "10"])
             .status
             .code(),
         Some(0)
     );
     assert_eq!(
-        run_omnidrop(&data_dir, &["transfer", "clear", "-f"])
+        run_omnidrop(&data_dir, &["status", "--clear", "-f"])
             .status
             .code(),
         Some(0)
     );
+    assert_eq!(run_omnidrop(&data_dir, &["device"]).status.code(), Some(0));
     assert_eq!(
-        run_omnidrop(&data_dir, &["device", "list"]).status.code(),
+        run_omnidrop(&data_dir, &["device", "ls"]).status.code(),
         Some(0)
     );
     assert_eq!(
-        run_omnidrop(&data_dir, &["web", "list"]).status.code(),
+        run_omnidrop(&data_dir, &["web", "ls"]).status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        run_omnidrop(&data_dir, &["config", "ls"]).status.code(),
         Some(0)
     );
 

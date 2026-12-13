@@ -291,7 +291,8 @@ pub fn canonicalize_local_path(raw: &str) -> CoreResult<String> {
         ));
     }
 
-    let path = Path::new(trimmed);
+    let expanded = expand_tilde_prefix(trimmed);
+    let path = Path::new(&expanded);
     let joined = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -328,7 +329,8 @@ pub fn canonicalize_source_path_no_symlink(raw: &str) -> CoreResult<(String, boo
         ));
     }
 
-    let path = Path::new(trimmed);
+    let expanded = expand_tilde_prefix(trimmed);
+    let path = Path::new(&expanded);
     let joined = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -373,6 +375,32 @@ pub fn canonicalize_source_path_no_symlink(raw: &str) -> CoreResult<(String, boo
         .ok_or_else(|| CoreError::new(ErrorCode::InvalidArgument, "path must be valid UTF-8"))?;
 
     Ok((resolved_str, meta.is_dir()))
+}
+
+fn expand_tilde_prefix(raw: &str) -> String {
+    let home_env = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    if raw == "~" {
+        if let Ok(home) = std::env::var(home_env) {
+            let trimmed = home.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    } else if let Some(rest) = raw.strip_prefix("~/").or_else(|| {
+        if cfg!(windows) {
+            raw.strip_prefix("~\\")
+        } else {
+            None
+        }
+    }) {
+        if let Ok(home) = std::env::var(home_env) {
+            let trimmed = home.trim();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed).join(rest).display().to_string();
+            }
+        }
+    }
+    raw.to_string()
 }
 
 fn normalize_lexically(path: &Path) -> PathBuf {

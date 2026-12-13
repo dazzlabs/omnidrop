@@ -1,49 +1,35 @@
-//! Clap command tree and argument validation for `omnidrop` (`specs/clients/cli.md` §4).
+//! Lean 7-command clap command tree and argument validation for `omnidrop`.
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
-use omnidrop_core::{
-    ChannelKind, ConflictPolicy, ProtocolKind, TransferDirection, TransferState, TrustLevel,
-    WebSessionMode,
-};
+use std::ffi::OsString;
+use std::sync::OnceLock;
 
-const TOP_LEVEL_HELP_TEMPLATE: &str = "\
-OmniDrop multi-protocol cross-device drop CLI
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use omnidrop_core::{ChannelKind, ConflictPolicy, ProtocolKind, TrustLevel};
+use omnidrop_protocol::PROTOCOL_VERSION;
 
-USAGE
-  {usage}
+use crate::help::render_command_help;
 
-CORE COMMANDS
-  send:        Quickly send files, directories, text, or links (alias for transfer send)
-  receive:     Listen for and receive incoming transfer offers (alias for transfer receive)
-  transfer:    Send, receive, list, inspect, cancel, and clear transfers
-  device:      Discover nearby multi-protocol devices and probe endpoints
-  web:         Create and manage clientless browser web sessions (omnidrop only)
-
-TRUST & ADAPTER COMMANDS
-  pair:        Create, join, confirm, and reject device pairings (omnidrop only)
-  trust:       Manage local trust records and public-key pinning (omnidrop only)
-  adapter:     Inspect, enable, and disable protocol adapters
-
-GENERAL COMMANDS
-  status:      Show local runtime, adapters, online devices, and active transfers
-  daemon:      Manage the headless persistent local runtime (start / stop / status)
-  config:      List, get, and set local identity and receive settings
-  completion:  Generate shell completion scripts
-  version:     Show CLI and active runtime version information
-  help:        Print this message or the help of the given subcommand(s)
-
-INHERITED FLAGS
-{options}
-";
+/// Formatted version banner printed by `omnidrop --version` / `-V`.
+pub fn version_banner() -> &'static str {
+    static BANNER: OnceLock<String> = OnceLock::new();
+    BANNER
+        .get_or_init(|| {
+            format!(
+                "{} (engine {}, protocol v{})",
+                env!("CARGO_PKG_VERSION"),
+                omnidrop_engine::version(),
+                PROTOCOL_VERSION
+            )
+        })
+        .as_str()
+}
 
 /// Top-level `omnidrop` CLI entrypoint.
 #[derive(Debug, Parser)]
 #[command(
     name = "omnidrop",
-    about = "OmniDrop multi-protocol cross-device drop CLI",
-    help_template = TOP_LEVEL_HELP_TEMPLATE,
+    about = "Drop files, folders, and text across devices from the command line.",
     propagate_version = false,
-    disable_version_flag = true,
     arg_required_else_help = true,
     subcommand_required = true
 )]
@@ -55,122 +41,146 @@ pub struct Cli {
     pub command: Command,
 }
 
-/// Inherited global flags shared across commands (`specs/clients/cli.md` §4.2).
+impl Cli {
+    /// Builds the `clap::Command` tree with uniform custom help attached to every
+    /// root, group, and leaf command and `--version`/`-V` configured at root only.
+    pub fn command_with_help() -> clap::Command {
+        let cmd = <Self as CommandFactory>::command().version(version_banner());
+        attach_custom_help(cmd, &[])
+    }
+
+    /// Parses CLI arguments using the custom-help command tree.
+    pub fn try_parse_args<I, T>(iter: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<OsString> + Clone,
+    {
+        let matches = Self::command_with_help().try_get_matches_from(iter)?;
+        Self::from_arg_matches(&matches)
+    }
+
+    /// Returns the `--json` flag value for the active command, if passed.
+    pub fn json_option(&self) -> Option<&str> {
+        match &self.command {
+            Command::Send(args) => args.json.as_deref(),
+            Command::Receive(args) => args.json.as_deref(),
+            Command::Device(args) => match &args.command {
+                None => args.list.json.as_deref(),
+                Some(DeviceCommand::List(a)) => a.json.as_deref(),
+                Some(DeviceCommand::Pair(a)) => a.json.as_deref(),
+                Some(DeviceCommand::Trust(a)) => a.json.as_deref(),
+                Some(DeviceCommand::Probe(a)) => a.json.as_deref(),
+            },
+            Command::Web(args) => match &args.command {
+                None => args.create.json.as_deref(),
+                Some(WebCommand::List(a)) => a.json.as_deref(),
+                Some(WebCommand::Approve(a)) => a.json.as_deref(),
+                Some(WebCommand::Reject(a)) => a.json.as_deref(),
+                Some(WebCommand::Close(a)) => a.json.as_deref(),
+            },
+            Command::Status(args) => args.json.as_deref(),
+            Command::Config { command } => match command {
+                ConfigCommand::List(a) => a.json.as_deref(),
+                ConfigCommand::Get(a) => a.json.as_deref(),
+                ConfigCommand::Set(a) => a.json.as_deref(),
+            },
+            Command::Daemon { command } => match command {
+                DaemonCommand::Start(a) => a.json.as_deref(),
+                DaemonCommand::Stop(a) => a.json.as_deref(),
+                DaemonCommand::Status(a) => a.json.as_deref(),
+            },
+        }
+    }
+
+    /// Returns `true` when `--json` was passed for the active command.
+    pub fn is_json_mode(&self) -> bool {
+        self.json_option().is_some()
+    }
+}
+
+fn attach_custom_help(cmd: clap::Command, path: &[&str]) -> clap::Command {
+    let help_text = render_command_help(path);
+    let mut cmd = cmd.override_help(help_text);
+    let sub_names: Vec<String> = cmd
+        .get_subcommands()
+        .map(|sc| sc.get_name().to_string())
+        .collect();
+    for name in sub_names {
+        let mut child_path: Vec<&str> = path.to_vec();
+        child_path.push(&name);
+        cmd = cmd.mut_subcommand(&name, |sub| attach_custom_help(sub, &child_path));
+    }
+    cmd
+}
+
+/// Hidden automation flags backed by environment variables (`OMNIDROP_IPC`,
+/// `OMNIDROP_PROMPT_DISABLED`). Never shown in visible help output.
 #[derive(Debug, Clone, Default, Args)]
 pub struct GlobalArgs {
-    /// Override local runtime IPC endpoint (overrides `OMNIDROP_IPC`).
-    #[arg(long, global = true, value_name = "PATH")]
+    /// Override local runtime IPC endpoint.
+    #[arg(long, global = true, hide = true, value_name = "path")]
     pub ipc: Option<String>,
 
     /// Disable all interactive selection and confirmation prompts.
-    #[arg(long, global = true)]
+    #[arg(long, global = true, hide = true)]
     pub non_interactive: bool,
 
     /// Suppress non-essential progress and informational output on stderr.
-    #[arg(long, global = true)]
+    #[arg(long, global = true, hide = true)]
     pub quiet: bool,
-
-    /// Output JSON/NDJSON with an explicit comma-separated list of fields.
-    /// Omit the field list to print available fields for the command on stderr.
-    #[arg(
-        long,
-        global = true,
-        num_args = 0..=1,
-        default_missing_value = "",
-        value_name = "FIELDS"
-    )]
-    pub json: Option<String>,
-
-    /// Filter or project `--json` output with a jq expression (requires `--json`).
-    #[arg(short = 'q', long, global = true, value_name = "EXPR")]
-    pub jq: Option<String>,
-
-    /// Format `--json` output with a template expression (requires `--json`).
-    #[arg(short = 't', long, global = true, value_name = "TEMPLATE")]
-    pub template: Option<String>,
 }
 
-/// Top-level subcommands ordered by semantic group.
+/// Lean 7-command top-level surface.
 #[derive(Debug, Subcommand)]
 pub enum Command {
     // --- CORE COMMANDS ---
-    /// Quickly send files, directories, text, or links (alias for `transfer send`).
+    /// Send files, folders, or text to a device.
     #[command(display_order = 1)]
     Send(SendArgs),
 
-    /// Listen for and receive incoming transfer offers (alias for `transfer receive`).
+    /// Listen for and receive incoming transfers.
     #[command(display_order = 2)]
     Receive(ReceiveArgs),
 
-    /// Send, receive, list, inspect, cancel, and clear transfers.
+    /// Discover, pair, trust, and probe devices.
     #[command(display_order = 3)]
-    Transfer {
-        #[command(subcommand)]
-        command: TransferCommand,
-    },
+    Device(DeviceArgs),
 
-    /// Discover nearby multi-protocol devices and probe endpoints.
+    /// Share with a browser using a temporary web session.
     #[command(display_order = 4)]
-    Device {
-        #[command(subcommand)]
-        command: DeviceCommand,
-    },
+    Web(WebArgs),
 
-    /// Create and manage clientless browser web sessions (omnidrop only).
+    // --- ADDITIONAL COMMANDS ---
+    /// Show runtime status, adapters, and transfers.
     #[command(display_order = 5)]
-    Web {
-        #[command(subcommand)]
-        command: WebCommand,
-    },
-
-    // --- TRUST & ADAPTER COMMANDS ---
-    /// Create, join, confirm, and reject device pairings (omnidrop only).
-    #[command(display_order = 6)]
-    Pair {
-        #[command(subcommand)]
-        command: PairCommand,
-    },
-
-    /// Manage local trust records and public-key pinning (omnidrop only).
-    #[command(display_order = 7)]
-    Trust {
-        #[command(subcommand)]
-        command: TrustCommand,
-    },
-
-    /// Inspect, enable, and disable protocol adapters.
-    #[command(display_order = 8)]
-    Adapter {
-        #[command(subcommand)]
-        command: AdapterCommand,
-    },
-
-    // --- GENERAL COMMANDS ---
-    /// Show local runtime, adapters, online devices, and active transfers.
-    #[command(display_order = 9)]
     Status(StatusArgs),
 
-    /// Manage the headless persistent local runtime (`start` / `stop` / `status`).
-    #[command(display_order = 10)]
-    Daemon {
-        #[command(subcommand)]
-        command: DaemonCommand,
-    },
-
-    /// List, get, and set local identity and receive settings.
-    #[command(display_order = 11)]
+    /// View and update local settings and protocols.
+    #[command(display_order = 6, arg_required_else_help = true)]
     Config {
         #[command(subcommand)]
         command: ConfigCommand,
     },
 
-    /// Generate shell completion scripts.
-    #[command(display_order = 12)]
-    Completion(CompletionArgs),
+    /// Manage the background runtime daemon.
+    #[command(display_order = 7, arg_required_else_help = true)]
+    Daemon {
+        #[command(subcommand)]
+        command: DaemonCommand,
+    },
+}
 
-    /// Show CLI and active runtime version information.
-    #[command(display_order = 13)]
-    Version,
+// -----------------------------------------------------------------------------
+// JSON output selection
+// -----------------------------------------------------------------------------
+
+/// Parsed `--json` mode for a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JsonOutput {
+    /// Plain `--json`: emit all allowed fields present on each object.
+    Full(Vec<String>),
+    /// `--json=a,b`: emit exactly the requested fields (using `null` if absent).
+    Fields(Vec<String>),
 }
 
 // -----------------------------------------------------------------------------
@@ -264,84 +274,6 @@ impl From<ConflictPolicyArg> for ConflictPolicy {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum TransferDirectionArg {
-    #[value(name = "outgoing")]
-    Outgoing,
-    #[value(name = "incoming")]
-    Incoming,
-}
-
-impl From<TransferDirectionArg> for TransferDirection {
-    fn from(value: TransferDirectionArg) -> Self {
-        match value {
-            TransferDirectionArg::Outgoing => Self::Outgoing,
-            TransferDirectionArg::Incoming => Self::Incoming,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum TransferStateArg {
-    #[value(name = "draft")]
-    Draft,
-    #[value(name = "offering")]
-    Offering,
-    #[value(name = "waiting_acceptance", alias = "waiting-acceptance")]
-    WaitingAcceptance,
-    #[value(name = "transferring")]
-    Transferring,
-    #[value(name = "verifying")]
-    Verifying,
-    #[value(name = "completed")]
-    Completed,
-    #[value(name = "rejected")]
-    Rejected,
-    #[value(name = "cancelled")]
-    Cancelled,
-    #[value(name = "failed")]
-    Failed,
-    #[value(name = "expired")]
-    Expired,
-}
-
-impl From<TransferStateArg> for TransferState {
-    fn from(value: TransferStateArg) -> Self {
-        match value {
-            TransferStateArg::Draft => Self::Draft,
-            TransferStateArg::Offering => Self::Offering,
-            TransferStateArg::WaitingAcceptance => Self::WaitingAcceptance,
-            TransferStateArg::Transferring => Self::Transferring,
-            TransferStateArg::Verifying => Self::Verifying,
-            TransferStateArg::Completed => Self::Completed,
-            TransferStateArg::Rejected => Self::Rejected,
-            TransferStateArg::Cancelled => Self::Cancelled,
-            TransferStateArg::Failed => Self::Failed,
-            TransferStateArg::Expired => Self::Expired,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum WebSessionModeArg {
-    #[value(name = "receive_from_web", alias = "receive-from-web")]
-    ReceiveFromWeb,
-    #[value(name = "send_to_web", alias = "send-to-web")]
-    SendToWeb,
-    #[value(name = "bidirectional")]
-    Bidirectional,
-}
-
-impl From<WebSessionModeArg> for WebSessionMode {
-    fn from(value: WebSessionModeArg) -> Self {
-        match value {
-            WebSessionModeArg::ReceiveFromWeb => Self::ReceiveFromWeb,
-            WebSessionModeArg::SendToWeb => Self::SendToWeb,
-            WebSessionModeArg::Bidirectional => Self::Bidirectional,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum TrustLevelArg {
     #[value(name = "untrusted")]
     Untrusted,
@@ -361,68 +293,74 @@ impl From<TrustLevelArg> for TrustLevel {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum ShellArg {
-    Bash,
-    Zsh,
-    Fish,
-    Powershell,
-    Elvish,
-}
-
 // -----------------------------------------------------------------------------
-// Core commands: send, receive, transfer, device, web
+// Core commands: send, receive, device, web
 // -----------------------------------------------------------------------------
 
-/// Arguments shared by `omnidrop send` and `omnidrop transfer send`.
+/// `omnidrop send [path...]`.
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct SendArgs {
-    /// File/directory paths to send, or `-` to read UTF-8 text from stdin.
-    #[arg(value_name = "PATH")]
+    /// File or directory paths to send, or `-` to read UTF-8 text from stdin.
+    #[arg(value_name = "path")]
     pub paths: Vec<String>,
 
-    /// Target device ID or online display name (`--to` alias).
-    #[arg(short = 'd', long, visible_alias = "to", value_name = "ID_OR_NAME")]
+    /// Target device name, ID, or host:port.
+    #[arg(short = 'd', long = "to", alias = "device", value_name = "string")]
     pub device: Option<String>,
 
-    /// Target active browser web session ID.
-    #[arg(long, value_name = "SESSION_ID", conflicts_with = "device")]
-    pub web_session: Option<String>,
+    /// Protocol: {omnidrop|localsend|quick_share|airdrop}.
+    #[arg(short = 'p', long, value_enum, value_name = "string")]
+    pub protocol: Option<ProtocolArg>,
 
-    /// Send inline UTF-8 text (`-` reads text from stdin).
-    #[arg(long, value_name = "CONTENT")]
+    /// Send text or link instead of files.
+    #[arg(long, value_name = "string")]
     pub text: Option<String>,
 
-    /// Send a URL/link (`-` reads URL from stdin).
-    #[arg(long, value_name = "URL")]
-    pub link: Option<String>,
-
-    /// Capture and send a one-shot snapshot of the local clipboard.
+    /// Send current clipboard content.
     #[arg(long)]
     pub clipboard: bool,
 
-    /// Override the transfer protocol for this invocation only.
-    #[arg(short = 'p', long, value_enum, value_name = "PROTOCOL")]
-    pub protocol: Option<ProtocolArg>,
-
-    /// Force a specific transport channel for this invocation.
-    #[arg(long, value_enum, value_name = "CHANNEL")]
-    pub channel: Option<ChannelArg>,
-
-    /// Receiver PIN for protocols that require PIN verification (prefer `--pin-stdin`).
-    #[arg(long, value_name = "PIN", conflicts_with = "pin_stdin")]
+    /// Receiver PIN (prompts if required).
+    #[arg(long, value_name = "string", conflicts_with = "pin_stdin")]
     pub pin: Option<String>,
 
-    /// Read receiver PIN from stdin (cannot be combined with stdin payload `-`).
-    #[arg(long, conflicts_with = "pin")]
-    pub pin_stdin: bool,
-
-    /// Hand off the transfer to a persistent host (`desktop` or `daemon`) and exit.
+    /// Continue in desktop or daemon runtime.
     #[arg(long)]
     pub detach: bool,
 
-    /// Maximum seconds to wait before timing out.
-    #[arg(long, value_name = "SECONDS")]
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
+
+    /// Hidden: read receiver PIN from stdin (conflicts with `--pin` and stdin payload).
+    #[arg(long, hide = true, conflicts_with = "pin")]
+    pub pin_stdin: bool,
+
+    /// Hidden: send an explicit URL link item.
+    #[arg(long, hide = true, value_name = "url")]
+    pub link: Option<String>,
+
+    /// Hidden: target active browser web session ID.
+    #[arg(
+        long,
+        hide = true,
+        value_name = "session-id",
+        conflicts_with = "device"
+    )]
+    pub web_session: Option<String>,
+
+    /// Hidden: force a specific transport channel.
+    #[arg(long, hide = true, value_enum, value_name = "channel")]
+    pub channel: Option<ChannelArg>,
+
+    /// Hidden: maximum seconds to wait before timing out.
+    #[arg(long, hide = true, value_name = "seconds")]
     pub timeout: Option<u64>,
 }
 
@@ -435,185 +373,277 @@ impl SendArgs {
     }
 }
 
-/// Arguments shared by `omnidrop receive` and `omnidrop transfer receive`.
+/// `omnidrop receive`.
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct ReceiveArgs {
-    /// Target an existing `waiting_acceptance` transfer by ID.
-    #[arg(long, value_name = "TRANSFER_ID")]
-    pub transfer_id: Option<String>,
+    /// Save incoming files to directory.
+    #[arg(short = 'o', long = "dir", alias = "receive-dir", value_name = "path")]
+    pub dir: Option<String>,
 
-    /// Filter incoming offers by sender device ID or display name.
-    #[arg(long, value_name = "ID_OR_NAME")]
+    /// Accept offers only from matching sender.
+    #[arg(short = 'f', long, value_name = "string")]
     pub from: Option<String>,
 
-    /// Override destination directory for this invocation only.
-    #[arg(long, value_name = "DIR")]
-    pub receive_dir: Option<String>,
+    /// Accept incoming offers without prompting.
+    #[arg(short = 'y', long)]
+    pub yes: bool,
 
-    /// Override file conflict policy for this invocation only.
-    #[arg(long, value_enum, value_name = "POLICY")]
-    pub conflict: Option<ConflictPolicyArg>,
-
-    /// Receive a single incoming transfer and exit (default).
-    #[arg(long, conflicts_with = "watch")]
-    pub once: bool,
-
-    /// Continuously listen for and receive incoming transfers.
+    /// Keep listening for multiple incoming transfers.
     #[arg(short = 'w', long, conflicts_with = "once")]
     pub watch: bool,
 
-    /// Explicitly approve incoming transfer(s) for this single invocation.
-    #[arg(short = 'y', long)]
-    pub yes: bool,
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
 
-    /// Expected short verification code (required non-interactively when present on offer).
-    #[arg(long, value_name = "CODE")]
+    /// Hidden: receive a single incoming transfer and exit (default).
+    #[arg(long, hide = true, conflicts_with = "watch")]
+    pub once: bool,
+
+    /// Hidden: target an existing `waiting_acceptance` transfer by ID.
+    #[arg(long, hide = true, value_name = "transfer-id")]
+    pub transfer_id: Option<String>,
+
+    /// Hidden: override file conflict policy for this invocation only.
+    #[arg(long, hide = true, value_enum, value_name = "policy")]
+    pub conflict: Option<ConflictPolicyArg>,
+
+    /// Hidden: expected short verification code.
+    #[arg(long, hide = true, value_name = "code")]
     pub verify_code: Option<String>,
 
-    /// Exit with code 5 if any item is skipped under conflict policy `skip`.
-    #[arg(long)]
+    /// Hidden: exit with code 5 if any item is skipped under conflict policy `skip`.
+    #[arg(long, hide = true)]
     pub fail_on_skip: bool,
 
-    /// Maximum seconds to wait for an offer before timing out.
-    #[arg(long, value_name = "SECONDS")]
+    /// Hidden: maximum seconds to wait for an offer before timing out.
+    #[arg(long, hide = true, value_name = "seconds")]
     pub timeout: Option<u64>,
 }
 
-/// `omnidrop transfer <subcommand>`.
-#[derive(Debug, Subcommand)]
-pub enum TransferCommand {
-    /// Send files, directories, text, links, or a clipboard snapshot.
-    Send(SendArgs),
-
-    /// Listen for and receive incoming transfer offers.
-    Receive(ReceiveArgs),
-
-    /// List active and historical transfers.
-    List(TransferListArgs),
-
-    /// Inspect metadata and item details for a single transfer.
-    View(TransferViewArgs),
-
-    /// Cancel an active or pending transfer.
-    Cancel(TransferCancelArgs),
-
-    /// Delete one or more terminal transfer history records (keeps saved files).
-    Clear(TransferClearArgs),
-}
-
+/// `omnidrop device [subcommand]` (omitting subcommand defaults to `list`).
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct TransferListArgs {
-    /// Filter by transfer direction.
-    #[arg(long, value_enum, value_name = "DIRECTION")]
-    pub direction: Option<TransferDirectionArg>,
+#[command(args_conflicts_with_subcommands = true)]
+pub struct DeviceArgs {
+    #[command(flatten)]
+    pub list: DeviceListArgs,
 
-    /// Filter by comma-separated transfer states.
-    #[arg(long, value_enum, value_delimiter = ',', value_name = "STATES")]
-    pub state: Vec<TransferStateArg>,
-
-    /// Show only non-terminal active transfers.
-    #[arg(long)]
-    pub active: bool,
-
-    /// Maximum number of transfers to return (positive integer).
-    #[arg(short = 'L', long, value_name = "N")]
-    pub limit: Option<u32>,
-
-    /// Pagination cursor returned by a previous `transfer list` call.
-    #[arg(long, value_name = "CURSOR")]
-    pub cursor: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct TransferViewArgs {
-    /// Identifier of the transfer to inspect.
-    #[arg(value_name = "TRANSFER_ID")]
-    pub transfer_id: String,
-
-    /// Continuously watch progress and state changes until terminal state.
-    #[arg(short = 'w', long)]
-    pub watch: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct TransferCancelArgs {
-    /// Identifier of the transfer to cancel.
-    #[arg(value_name = "TRANSFER_ID")]
-    pub transfer_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct TransferClearArgs {
-    /// Delete a single terminal transfer history record by ID.
-    #[arg(long, value_name = "TRANSFER_ID", conflicts_with = "before")]
-    pub transfer_id: Option<String>,
-
-    /// Clear terminal history records older than this UTC millisecond timestamp.
-    #[arg(long, value_name = "TIMESTAMP_MS", conflicts_with = "transfer_id")]
-    pub before: Option<u64>,
-
-    /// Confirm history deletion without interactive prompting.
-    #[arg(short = 'y', long)]
-    pub yes: bool,
-
-    /// Force history deletion without interactive prompting.
-    #[arg(short = 'f', long)]
-    pub force: bool,
+    #[command(subcommand)]
+    pub command: Option<DeviceCommand>,
 }
 
 /// `omnidrop device <subcommand>`.
-#[derive(Debug, Subcommand)]
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum DeviceCommand {
-    /// List deduplicated nearby devices across enabled protocol adapters.
+    /// List nearby and trusted devices.
+    #[command(alias = "ls")]
     List(DeviceListArgs),
 
-    /// Actively probe a direct OmniDrop endpoint (`host:port`).
+    /// Create or join a device pairing.
+    Pair(DevicePairArgs),
+
+    /// View or manage trusted devices.
+    Trust(DeviceTrustArgs),
+
+    /// Probe a device endpoint directly.
     Probe(DeviceProbeArgs),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct DeviceListArgs {
-    /// Include offline previously trusted `omnidrop` devices.
-    #[arg(long)]
-    pub include_offline_trusted: bool,
-
     /// Filter devices supporting the specified protocol.
-    #[arg(short = 'p', long, value_enum, value_name = "PROTOCOL")]
+    #[arg(short = 'p', long, value_enum, value_name = "string")]
     pub protocol: Option<ProtocolArg>,
 
-    /// Maximum number of devices to display (positive integer).
-    #[arg(short = 'L', long, value_name = "N")]
-    pub limit: Option<u32>,
-
-    /// Trigger an active discovery refresh before listing.
-    #[arg(long)]
-    pub refresh: bool,
-
-    /// Stream discovery updates continuously.
+    /// Watch for device updates continuously.
     #[arg(short = 'w', long)]
     pub watch: bool,
 
-    /// Discovery wait window in seconds in ephemeral standalone mode.
-    #[arg(long, value_name = "SECONDS")]
+    /// Include offline trusted devices.
+    #[arg(long, alias = "include-offline-trusted")]
+    pub all: bool,
+
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
+
+    /// Hidden: maximum number of devices to display.
+    #[arg(short = 'L', long, hide = true, value_name = "int")]
+    pub limit: Option<u32>,
+
+    /// Hidden: trigger an active discovery refresh before listing.
+    #[arg(long, hide = true)]
+    pub refresh: bool,
+
+    /// Hidden: discovery wait window in seconds in ephemeral standalone mode.
+    #[arg(long, hide = true, value_name = "seconds")]
     pub wait: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct DevicePairArgs {
+    /// Pairing QR payload, code, or device ID (omit to create an invitation).
+    #[arg(value_name = "qr-or-code", conflicts_with_all = ["confirm", "reject"])]
+    pub target: Option<String>,
+
+    /// Confirm a pending pairing by ID.
+    #[arg(
+        long,
+        value_name = "string",
+        conflicts_with_all = ["reject", "target", "no_wait", "yes"]
+    )]
+    pub confirm: Option<String>,
+
+    /// Reject a pending pairing by ID.
+    #[arg(
+        long,
+        value_name = "string",
+        conflicts_with_all = ["confirm", "target", "no_wait", "yes"]
+    )]
+    pub reject: Option<String>,
+
+    /// Return immediately without waiting for confirmation.
+    #[arg(long, conflicts_with = "yes")]
+    pub no_wait: bool,
+
+    /// Confirm pairing automatically without prompting.
+    #[arg(short = 'y', long, conflicts_with = "no_wait")]
+    pub yes: bool,
+
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
+
+    /// Hidden: expected peer public key fingerprint anchor for `--confirm`.
+    #[arg(long, hide = true, value_name = "fingerprint")]
+    pub fingerprint: Option<String>,
+
+    /// Hidden: optional rejection reason for `--reject`.
+    #[arg(long, hide = true, value_name = "text")]
+    pub reason: Option<String>,
+
+    /// Hidden: allow pairing over encrypted relay in addition to LAN.
+    #[arg(long, hide = true)]
+    pub allow_relay: bool,
+
+    /// Hidden: pairing invitation time-to-live in seconds.
+    #[arg(long, hide = true, value_name = "seconds")]
+    pub ttl: Option<u64>,
+
+    /// Hidden: suppress terminal QR rendering on stderr.
+    #[arg(long, hide = true)]
+    pub no_qr: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct DeviceTrustArgs {
+    /// Target device ID (omit to list saved trust records).
+    #[arg(value_name = "device-id")]
+    pub device_id: Option<String>,
+
+    /// Mark device as trusted (default when device-id is provided).
+    #[arg(long, conflicts_with_all = ["untrust", "block", "remove"])]
+    pub trust: bool,
+
+    /// Mark device as untrusted.
+    #[arg(long, conflicts_with_all = ["trust", "block", "remove"])]
+    pub untrust: bool,
+
+    /// Block device.
+    #[arg(long, conflicts_with_all = ["trust", "untrust", "remove"])]
+    pub block: bool,
+
+    /// Remove trust record and pinned key.
+    #[arg(long, conflicts_with_all = ["trust", "untrust", "block"])]
+    pub remove: bool,
+
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
+
+    /// Hidden: filter trust list by trust level.
+    #[arg(long, hide = true, value_enum, value_name = "level")]
+    pub level: Option<TrustLevelArg>,
+
+    /// Hidden: reset a mismatched pinned public key after explicit verification.
+    #[arg(long, hide = true)]
+    pub reset_key_pinning: bool,
+
+    /// Hidden: observed public key anchor required when `--reset-key-pinning` is set.
+    #[arg(long, hide = true, value_name = "key", requires = "reset_key_pinning")]
+    pub expected_public_key: Option<String>,
+
+    /// Hidden: confirm high-risk trust update without interactive prompting.
+    #[arg(short = 'y', long, hide = true)]
+    pub yes: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct DeviceProbeArgs {
-    /// Target `host:port` endpoint to probe via OmniDrop protocol.
-    #[arg(value_name = "HOST:PORT")]
+    /// Target `host:port` or `http(s)://host:port` endpoint to probe.
+    #[arg(value_name = "endpoint")]
     pub endpoint: String,
 
-    /// Expected `device_id` to verify against the peer's signed identity.
-    #[arg(long, value_name = "DEVICE_ID")]
+    /// Protocol adapter to probe (`omnidrop` or `localsend`).
+    #[arg(short = 'p', long, value_enum, value_name = "string")]
+    pub protocol: Option<ProtocolArg>,
+
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
+
+    /// Hidden: expected `device_id` to verify against peer identity.
+    #[arg(long, hide = true, value_name = "device-id")]
     pub expected_device_id: Option<String>,
 }
 
+/// `omnidrop web [path...] [subcommand]`.
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct WebArgs {
+    #[command(flatten)]
+    pub create: WebCreateArgs,
+
+    #[command(subcommand)]
+    pub command: Option<WebCommand>,
+}
+
 /// `omnidrop web <subcommand>`.
-#[derive(Debug, Subcommand)]
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum WebCommand {
-    /// Create a temporary clientless browser web session (`omnidrop` only).
-    Create(WebCreateArgs),
+    /// List active or recently closed web sessions.
+    #[command(alias = "ls")]
+    List(WebListArgs),
 
     /// Approve a pending browser guest joining a web session.
     Approve(WebPeerArgs),
@@ -621,278 +651,264 @@ pub enum WebCommand {
     /// Reject a pending browser guest.
     Reject(WebPeerArgs),
 
-    /// Close a web session and revoke its one-time token.
+    /// Close a web session and revoke its access token.
     Close(WebCloseArgs),
-
-    /// List active or recently closed web sessions.
-    List(WebListArgs),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct WebCreateArgs {
-    /// Session data-flow direction.
-    #[arg(long, value_enum, value_name = "MODE")]
-    pub mode: Option<WebSessionModeArg>,
-
-    /// Optional preset files/directories to attach to the web session.
-    #[arg(value_name = "PATH")]
+    /// Optional preset files or directories to share with the browser guest.
+    #[arg(value_name = "path", conflicts_with = "receive_only")]
     pub paths: Vec<String>,
 
-    /// Optional preset UTF-8 text payload for the web session.
-    #[arg(long, value_name = "CONTENT")]
+    /// Only accept uploads from the browser guest.
+    #[arg(long, conflicts_with = "paths")]
+    pub receive_only: bool,
+
+    /// Keep session active in desktop or daemon runtime and exit.
+    #[arg(long, conflicts_with = "yes")]
+    pub detach: bool,
+
+    /// Auto-approve browser guest and incoming uploads in foreground mode.
+    #[arg(short = 'y', long, conflicts_with = "detach")]
+    pub yes: bool,
+
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
+
+    /// Hidden: optional preset UTF-8 text payload.
+    #[arg(long, hide = true, value_name = "content")]
     pub text: Option<String>,
 
-    /// Optional preset link payload for the web session.
-    #[arg(long, value_name = "URL")]
+    /// Hidden: optional preset link payload.
+    #[arg(long, hide = true, value_name = "url")]
     pub link: Option<String>,
 
-    /// Web session transport channel (`web_local` or `web_relay`).
-    #[arg(long, value_enum, value_name = "CHANNEL")]
+    /// Hidden: web session transport channel (`web_local` or `web_relay`).
+    #[arg(long, hide = true, value_enum, value_name = "channel")]
     pub channel: Option<WebChannelArg>,
 
-    /// Maximum number of transfers allowed during this session.
-    #[arg(long, value_name = "N")]
+    /// Hidden: maximum number of transfers allowed during this session.
+    #[arg(long, hide = true, value_name = "n")]
     pub max_transfers: Option<u32>,
 
-    /// Session time-to-live in seconds.
-    #[arg(long, value_name = "SECONDS")]
+    /// Hidden: session time-to-live in seconds.
+    #[arg(long, hide = true, value_name = "seconds")]
     pub ttl: Option<u64>,
 
-    /// Suppress terminal QR rendering on stderr.
-    #[arg(long)]
+    /// Hidden: suppress terminal QR rendering on stderr.
+    #[arg(long, hide = true)]
     pub no_qr: bool,
-
-    /// Hand off the web session to a persistent host (`desktop` or `daemon`) and exit.
-    #[arg(long)]
-    pub detach: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct WebPeerArgs {
-    /// Target web session ID.
-    #[arg(value_name = "SESSION_ID")]
-    pub session_id: String,
+    /// Target web session ID (or pending guest ID when only one session is active).
+    #[arg(value_name = "id")]
+    pub first: String,
 
     /// Pending browser guest identifier.
-    #[arg(value_name = "PENDING_PEER_ID")]
-    pub pending_peer_id: String,
+    #[arg(value_name = "peer-id")]
+    pub second: Option<String>,
+
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct WebCloseArgs {
     /// Target web session ID.
-    #[arg(value_name = "SESSION_ID")]
+    #[arg(value_name = "id")]
     pub session_id: String,
+
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct WebListArgs {
     /// Include recently closed or expired web sessions.
-    #[arg(long)]
-    pub include_closed: bool,
+    #[arg(long, alias = "include-closed")]
+    pub all: bool,
+
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
 }
 
 // -----------------------------------------------------------------------------
-// Trust & adapter commands: pair, trust, adapter
-// -----------------------------------------------------------------------------
-
-/// `omnidrop pair <subcommand>`.
-#[derive(Debug, Subcommand)]
-pub enum PairCommand {
-    /// Generate a one-time pairing invitation (`omnidrop` only).
-    Create(PairCreateArgs),
-
-    /// Join a pairing invitation by code, QR payload, or peer `device_id`.
-    Join(PairJoinArgs),
-
-    /// Confirm an active pairing with its verified key fingerprint anchor.
-    Confirm(PairConfirmArgs),
-
-    /// Reject or cancel an active pairing request.
-    Reject(PairRejectArgs),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct PairCreateArgs {
-    /// Allow pairing over the zero-knowledge relay in addition to LAN.
-    #[arg(long)]
-    pub allow_relay: bool,
-
-    /// Pairing invitation time-to-live in seconds.
-    #[arg(long, value_name = "SECONDS")]
-    pub ttl: Option<u64>,
-
-    /// Suppress terminal QR rendering on stderr.
-    #[arg(long)]
-    pub no_qr: bool,
-
-    /// Return invitation details immediately without waiting for a peer (persistent host only).
-    #[arg(long, conflicts_with = "yes")]
-    pub no_wait: bool,
-
-    /// Automatically confirm an incoming pairing request in foreground mode.
-    #[arg(short = 'y', long, conflicts_with = "no_wait")]
-    pub yes: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct PairJoinArgs {
-    /// Pairing code, QR payload, or LAN peer `device_id`.
-    #[arg(value_name = "CODE_OR_QR_OR_DEVICE_ID")]
-    pub target: String,
-
-    /// Return pending pairing details immediately for two-step confirmation (persistent host only).
-    #[arg(long, conflicts_with = "yes")]
-    pub no_wait: bool,
-
-    /// Automatically confirm the pairing after handshake without interactive prompting.
-    #[arg(short = 'y', long, conflicts_with = "no_wait")]
-    pub yes: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct PairConfirmArgs {
-    /// Active pairing session identifier.
-    #[arg(value_name = "PAIRING_ID")]
-    pub pairing_id: String,
-
-    /// Expected peer public key fingerprint anchor.
-    #[arg(long, value_name = "FINGERPRINT")]
-    pub fingerprint: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct PairRejectArgs {
-    /// Active pairing session identifier.
-    #[arg(value_name = "PAIRING_ID")]
-    pub pairing_id: String,
-
-    /// Optional human-readable rejection reason.
-    #[arg(long, value_name = "TEXT")]
-    pub reason: Option<String>,
-}
-
-/// `omnidrop trust <subcommand>`.
-#[derive(Debug, Subcommand)]
-pub enum TrustCommand {
-    /// List persisted `omnidrop` trust records.
-    List(TrustListArgs),
-
-    /// Update the trust level for an `omnidrop` device.
-    Set(TrustSetArgs),
-
-    /// Remove an `omnidrop` trust record and its pinned public key.
-    Remove(TrustRemoveArgs),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct TrustListArgs {
-    /// Filter records by trust level.
-    #[arg(long, value_enum, value_name = "LEVEL")]
-    pub level: Option<TrustLevelArg>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct TrustSetArgs {
-    /// Target `omnidrop` device ID.
-    #[arg(value_name = "DEVICE_ID")]
-    pub device_id: String,
-
-    /// New trust level (`untrusted`, `trusted`, or `blocked`).
-    #[arg(value_enum, value_name = "LEVEL")]
-    pub level: TrustLevelArg,
-
-    /// Reset a mismatched pinned public key after explicit verification.
-    #[arg(long)]
-    pub reset_key_pinning: bool,
-
-    /// Observed public key anchor required when `--reset-key-pinning` is set.
-    #[arg(long, value_name = "KEY", requires = "reset_key_pinning")]
-    pub expected_public_key: Option<String>,
-
-    /// Confirm high-risk trust update without interactive prompting.
-    #[arg(short = 'y', long)]
-    pub yes: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct TrustRemoveArgs {
-    /// Target `omnidrop` device ID.
-    #[arg(value_name = "DEVICE_ID")]
-    pub device_id: String,
-
-    /// Confirm trust removal without interactive prompting.
-    #[arg(short = 'y', long)]
-    pub yes: bool,
-}
-
-/// `omnidrop adapter <subcommand>`.
-#[derive(Debug, Subcommand)]
-pub enum AdapterCommand {
-    /// List all four protocol adapters with status, direction support, and capabilities.
-    List(AdapterListArgs),
-
-    /// Enable a third-party interoperability protocol adapter.
-    Enable(AdapterToggleArgs),
-
-    /// Disable a third-party interoperability protocol adapter.
-    Disable(AdapterDisableArgs),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct AdapterListArgs {
-    /// Include detailed transport channel capability metadata.
-    #[arg(long)]
-    pub verbose: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct AdapterToggleArgs {
-    /// Protocol adapter to enable.
-    #[arg(value_enum, value_name = "PROTOCOL")]
-    pub protocol: ProtocolArg,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct AdapterDisableArgs {
-    /// Protocol adapter to disable (`omnidrop` cannot be disabled).
-    #[arg(value_enum, value_name = "PROTOCOL")]
-    pub protocol: ProtocolArg,
-
-    /// Force disabling even when in-flight transfers exist on this protocol.
-    #[arg(short = 'f', long)]
-    pub force: bool,
-}
-
-// -----------------------------------------------------------------------------
-// General commands: status, daemon, config, completion, version
+// Additional commands: status, config, daemon
 // -----------------------------------------------------------------------------
 
 /// `omnidrop status`.
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct StatusArgs {
-    /// Continuously subscribe to runtime events and stream updates.
-    #[arg(short = 'w', long)]
+    /// Show recent transfer history.
+    #[arg(long, conflicts_with_all = ["cancel", "clear", "watch"])]
+    pub history: bool,
+
+    /// Maximum number of history entries to show.
+    #[arg(short = 'L', long, value_name = "int")]
+    pub limit: Option<u32>,
+
+    /// Cancel an active transfer by ID.
+    #[arg(
+        long,
+        value_name = "string",
+        conflicts_with_all = ["history", "clear", "watch"]
+    )]
+    pub cancel: Option<String>,
+
+    /// Clear completed transfer history (keeps saved files).
+    #[arg(long, conflicts_with_all = ["history", "cancel", "watch"])]
+    pub clear: bool,
+
+    /// Skip confirmation when clearing history.
+    #[arg(short = 'f', long)]
+    pub force: bool,
+
+    /// Stream live runtime events continuously.
+    #[arg(short = 'w', long, conflicts_with_all = ["history", "cancel", "clear"])]
     pub watch: bool,
+
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
+}
+
+/// `omnidrop config <subcommand>`.
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum ConfigCommand {
+    /// List all configuration keys and values.
+    #[command(alias = "ls")]
+    List(ConfigListArgs),
+
+    /// Read a single configuration key.
+    Get(ConfigGetArgs),
+
+    /// Update a configuration key or protocol control.
+    Set(ConfigSetArgs),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct ConfigListArgs {
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct ConfigGetArgs {
+    /// Configuration key name (e.g. `display_name`, `localsend.enabled`).
+    #[arg(value_name = "key")]
+    pub key: String,
+
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct ConfigSetArgs {
+    /// Configuration key name.
+    #[arg(value_name = "key")]
+    pub key: String,
+
+    /// New value for the key (omit when using `--pin-stdin` or `--unset`).
+    #[arg(value_name = "value")]
+    pub value: Option<String>,
+
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
+
+    /// Hidden: read a protocol receive PIN from stdin.
+    #[arg(long, hide = true, conflicts_with = "unset")]
+    pub pin_stdin: bool,
+
+    /// Hidden: unset an optional configuration key or clear a configured protocol PIN.
+    #[arg(long, hide = true, conflicts_with = "pin_stdin")]
+    pub unset: bool,
 }
 
 /// `omnidrop daemon <subcommand>`.
-#[derive(Debug, Subcommand)]
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum DaemonCommand {
-    /// Start the headless persistent local runtime (never attaches to an existing host).
+    /// Start the headless persistent local runtime.
     Start(DaemonStartArgs),
 
     /// Stop the running headless daemon cleanly.
     Stop(DaemonStopArgs),
 
-    /// Probe the local IPC endpoint and display active runtime status.
-    Status,
+    /// Check whether a local runtime host is running.
+    Status(DaemonStatusArgs),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct DaemonStartArgs {
-    /// Run in the foreground instead of daemonizing (for service managers).
-    #[arg(long)]
+    /// Output startup info as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
+
+    /// Hidden: run in the foreground (default behavior).
+    #[arg(long, hide = true)]
     pub foreground: bool,
 }
 
@@ -901,53 +917,29 @@ pub struct DaemonStopArgs {
     /// Force shutdown even if active transfers or web sessions exist.
     #[arg(short = 'f', long)]
     pub force: bool,
-}
 
-/// `omnidrop config <subcommand>`.
-#[derive(Debug, Subcommand)]
-pub enum ConfigCommand {
-    /// List all effective identity and receive settings keys and values.
-    List,
-
-    /// Read a single configuration key.
-    Get(ConfigGetArgs),
-
-    /// Update a configuration key.
-    Set(ConfigSetArgs),
+    /// Output result as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct ConfigGetArgs {
-    /// Configuration key name (e.g. `display_name`, `receive_directory`).
-    #[arg(value_name = "KEY")]
-    pub key: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct ConfigSetArgs {
-    /// Configuration key name.
-    #[arg(value_name = "KEY")]
-    pub key: String,
-
-    /// New value for the key (omit when using `--pin-stdin` or `--unset`).
-    #[arg(value_name = "VALUE")]
-    pub value: Option<String>,
-
-    /// Read a protocol receive PIN from stdin instead of passing it on the command line.
-    #[arg(long, conflicts_with = "unset")]
-    pub pin_stdin: bool,
-
-    /// Unset an optional configuration key or clear a configured protocol PIN.
-    #[arg(long, conflicts_with = "pin_stdin")]
-    pub unset: bool,
-}
-
-/// `omnidrop completion <shell>`.
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct CompletionArgs {
-    /// Target shell to generate completions for.
-    #[arg(value_enum, value_name = "SHELL")]
-    pub shell: ShellArg,
+pub struct DaemonStatusArgs {
+    /// Output runtime info as JSON (optionally `--json=field1,field2`).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_name = "fields"
+    )]
+    pub json: Option<String>,
 }
 
 // -----------------------------------------------------------------------------
@@ -977,61 +969,65 @@ impl std::fmt::Display for CliUsageError {
 impl std::error::Error for CliUsageError {}
 
 impl Cli {
-    /// Validates cross-flag constraints defined in `specs/clients/cli.md` §§2.3, 4, 5.3.
+    /// Validates cross-flag constraints before dispatching to the runtime.
     pub fn validate(&self) -> Result<(), CliUsageError> {
-        // 1. `--jq` and `--template` require `--json` and are mutually exclusive.
-        if self.global.jq.is_some() && self.global.json.is_none() {
-            return Err(CliUsageError::new(
-                "INVALID_ARGUMENT: `-q/--jq` requires `--json <fields>`",
-            ));
-        }
-        if self.global.template.is_some() && self.global.json.is_none() {
-            return Err(CliUsageError::new(
-                "INVALID_ARGUMENT: `-t/--template` requires `--json <fields>`",
-            ));
-        }
-        if self.global.jq.is_some() && self.global.template.is_some() {
-            return Err(CliUsageError::new(
-                "INVALID_ARGUMENT: `-q/--jq` and `-t/--template` cannot be used together",
-            ));
-        }
-
-        // 2. Command-specific usage constraints.
         match &self.command {
-            Command::Send(args)
-            | Command::Transfer {
-                command: TransferCommand::Send(args),
-            } => {
+            Command::Send(args) => {
                 if args.pin_stdin && args.reads_payload_from_stdin() {
                     return Err(CliUsageError::new(
                         "INVALID_ARGUMENT: `--pin-stdin` cannot be combined with reading payload from stdin (`-`)",
                     ));
                 }
             }
-            Command::Transfer {
-                command: TransferCommand::List(args),
-            } => {
+            Command::Device(args) => match &args.command {
+                None => {
+                    if args.list.limit == Some(0) {
+                        return Err(CliUsageError::new(
+                            "INVALID_ARGUMENT: `-L/--limit` must be a positive integer",
+                        ));
+                    }
+                }
+                Some(DeviceCommand::List(list_args)) => {
+                    if list_args.limit == Some(0) {
+                        return Err(CliUsageError::new(
+                            "INVALID_ARGUMENT: `-L/--limit` must be a positive integer",
+                        ));
+                    }
+                }
+                Some(DeviceCommand::Trust(trust_args)) => {
+                    if trust_args.device_id.is_none()
+                        && (trust_args.trust
+                            || trust_args.untrust
+                            || trust_args.block
+                            || trust_args.remove
+                            || trust_args.reset_key_pinning)
+                    {
+                        return Err(CliUsageError::new(
+                            "INVALID_ARGUMENT: specify `<device-id>` when updating or removing trust",
+                        ));
+                    }
+                    if trust_args.reset_key_pinning && trust_args.expected_public_key.is_none() {
+                        return Err(CliUsageError::new(
+                            "INVALID_ARGUMENT: `--reset-key-pinning` requires `--expected-public-key <key>`",
+                        ));
+                    }
+                }
+                _ => {}
+            },
+            Command::Status(args) => {
                 if args.limit == Some(0) {
                     return Err(CliUsageError::new(
                         "INVALID_ARGUMENT: `-L/--limit` must be a positive integer",
                     ));
                 }
-            }
-            Command::Device {
-                command: DeviceCommand::List(args),
-            } => {
-                if args.limit == Some(0) {
+                if args.limit.is_some() && !args.history {
                     return Err(CliUsageError::new(
-                        "INVALID_ARGUMENT: `-L/--limit` must be a positive integer",
+                        "INVALID_ARGUMENT: `-L/--limit` requires `--history`",
                     ));
                 }
-            }
-            Command::Trust {
-                command: TrustCommand::Set(args),
-            } => {
-                if args.reset_key_pinning && args.expected_public_key.is_none() {
+                if args.force && !args.clear {
                     return Err(CliUsageError::new(
-                        "INVALID_ARGUMENT: `--reset-key-pinning` requires `--expected-public-key <key>`",
+                        "INVALID_ARGUMENT: `-f/--force` requires `--clear`",
                     ));
                 }
             }
@@ -1060,17 +1056,21 @@ impl Cli {
         Ok(())
     }
 
-    /// Parses and validates explicit `--json <fields>` against a command's allowed top-level fields.
-    ///
-    /// Returns `Ok(None)` if `--json` was not passed, `Ok(Some(fields))` when all requested fields
-    /// are valid, or `Err(CliUsageError)` listing available fields when omitted or unknown.
-    pub fn parse_json_fields(
+    /// Parses `--json` (plain full JSON or `--json=field1,field2`) against the
+    /// command's allowed top-level fields.
+    pub fn parse_json_output(
         &self,
         available_fields: &[&str],
-    ) -> Result<Option<Vec<String>>, CliUsageError> {
-        let Some(raw) = self.global.json.as_deref() else {
+    ) -> Result<Option<JsonOutput>, CliUsageError> {
+        let Some(raw) = self.json_option() else {
             return Ok(None);
         };
+
+        if raw.trim().is_empty() {
+            return Ok(Some(JsonOutput::Full(
+                available_fields.iter().map(|s| (*s).to_string()).collect(),
+            )));
+        }
 
         let fields: Vec<String> = raw
             .split(',')
@@ -1080,9 +1080,8 @@ impl Cli {
             .collect();
 
         if fields.is_empty() {
-            return Err(CliUsageError::new(format!(
-                "Specify one or more comma-separated fields for `--json <fields>`.\nAvailable fields: {}",
-                available_fields.join(", ")
+            return Ok(Some(JsonOutput::Full(
+                available_fields.iter().map(|s| (*s).to_string()).collect(),
             )));
         }
 
@@ -1100,202 +1099,127 @@ impl Cli {
             )));
         }
 
-        Ok(Some(fields))
+        Ok(Some(JsonOutput::Fields(fields)))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
+    use clap::error::ErrorKind;
 
     use super::*;
 
     #[test]
     fn clap_command_tree_passes_debug_assert_with_zero_collisions() {
-        Cli::command().debug_assert();
+        Cli::command_with_help().debug_assert();
     }
 
     #[test]
-    fn parses_core_send_and_transfer_send_equivalently() {
-        let short = Cli::try_parse_from([
-            "omnidrop",
-            "send",
-            "./report.pdf",
-            "--to",
-            "dev-1",
-            "-p",
-            "localsend",
-            "--detach",
-            "--pin",
-            "1234",
-        ])
-        .unwrap();
-        short.validate().unwrap();
-
-        let full = Cli::try_parse_from([
-            "omnidrop",
-            "transfer",
-            "send",
-            "./report.pdf",
-            "-d",
-            "dev-1",
-            "--protocol",
-            "localsend",
-            "--detach",
-            "--pin",
-            "1234",
-        ])
-        .unwrap();
-        full.validate().unwrap();
-
-        let (
-            Command::Send(a),
-            Command::Transfer {
-                command: TransferCommand::Send(b),
-            },
-        ) = (short.command, full.command)
-        else {
-            panic!("unexpected command variants");
-        };
-        assert_eq!(a, b);
-        assert_eq!(a.paths, vec!["./report.pdf"]);
-        assert_eq!(a.device.as_deref(), Some("dev-1"));
-        assert_eq!(a.protocol, Some(ProtocolArg::Localsend));
-        assert!(a.detach);
-        assert_eq!(a.pin.as_deref(), Some("1234"));
+    fn version_flag_prints_expected_banner() {
+        let err = Cli::try_parse_args(["omnidrop", "--version"]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::DisplayVersion);
+        let rendered = err.to_string();
+        assert_eq!(
+            rendered.trim(),
+            format!(
+                "omnidrop {} (engine {}, protocol v{PROTOCOL_VERSION})",
+                env!("CARGO_PKG_VERSION"),
+                omnidrop_engine::version()
+            )
+        );
     }
 
     #[test]
-    fn parses_core_receive_and_transfer_receive_equivalently() {
-        let short = Cli::try_parse_from([
-            "omnidrop",
-            "receive",
-            "--receive-dir",
-            "/tmp/drops",
-            "--from",
-            "dev-2",
-            "--transfer-id",
-            "tr-42",
-            "-y",
-            "--verify-code",
-            "4821",
-            "-w",
-        ])
-        .unwrap();
-        short.validate().unwrap();
-
-        let full = Cli::try_parse_from([
-            "omnidrop",
-            "transfer",
-            "receive",
-            "--receive-dir",
-            "/tmp/drops",
-            "--from",
-            "dev-2",
-            "--transfer-id",
-            "tr-42",
-            "--yes",
-            "--verify-code",
-            "4821",
-            "--watch",
-        ])
-        .unwrap();
-        full.validate().unwrap();
-
-        let (
-            Command::Receive(a),
-            Command::Transfer {
-                command: TransferCommand::Receive(b),
-            },
-        ) = (short.command, full.command)
-        else {
-            panic!("unexpected command variants");
-        };
-        assert_eq!(a, b);
-        assert!(a.yes);
-        assert!(a.watch);
-        assert_eq!(a.verify_code.as_deref(), Some("4821"));
-    }
-
-    #[test]
-    fn parses_all_command_groups() {
+    fn parses_all_lean_7_commands_and_aliases() {
         let cases: &[&[&str]] = &[
-            &["omnidrop", "transfer", "list", "-L", "20", "--active"],
-            &["omnidrop", "transfer", "view", "tr-1", "-w"],
-            &["omnidrop", "transfer", "cancel", "tr-1"],
-            &["omnidrop", "transfer", "clear", "-f"],
             &[
                 "omnidrop",
-                "device",
-                "list",
-                "-L",
-                "10",
-                "-w",
+                "send",
+                "./report.pdf",
+                "-d",
+                "dev-1",
                 "-p",
-                "quick_share",
+                "localsend",
+                "--pin",
+                "1234",
+                "--detach",
+                "--json",
             ],
+            &["omnidrop", "send", "--to", "dev-1", "--text", "hello"],
+            &["omnidrop", "send", "--device", "dev-1", "--clipboard"],
+            &["omnidrop", "send", "--json", "./file.txt", "-d", "dev-1"],
+            &[
+                "omnidrop",
+                "send",
+                "./file.txt",
+                "-d",
+                "dev-1",
+                "--json=transfer_id,state",
+            ],
+            &[
+                "omnidrop",
+                "receive",
+                "-o",
+                "/tmp/drops",
+                "-f",
+                "Alice",
+                "-y",
+                "-w",
+                "--json",
+            ],
+            &["omnidrop", "receive", "--dir", "/tmp/drops", "--json=state"],
+            &["omnidrop", "device"],
+            &["omnidrop", "device", "--all", "-p", "omnidrop", "--json"],
+            &["omnidrop", "device", "list", "-w", "-p", "quick_share"],
+            &["omnidrop", "device", "ls", "--all", "--json"],
+            &["omnidrop", "device", "pair"],
+            &["omnidrop", "device", "pair", "--no-wait", "--json"],
+            &["omnidrop", "device", "pair", "123-456", "-y"],
+            &["omnidrop", "device", "pair", "--confirm", "pair-1"],
+            &["omnidrop", "device", "pair", "--reject", "pair-1"],
+            &["omnidrop", "device", "trust"],
+            &["omnidrop", "device", "trust", "dev-1"],
+            &["omnidrop", "device", "trust", "dev-1", "--trust"],
+            &["omnidrop", "device", "trust", "dev-1", "--untrust"],
+            &["omnidrop", "device", "trust", "dev-1", "--block"],
+            &["omnidrop", "device", "trust", "dev-1", "--remove"],
             &["omnidrop", "device", "probe", "192.168.1.5:43210"],
             &[
                 "omnidrop",
-                "web",
-                "create",
-                "--mode",
-                "bidirectional",
-                "--detach",
+                "device",
+                "probe",
+                "192.168.1.5:53317",
+                "-p",
+                "localsend",
+                "--json",
             ],
+            &["omnidrop", "web"],
+            &["omnidrop", "web", "--receive-only", "-y"],
+            &[
+                "omnidrop", "web", "./a.txt", "./b.txt", "--detach", "--json",
+            ],
+            &["omnidrop", "web", "--detach", "./a.txt"],
+            &["omnidrop", "web", "list", "--all", "--json"],
+            &["omnidrop", "web", "ls"],
             &["omnidrop", "web", "approve", "ws-1", "guest-1"],
             &["omnidrop", "web", "reject", "ws-1", "guest-1"],
             &["omnidrop", "web", "close", "ws-1"],
-            &["omnidrop", "web", "list", "--include-closed"],
-            &[
-                "omnidrop",
-                "pair",
-                "create",
-                "--allow-relay",
-                "--ttl",
-                "180",
-            ],
-            &["omnidrop", "pair", "join", "123-456", "--no-wait"],
-            &[
-                "omnidrop",
-                "pair",
-                "confirm",
-                "pair-1",
-                "--fingerprint",
-                "ABCD-1234",
-            ],
-            &[
-                "omnidrop", "pair", "reject", "pair-1", "--reason", "mismatch",
-            ],
-            &["omnidrop", "trust", "list", "--level", "trusted"],
-            &[
-                "omnidrop",
-                "trust",
-                "set",
-                "dev-1",
-                "trusted",
-                "--reset-key-pinning",
-                "--expected-public-key",
-                "ed25519:abc",
-                "-y",
-            ],
-            &["omnidrop", "trust", "remove", "dev-1", "-y"],
-            &["omnidrop", "adapter", "list", "--verbose"],
-            &["omnidrop", "adapter", "enable", "localsend"],
-            &["omnidrop", "adapter", "disable", "airdrop", "-f"],
+            &["omnidrop", "status", "--json"],
+            &["omnidrop", "status", "--history", "-L", "10", "--json"],
+            &["omnidrop", "status", "--cancel", "tr-1"],
+            &["omnidrop", "status", "--clear", "-f"],
             &["omnidrop", "status", "-w"],
-            &["omnidrop", "daemon", "start", "--foreground"],
-            &["omnidrop", "daemon", "stop", "-f"],
-            &["omnidrop", "daemon", "status"],
-            &["omnidrop", "config", "list"],
-            &["omnidrop", "config", "get", "display_name"],
-            &["omnidrop", "config", "set", "display_name", "Workstation"],
-            &["omnidrop", "completion", "zsh"],
-            &["omnidrop", "version"],
+            &["omnidrop", "config", "list", "--json"],
+            &["omnidrop", "config", "ls"],
+            &["omnidrop", "config", "get", "display_name", "--json"],
+            &["omnidrop", "config", "set", "localsend.enabled", "false"],
+            &["omnidrop", "daemon", "start", "--json"],
+            &["omnidrop", "daemon", "stop", "-f", "--json"],
+            &["omnidrop", "daemon", "status", "--json"],
         ];
 
         for argv in cases {
-            let parsed = Cli::try_parse_from(*argv)
+            let parsed = Cli::try_parse_args(*argv)
                 .unwrap_or_else(|e| panic!("failed to parse {argv:?}: {e}"));
             parsed
                 .validate()
@@ -1304,74 +1228,54 @@ mod tests {
     }
 
     #[test]
-    fn rejects_jq_without_json() {
-        let cli = Cli::try_parse_from(["omnidrop", "status", "-q", ".owner_kind"]).unwrap();
-        let err = cli.validate().unwrap_err();
-        assert!(err.message.contains("--jq"));
-        assert!(err.message.contains("--json"));
-    }
+    fn plain_json_and_field_projection_both_work() {
+        let full_cli = Cli::try_parse_args(["omnidrop", "status", "--json"]).unwrap();
+        assert_eq!(
+            full_cli.parse_json_output(&["mode", "epoch"]).unwrap(),
+            Some(JsonOutput::Full(vec!["mode".into(), "epoch".into()]))
+        );
 
-    #[test]
-    fn rejects_template_without_json() {
-        let cli = Cli::try_parse_from(["omnidrop", "status", "-t", "{{.owner_kind}}"]).unwrap();
-        let err = cli.validate().unwrap_err();
-        assert!(err.message.contains("--template"));
-        assert!(err.message.contains("--json"));
-    }
+        let proj_cli = Cli::try_parse_args(["omnidrop", "status", "--json=mode"]).unwrap();
+        assert_eq!(
+            proj_cli.parse_json_output(&["mode", "epoch"]).unwrap(),
+            Some(JsonOutput::Fields(vec!["mode".into()]))
+        );
 
-    #[test]
-    fn rejects_jq_and_template_together() {
-        let cli = Cli::try_parse_from([
-            "omnidrop",
-            "status",
-            "--json",
-            "owner_kind",
-            "-q",
-            ".owner_kind",
-            "-t",
-            "{{.owner_kind}}",
-        ])
-        .unwrap();
-        let err = cli.validate().unwrap_err();
-        assert!(err.message.contains("--jq"));
-        assert!(err.message.contains("--template"));
-    }
-
-    #[test]
-    fn rejects_pin_stdin_with_stdin_payload() {
-        for argv in [
-            &["omnidrop", "send", "-", "--pin-stdin"][..],
-            &["omnidrop", "send", "--text", "-", "--pin-stdin"][..],
-            &["omnidrop", "send", "--link", "-", "--pin-stdin"][..],
-        ] {
-            let cli = Cli::try_parse_from(argv).unwrap();
-            let err = cli.validate().unwrap_err();
-            assert!(
-                err.message.contains("--pin-stdin"),
-                "expected --pin-stdin error for {argv:?}, got: {err}"
-            );
-        }
-    }
-
-    #[test]
-    fn json_flag_without_fields_reports_available_fields() {
-        let cli = Cli::try_parse_from(["omnidrop", "adapter", "list", "--json"]).unwrap();
-        cli.validate().unwrap();
-        let err = cli
-            .parse_json_fields(&["protocol", "enabled", "status"])
-            .unwrap_err();
-        assert!(err.message.contains("protocol, enabled, status"));
-    }
-
-    #[test]
-    fn json_flag_with_unknown_field_reports_available_fields() {
-        let cli = Cli::try_parse_from(["omnidrop", "adapter", "list", "--json", "protocol,bogus"])
-            .unwrap();
-        cli.validate().unwrap();
-        let err = cli
-            .parse_json_fields(&["protocol", "enabled", "status"])
-            .unwrap_err();
+        let bad_cli = Cli::try_parse_args(["omnidrop", "status", "--json=bogus"]).unwrap();
+        let err = bad_cli.parse_json_output(&["mode", "epoch"]).unwrap_err();
         assert!(err.message.contains("bogus"));
-        assert!(err.message.contains("protocol, enabled, status"));
+        assert!(err.message.contains("mode, epoch"));
+    }
+
+    #[test]
+    fn rejects_invalid_flag_combinations() {
+        let pin_stdin = Cli::try_parse_args(["omnidrop", "send", "-", "--pin-stdin"]).unwrap();
+        assert!(pin_stdin
+            .validate()
+            .unwrap_err()
+            .message
+            .contains("--pin-stdin"));
+
+        let limit_without_history = Cli::try_parse_args(["omnidrop", "status", "-L", "5"]).unwrap();
+        assert!(limit_without_history
+            .validate()
+            .unwrap_err()
+            .message
+            .contains("--history"));
+
+        let force_without_clear = Cli::try_parse_args(["omnidrop", "status", "-f"]).unwrap();
+        assert!(force_without_clear
+            .validate()
+            .unwrap_err()
+            .message
+            .contains("--clear"));
+
+        let trust_flag_without_id =
+            Cli::try_parse_args(["omnidrop", "device", "trust", "--block"]).unwrap();
+        assert!(trust_flag_without_id
+            .validate()
+            .unwrap_err()
+            .message
+            .contains("<device-id>"));
     }
 }
