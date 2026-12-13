@@ -2,7 +2,16 @@
 //!
 //! Orchestrates `LocalIdentity`, `ReceiveSettings`, `AdapterRegistry`,
 //! `RuntimeInstanceInfo`, strictly monotonic `(epoch, seq)` event cursors,
-//! and attached local-IPC client sessions (`ClientSession`).
+//! attached local-IPC client sessions (`ClientSession`), and the persistent
+//! lock-owning IPC host (`HostedRuntime`).
+
+pub mod dispatch;
+pub mod events;
+pub mod hosted;
+pub(crate) mod lan_flow;
+
+pub use events::{EventBus, SubscriptionRegistration};
+pub use hosted::{connect_hosted_ipc, HostedRuntime};
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -122,6 +131,11 @@ impl RuntimeEngine {
         let receive_dir = default_receive_directory();
         Self::new(owner_kind, 1, ipc_endpoint, receive_dir)
             .expect("default local IPC endpoint is always valid")
+    }
+
+    /// Creates an ephemeral in-memory [`RuntimeEngine`] (`RuntimeOwnerKind::CliEphemeral`).
+    pub fn new_ephemeral() -> Self {
+        Self::with_defaults(RuntimeOwnerKind::CliEphemeral)
     }
 
     /// Creates a [`RuntimeEngine`] with an explicit [`AdapterRegistry`].
@@ -287,18 +301,18 @@ impl Default for RuntimeEngine {
     }
 }
 
-fn current_timestamp_ms() -> TimestampMs {
+pub(crate) fn current_timestamp_ms() -> TimestampMs {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as TimestampMs)
         .unwrap_or(0)
 }
 
-fn default_display_name() -> String {
+pub(crate) fn default_display_name() -> String {
     "OmniDrop Device".to_string()
 }
 
-const fn default_device_kind() -> DeviceKind {
+pub(crate) const fn default_device_kind() -> DeviceKind {
     if cfg!(any(target_os = "ios", target_os = "android")) {
         DeviceKind::Mobile
     } else {
@@ -314,7 +328,7 @@ fn default_ipc_endpoint() -> String {
     }
 }
 
-fn default_receive_directory() -> String {
+pub(crate) fn default_receive_directory() -> String {
     if cfg!(windows) {
         r"C:\Users\Public\Downloads".to_string()
     } else {
