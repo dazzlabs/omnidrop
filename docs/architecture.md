@@ -12,7 +12,7 @@ This document defines OmniDrop's concrete tech stack, canonical identifiers, rep
 | --- | --- | --- | --- |
 | **Domain Core** | `crates/core` (`omnidrop-core`) | Pure Rust (zero UI/net/OS deps) | Domain entities, canonical enums, 65 `ErrorCode`s, `Transfer` & `WebSession` state machines, path confinement, and the `ProtocolAdapter` trait. |
 | **Wire & Crypto** | `crates/protocol` (`omnidrop-protocol`) | Rust (Ed25519, X25519, HKDF, AEAD) | OmniDrop wire framing, E2E AEAD/pairing cryptography, and the 41 Control API + 16 structured event DTOs. |
-| **Persistence & Staging** | `crates/storage` (`omnidrop-storage`) | Rust + SQLite (WAL) | `state.db` persistence, OS credential store trait, same-volume hidden atomic staging, and `runtime.lock` crash recovery. |
+| **Persistence & Staging** | `crates/storage` (`omnidrop-storage`) | Rust + SQLite (WAL) | `db.sqlite3` persistence, OS credential store trait, same-volume hidden atomic staging, and `runtime.lock` crash recovery. |
 | **Network & Local IPC** | `crates/transport` (`omnidrop-transport`) | Rust + Tokio | LAN discovery (mDNS/DNS-SD) & direct streams, zero-knowledge relay client, `WebSession` local/relay endpoint, and local-only IPC server/client. |
 | **Protocol Adapters** | `crates/adapters` (`omnidrop-adapters`) | Rust | Multi-protocol adapter registry, deterministic device deduplication & routing, and `omnidrop`, `localsend`, `quick_share`, and `airdrop` adapter modules. |
 | **Runtime Engine** | `crates/engine` (`omnidrop-engine`) | Rust + Tokio | Single-instance local runtime orchestrating all 41 Control APIs, `(epoch, seq)` event bus, `claims_incoming_ui` arbitration, `detach_on_disconnect`, and shutdown drain. |
@@ -48,7 +48,7 @@ flowchart TB
     end
 
     subgraph External["Host Storage & Network"]
-        LocalFS["SQLite state.db · runtime.lock · Staging · OS Credential Store"]
+        LocalFS["SQLite db.sqlite3 · runtime.lock · Staging · OS Credential Store"]
         Peers["LAN / Proximity Peers<br/>(OmniDrop · LocalSend · Quick Share · AirDrop)"]
         Relay["apps/relay [planned]<br/>omnidrop.dazzlabs.io"]
     end
@@ -233,10 +233,10 @@ graph BT
 
 ### macOS App Sandbox & App Group (`group.io.dazzlabs.omnidrop`)
 
-`apps/desktop/OmniDrop/DebugProfile.entitlements` and `Release.entitlements` currently enable `com.apple.security.app-sandbox = true` (alongside `network.client`, `network.server`, and `files.user-selected.read-write`). Because the single-instance runtime model ([`specs/core.md`](../specs/core.md) §1.1, [`specs/clients/cli.md`](../specs/clients/cli.md) §2) shares `runtime.lock`, `state.db`, and the local IPC socket between `apps/desktop` and `apps/cli` (`omnidrop` / `omnidrop daemon`), macOS builds must handle the sandbox boundary explicitly:
+`apps/desktop/OmniDrop/DebugProfile.entitlements` and `Release.entitlements` currently enable `com.apple.security.app-sandbox = true` (alongside `network.client`, `network.server`, and `files.user-selected.read-write`). Because the single-instance runtime model ([`specs/core.md`](../specs/core.md) §1.1, [`specs/clients/cli.md`](../specs/clients/cli.md) §2) shares `runtime.lock`, `db.sqlite3`, and the local IPC socket between `apps/desktop` and `apps/cli` (`omnidrop` / `omnidrop daemon`), macOS builds must handle the sandbox boundary explicitly:
 
 - **Direct / Developer ID distribution (recommended for full CLI + Drop Shelf parity)**: disable `com.apple.security.app-sandbox` and ship under Hardened Runtime (`--options runtime`). Both `apps/desktop` and `apps/cli` access the same per-user runtime/data directory and arbitrary user-chosen receive or drop paths without container isolation friction.
-- **Sandboxed macOS builds (Mac App Store / current starter entitlements)**: add `com.apple.security.application-groups` containing `group.io.dazzlabs.omnidrop` so `runtime.lock`, `state.db`, and the local IPC socket resolve inside `~/Library/Group Containers/group.io.dazzlabs.omnidrop/` (keeping Unix socket `sun_path` within macOS's 104-byte limit), and persist security-scoped bookmarks for user-selected `receive_directory` paths.
+- **Sandboxed macOS builds (Mac App Store / current starter entitlements)**: add `com.apple.security.application-groups` containing `group.io.dazzlabs.omnidrop` so `runtime.lock`, `db.sqlite3`, and the local IPC socket resolve inside `~/Library/Group Containers/group.io.dazzlabs.omnidrop/` (keeping Unix socket `sun_path` within macOS's 104-byte limit), and persist security-scoped bookmarks for user-selected `receive_directory` paths.
 - **iOS (`apps/mobile`)**: uses `group.io.dazzlabs.omnidrop` to share `LocalIdentity`, `ReceiveSettings`, and handoff queues between the main app and the future Share Extension (`io.dazzlabs.omnidrop.share` `[planned]`).
 
 ---
@@ -248,7 +248,7 @@ Full behavioral rules for runtime ownership, event delivery, error codes, and se
 ### 6.1 Runtime Engine Internals (`crates/engine`)
 
 - **Single-Instance Ownership (`runtime.lock`)**: Each OS user profile permits at most one active engine process (`desktop`, `daemon`, or `cli_ephemeral`) holding an exclusive advisory OS file lock on `runtime.lock`. Attached clients (`apps/cli` Attach Mode, or `apps/desktop` attaching to an active `daemon`) connect solely through local IPC.
-- **Crash Recovery Lock Invariant**: Startup recovery (`RUNTIME_INTERRUPTED` convergence of non-terminal transfers, orphan staging GC, and open `web_session_audit` expiration) runs synchronously **only** after newly acquiring `runtime.lock`, before opening discovery or local IPC. Attached clients never read `state.db` or touch staging directories directly.
+- **Crash Recovery Lock Invariant**: Startup recovery (`RUNTIME_INTERRUPTED` convergence of non-terminal transfers, orphan staging GC, and open `web_session_audit` expiration) runs synchronously **only** after newly acquiring `runtime.lock`, before opening discovery or local IPC. Attached clients never read `db.sqlite3` or touch staging directories directly.
 - **Ordered `(epoch, seq)` Event Bus**: Every startup generates a fresh `runtime_epoch` (`epoch`) and resets `seq` to `1`. Each subscriber owns a bounded queue; `transfer.progress` updates coalesce in place per `transfer_id`, while queue overflow on critical state/security events drops stale deltas and emits an atomic `runtime.snapshot` before resuming incremental events.
 - **Multi-Client Arbitration & Disconnect Semantics**:
   - Concurrent `transfer.accept` / `transfer.reject` calls from multiple `claims_incoming_ui == true` clients serialize through single-winner optimistic state checking; losing concurrent calls receive `STALE_OPERATION_REJECTED`.
@@ -264,13 +264,13 @@ Full behavioral rules for runtime ownership, event delivery, error codes, and se
 | Local IPC endpoint | Unix domain socket `ipc.sock` (macOS/Linux); per-user Named Pipe `\\.\pipe\omnidrop-<uid>` (Windows) | `0600` / current-user SID ACL | Local-only Control API + event stream; **never** binds TCP/UDP interfaces |
 | `ipc.token` | Private runtime dir | `0600` (regenerated every `epoch`) | High-entropy per-epoch bearer secret verified before `runtime.attach`; never logged |
 | `runtime.json` | Private runtime dir | `0600` | Ephemeral `RuntimeInstanceInfo` (`epoch`, `owner_kind`, `pid`, `ipc_endpoint`) for client discovery |
-| `state.db` (`-wal`, `-shm`) | Private data dir | `0600` | SQLite WAL persistence owned exclusively by the `runtime.lock` holder |
+| `db.sqlite3` (`-wal`, `-shm`) | Private data dir | `0600` | SQLite WAL persistence owned exclusively by the `runtime.lock` holder |
 
 All source and receive filesystem paths sent across local IPC must be canonicalized to absolute paths by the caller against its own working directory; `omnidrop-engine` rejects relative paths with `INVALID_ARGUMENT`.
 
 ### 6.3 Physical Storage Schema (`crates/storage` — SQLite WAL)
 
-`crates/storage` opens `state.db` with `PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;` and runs versioned forward migrations tracked in `meta`. Domain entity fields are defined canonically in [`specs/core.md`](../specs/core.md) §4 and [`specs/adapters.md`](../specs/adapters.md) §2; the table below documents physical tables, keys, indexes, and implementation-only columns:
+`crates/storage` opens `db.sqlite3` with `PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;` and runs versioned forward migrations tracked in `meta`. Domain entity fields are defined canonically in [`specs/core.md`](../specs/core.md) §4 and [`specs/adapters.md`](../specs/adapters.md) §2; the table below documents physical tables, keys, indexes, and implementation-only columns:
 
 | Physical Table | Primary Key & Foreign Keys | Key Indexes | Implementation-Only Columns & Persistence Notes |
 | --- | --- | --- | --- |

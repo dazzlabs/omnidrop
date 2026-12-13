@@ -55,7 +55,7 @@ omnidrop/
   - Never place `.gitkeep` files inside Xcode `PBXFileSystemSynchronizedRootGroup` folders.
 - **Security & Single-Instance Runtime Invariants**:
   - Never store raw private keys, session keys, or plaintext/hashed PINs in SQLite, config files, logs, events, or wire payloads; keep secrets strictly in the OS credential store (`io.dazzlabs.omnidrop`) or volatile memory.
-  - Only the exclusive `runtime.lock` owner may write `state.db`, manipulate staging files, or run crash recovery (`RUNTIME_INTERRUPTED`). Attached clients must use local-only IPC (never TCP/UDP) with per-epoch token auth and canonicalized absolute paths.
+  - Only the exclusive `runtime.lock` owner may write `db.sqlite3`, manipulate staging files, or run crash recovery (`RUNTIME_INTERRUPTED`). Attached clients must use local-only IPC (never TCP/UDP) with per-epoch token auth and canonicalized absolute paths.
   - Route all 4 protocol adapters through the unified path-confinement, symlink-rejection, and same-volume atomic staging pipeline. Never silently downgrade across protocols, auto-accept third-party protocols, or create `TrustRecord` entries for non-`omnidrop` endpoints.
 
 ## Common Commands

@@ -1,15 +1,34 @@
-//! OmniDrop protocol crate: wire framing, 41 canonical Control API DTOs, and
-//! 16 structured runtime event stream definitions (`specs/protocol.md`).
+//! OmniDrop protocol crate: wire framing, E2E AEAD/pairing cryptography,
+//! 41 canonical Control API DTOs, and 16 structured runtime event stream
+//! definitions (`specs/protocol.md`, `specs/transport.md` §6).
 
 pub mod control;
+pub mod crypto;
 pub mod events;
+pub mod pairing;
 pub mod wire;
 
 pub use control::{ControlErrorBody, ControlMethod, ControlRequest, ControlResponse};
+pub use crypto::{
+    compute_key_fingerprint, decode_bytes_b64, decode_public_key_b64, derive_session_keys,
+    encode_bytes_b64, sha256_hex, AeadChannel, EphemeralKeypair, HandshakeRole, IdentityKeypair,
+    SessionKeys, Sha256Hasher,
+};
 pub use events::{EventCursor, EventEnvelope, EventKind};
+pub use pairing::{
+    decode_qr_payload, derive_sas_from_keys, encode_qr_payload, generate_short_pairing_code,
+    PairingInvitation, PAIRING_URI_PREFIX, PAIRING_URI_VERSION,
+};
 pub use wire::{
-    WireFrameHeader, WireFrameKind, DEFAULT_MAX_CHUNK_BYTES, MAX_CHUNK_BYTES_LIMIT,
-    PROTOCOL_VERSION,
+    compute_handshake_transcript_hash, decode_chunk_body, decode_encrypted_frame,
+    decode_encrypted_frame_header, decode_json_payload, decode_plain_frame,
+    decode_plain_frame_header, encode_chunk_body, encode_encrypted_frame, encode_json_payload,
+    encode_plain_frame, CancelPayload, ChunkBody, HandshakePurpose, HelloAckPayload, HelloPayload,
+    ItemDonePayload, OfferAcceptPayload, OfferPayload, OfferRejectPayload, PairConfirmPayload,
+    TransferFinishAckPayload, TransferFinishPayload, WireErrorPayload, WireFrameHeader,
+    WireFrameKind, WireOfferItem, AEAD_TAG_LEN, DEFAULT_CHUNK_SIZE, DEFAULT_MAX_CHUNK_BYTES,
+    ENCRYPTED_FRAME_HEADER_LEN, MAX_CHUNK_BYTES_LIMIT, MAX_WIRE_FRAME_BYTES,
+    PLAIN_FRAME_HEADER_LEN, PROTOCOL_VERSION,
 };
 
 #[cfg(test)]

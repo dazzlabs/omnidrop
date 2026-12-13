@@ -4,6 +4,9 @@
 
 pub mod channel;
 pub mod ipc;
+pub mod ipc_local;
+pub mod lan;
+pub mod mdns;
 pub mod web;
 
 pub use channel::{
@@ -11,8 +14,18 @@ pub use channel::{
     DEFAULT_RELAY_ROOM_TTL_SECONDS, MDNS_SERVICE_TYPE,
 };
 pub use ipc::{
-    validate_local_ipc_endpoint, IpcAuthHeader, LocalIpcClient, LocalIpcDescriptor, LocalIpcServer,
+    constant_time_eq, read_ipc_frame, validate_local_ipc_endpoint, write_ipc_frame, IpcAuthHeader,
+    IpcWireMessage, LocalIpcClient, LocalIpcDescriptor, LocalIpcHandler, LocalIpcServer,
+    MAX_IPC_FRAME_BYTES,
 };
+pub use ipc_local::{probe_local_ipc, LocalIpcTransportClient, LocalIpcTransportServer};
+pub use lan::{
+    connect_lan_peer, probe_lan_peer, receive_incoming_bytes, receive_incoming_file,
+    stream_outgoing_bytes, stream_outgoing_file, EncryptedPeerReader, EncryptedPeerStream,
+    EncryptedPeerWriter, LocalLanPeerInfo, OmniDropLanServer, PeerIdentityInfo,
+    TransferProgressTick, DEFAULT_LAN_HANDSHAKE_TIMEOUT,
+};
+pub use mdns::{DiscoveredLanPeer, LanAdvertiseInfo, MdnsDiscoveryEvent, MdnsLanDiscovery};
 pub use web::{resolve_web_session_channel, WebSessionHost};
 
 #[cfg(test)]
