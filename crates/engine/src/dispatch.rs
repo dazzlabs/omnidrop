@@ -26,7 +26,7 @@ use crate::hosted::{
     cleanup_transfer_staging_dirs, pin_secret_key, public_identity_json,
     transfer_state_changed_payload, EngineCore, EngineMutableState, TransferOwnership,
 };
-use crate::{lan_flow, localsend_flow, quick_share_flow, web_flow};
+use crate::{airdrop_flow, lan_flow, localsend_flow, quick_share_flow, web_flow};
 
 const MAX_DISPLAY_NAME_LEN: usize = 64;
 
@@ -220,6 +220,8 @@ impl EngineCore {
             discovery_active,
         )
         .await;
+        airdrop_flow::sync_airdrop_advertisement(self, &updated, discoverable, discovery_active)
+            .await;
 
         Ok(response)
     }
@@ -504,6 +506,18 @@ impl EngineCore {
             discovery_active,
         )
         .await;
+        if disabled_protocols.contains(&ProtocolKind::Airdrop) {
+            airdrop_flow::stop_airdrop_runtime(self).await;
+        } else if enabled_protocols.contains(&ProtocolKind::Airdrop) {
+            let _ = airdrop_flow::start_airdrop_runtime(self).await;
+        }
+        airdrop_flow::sync_airdrop_advertisement(
+            self,
+            &identity_snapshot,
+            discoverable,
+            discovery_active,
+        )
+        .await;
         if allow_web_sessions {
             let _ = web_flow::ensure_web_server_started(self).await;
         }
@@ -540,7 +554,15 @@ impl EngineCore {
         }
         let params: Params = parse_params(params)?;
 
-        let (payload, start_localsend, stop_localsend, start_quick_share, stop_quick_share) = {
+        let (
+            payload,
+            start_localsend,
+            stop_localsend,
+            start_quick_share,
+            stop_quick_share,
+            start_airdrop,
+            stop_airdrop,
+        ) = {
             let mut state = self.state.lock().await;
             ensure_not_shutting_down(&state)?;
 
@@ -586,7 +608,13 @@ impl EngineCore {
                 params.protocol == ProtocolKind::QuickShare && !was_enabled && updated.enabled;
             let stop_qs =
                 params.protocol == ProtocolKind::QuickShare && was_enabled && !updated.enabled;
-            (payload, start_ls, stop_ls, start_qs, stop_qs)
+            let start_ad =
+                params.protocol == ProtocolKind::Airdrop && !was_enabled && updated.enabled;
+            let stop_ad =
+                params.protocol == ProtocolKind::Airdrop && was_enabled && !updated.enabled;
+            (
+                payload, start_ls, stop_ls, start_qs, stop_qs, start_ad, stop_ad,
+            )
         };
 
         if stop_localsend {
@@ -598,6 +626,11 @@ impl EngineCore {
             quick_share_flow::stop_quick_share_runtime(self).await;
         } else if start_quick_share {
             let _ = quick_share_flow::start_quick_share_runtime(self).await;
+        }
+        if stop_airdrop {
+            airdrop_flow::stop_airdrop_runtime(self).await;
+        } else if start_airdrop {
+            let _ = airdrop_flow::start_airdrop_runtime(self).await;
         }
 
         Ok(payload)
@@ -622,6 +655,7 @@ impl EngineCore {
         };
         localsend_flow::sync_localsend_discoverable(self, discoverable, true).await;
         quick_share_flow::sync_quick_share_advertisement(self, &identity, discoverable, true).await;
+        airdrop_flow::sync_airdrop_advertisement(self, &identity, discoverable, true).await;
         Ok(json!({ "active": true, "ok": true }))
     }
 
@@ -641,6 +675,7 @@ impl EngineCore {
         localsend_flow::sync_localsend_discoverable(self, discoverable, false).await;
         quick_share_flow::sync_quick_share_advertisement(self, &identity, discoverable, false)
             .await;
+        airdrop_flow::sync_airdrop_advertisement(self, &identity, discoverable, false).await;
         Ok(json!({ "active": false, "ok": true }))
     }
 
@@ -668,6 +703,8 @@ impl EngineCore {
             discovery_active,
         )
         .await;
+        airdrop_flow::sync_airdrop_advertisement(self, &identity, discoverable, discovery_active)
+            .await;
         let now = current_timestamp_ms();
         Ok(json!({ "refreshed_at": now, "ok": true }))
     }
@@ -710,6 +747,9 @@ impl EngineCore {
                 params.port,
             )
             .await?
+        } else if params.protocol == Some(ProtocolKind::Airdrop) {
+            airdrop_flow::probe_airdrop_endpoint(self, params.endpoint, params.host, params.port)
+                .await?
         } else if params.protocol == Some(ProtocolKind::Localsend) || is_http_endpoint {
             localsend_flow::probe_localsend_endpoint(
                 self,
@@ -1463,6 +1503,10 @@ impl EngineCore {
             &mut state.quick_share_incoming_sessions,
             &transfer.transfer_id,
         );
+        airdrop_flow::remove_incoming_session_by_transfer_id(
+            &mut state.airdrop_incoming_sessions,
+            &transfer.transfer_id,
+        );
         if let Some(up) = state.web_incoming_uploads.remove(&transfer.transfer_id) {
             let _ = up
                 .decision_tx
@@ -1996,6 +2040,10 @@ impl EngineCore {
                 &mut state.quick_share_incoming_sessions,
                 &transfer.transfer_id,
             );
+            airdrop_flow::remove_incoming_session_by_transfer_id(
+                &mut state.airdrop_incoming_sessions,
+                &transfer.transfer_id,
+            );
             if let Some(cancel_tx) = state.active_transfer_cancels.remove(&transfer.transfer_id) {
                 let _ = cancel_tx.send(true);
             }
@@ -2061,6 +2109,10 @@ impl EngineCore {
             );
             quick_share_flow::remove_incoming_session_by_transfer_id(
                 &mut state.quick_share_incoming_sessions,
+                &transfer.transfer_id,
+            );
+            airdrop_flow::remove_incoming_session_by_transfer_id(
+                &mut state.airdrop_incoming_sessions,
                 &transfer.transfer_id,
             );
             if let Some(cancel_tx) = state.active_transfer_cancels.remove(&transfer.transfer_id) {

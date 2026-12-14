@@ -391,7 +391,7 @@ pub(crate) fn recompute_devices_and_emit(
                     );
                 }
             }
-            Some(prev) if prev != dev => {
+            Some(prev) if device_changed_ignoring_last_seen(prev, dev) => {
                 if let Ok(dev_val) = serde_json::to_value(dev) {
                     state.events.broadcast(
                         now,
@@ -405,6 +405,79 @@ pub(crate) fn recompute_devices_and_emit(
     }
 
     state.devices = next_map;
+}
+
+fn endpoint_equal_ignoring_last_seen(a: &DeviceEndpoint, b: &DeviceEndpoint) -> bool {
+    let DeviceEndpoint {
+        protocol: a_proto,
+        protocol_peer_id: a_peer_id,
+        available_channels: a_channels,
+        address_hint: a_addr,
+        verification_hint: a_ver,
+        last_seen_at: _,
+    } = a;
+    let DeviceEndpoint {
+        protocol: b_proto,
+        protocol_peer_id: b_peer_id,
+        available_channels: b_channels,
+        address_hint: b_addr,
+        verification_hint: b_ver,
+        last_seen_at: _,
+    } = b;
+    a_proto == b_proto
+        && a_peer_id == b_peer_id
+        && a_channels == b_channels
+        && a_addr == b_addr
+        && a_ver == b_ver
+}
+
+fn device_changed_ignoring_last_seen(a: &Device, b: &Device) -> bool {
+    let Device {
+        device_id: a_id,
+        display_name: a_name,
+        device_kind: a_kind,
+        endpoints: a_eps,
+        preferred_protocol: a_pref,
+        supported_protocols: a_sup,
+        public_key: a_pk,
+        key_fingerprint: a_fp,
+        trust_level: a_trust,
+        available_channels: a_ch,
+        is_online: a_online,
+        key_mismatch: a_mismatch,
+        last_seen_at: _,
+    } = a;
+    let Device {
+        device_id: b_id,
+        display_name: b_name,
+        device_kind: b_kind,
+        endpoints: b_eps,
+        preferred_protocol: b_pref,
+        supported_protocols: b_sup,
+        public_key: b_pk,
+        key_fingerprint: b_fp,
+        trust_level: b_trust,
+        available_channels: b_ch,
+        is_online: b_online,
+        key_mismatch: b_mismatch,
+        last_seen_at: _,
+    } = b;
+    !(a_id == b_id
+        && a_name == b_name
+        && a_kind == b_kind
+        && a_eps.len() == b_eps.len()
+        && a_eps
+            .iter()
+            .zip(b_eps.iter())
+            .all(|(ea, eb)| endpoint_equal_ignoring_last_seen(ea, eb))
+        && a_pref == b_pref
+        && a_sup == b_sup
+        && a_pk == b_pk
+        && a_fp == b_fp
+        && a_trust == b_trust
+        && a_ch == b_ch
+        && a_online == b_online
+        && a_mismatch == b_mismatch)
 }
 
 pub(crate) async fn refresh_live_devices_trust(core: &EngineCore) -> CoreResult<()> {
@@ -1773,6 +1846,20 @@ pub(crate) async fn start_outgoing_lan_transfer(
     // Route Quick Share transfers to `quick_share_flow` before OmniDrop-specific checks.
     if protocol == ProtocolKind::QuickShare {
         return crate::quick_share_flow::start_outgoing_quick_share_transfer(
+            core,
+            client_session_id,
+            transfer,
+            raw_items,
+            device,
+            preferred_channel,
+            detach_on_disconnect,
+        )
+        .await;
+    }
+
+    // Route AirDrop transfers to `airdrop_flow` before OmniDrop-specific checks.
+    if protocol == ProtocolKind::Airdrop {
+        return crate::airdrop_flow::start_outgoing_airdrop_transfer(
             core,
             client_session_id,
             transfer,
@@ -3638,7 +3725,10 @@ async fn remove_active_cancel(core: &EngineCore, transfer_id: &str) {
 // Filesystem & DTO Helpers
 // -----------------------------------------------------------------------------
 
-fn create_confined_directory(receive_dir: &Path, sanitized_rel_path: &str) -> CoreResult<PathBuf> {
+pub(crate) fn create_confined_directory(
+    receive_dir: &Path,
+    sanitized_rel_path: &str,
+) -> CoreResult<PathBuf> {
     let normalized = sanitize_relative_path(sanitized_rel_path)?;
     let canonical_root = StagingPaths::new(receive_dir)?.ensure_receive_directory()?;
 
@@ -3763,4 +3853,157 @@ pub(crate) async fn wait_for_flag(rx: &mut watch::Receiver<bool>) {
         }
     }
     std::future::pending::<()>().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::EventBus;
+    use omnidrop_adapters::AdapterRegistry;
+    use omnidrop_core::{DeviceKind, ReceiveSettings};
+
+    fn test_mutable_state() -> (
+        EngineMutableState,
+        mpsc::UnboundedReceiver<omnidrop_protocol::EventEnvelope>,
+    ) {
+        let mut events = EventBus::new(1);
+        events.register_session("test-sess");
+        let mut rx = events.take_session_receiver("test-sess").unwrap();
+        events.subscribe("test-sess", None, None, 100, |seq| json!({ "seq": seq }));
+        let snap = rx.try_recv().expect("expected initial snapshot");
+        assert_eq!(snap.event, EventKind::RuntimeSnapshot);
+
+        let identity = LocalIdentity {
+            device_id: "local-1".to_string(),
+            display_name: "Local".to_string(),
+            device_kind: DeviceKind::Desktop,
+            public_key: "pk".to_string(),
+            key_fingerprint: "fp".to_string(),
+            private_key_ref: "ref".to_string(),
+            runtime_epoch: "1".to_string(),
+            created_at: 100,
+            updated_at: 100,
+        };
+        let state = EngineMutableState {
+            identity,
+            settings: ReceiveSettings::with_defaults("/tmp/omnidrop-test", 100),
+            adapters: AdapterRegistry::new(),
+            sessions: HashMap::new(),
+            transfer_owners: HashMap::new(),
+            volatile_verification_codes: HashMap::new(),
+            discovery_active: true,
+            shutting_down: false,
+            events,
+            discovered_observations: HashMap::new(),
+            devices: HashMap::new(),
+            pending_invitations: HashMap::new(),
+            pending_pairings: HashMap::new(),
+            pending_incoming_offers: HashMap::new(),
+            active_transfer_cancels: HashMap::new(),
+            localsend_incoming_sessions: HashMap::new(),
+            quick_share_incoming_sessions: HashMap::new(),
+            airdrop_incoming_sessions: HashMap::new(),
+            web_sessions: HashMap::new(),
+            web_session_tokens: HashMap::new(),
+            web_incoming_uploads: HashMap::new(),
+            web_outgoing_downloads: HashMap::new(),
+        };
+        (state, rx)
+    }
+
+    fn airdrop_obs(peer_id: &str, name: &str, addr: &str, last_seen_at: u64) -> DiscoveredEndpoint {
+        DiscoveredEndpoint {
+            display_name: name.to_string(),
+            device_kind: DeviceKind::Desktop,
+            endpoint: DeviceEndpoint {
+                protocol: ProtocolKind::Airdrop,
+                protocol_peer_id: peer_id.to_string(),
+                available_channels: vec![ChannelKind::LanDirect],
+                address_hint: Some(addr.to_string()),
+                verification_hint: Some("abcd".repeat(16)),
+                last_seen_at,
+            },
+            correlation: Some(CorrelationSignal::LocalUnicastIp("192.168.1.55".into())),
+            public_key: None,
+            key_fingerprint: None,
+            trust_level: TrustLevel::Untrusted,
+            key_mismatch: false,
+        }
+    }
+
+    #[test]
+    fn recompute_devices_ignores_last_seen_at_only_refreshes_and_emits_on_metadata_change() {
+        let (mut state, mut rx) = test_mutable_state();
+
+        // Initial discovery emits exactly one `device.discovered`.
+        state.discovered_observations.insert(
+            (ProtocolKind::Airdrop, "a1b2c3d4e5f6".to_string()),
+            airdrop_obs(
+                "a1b2c3d4e5f6",
+                "Alice Mac",
+                "https://192.168.1.55:8770",
+                1_000,
+            ),
+        );
+        recompute_devices_and_emit(&mut state, 1_000, "goodbye");
+        let ev1 = rx.try_recv().expect("expected device.discovered");
+        assert_eq!(ev1.event, EventKind::DeviceDiscovered);
+        assert!(rx.try_recv().is_err());
+
+        // Rapid mDNS refreshes updating ONLY `last_seen_at` must update `state.devices`
+        // without flooding `device.updated` events!
+        for ts in [1_050u64, 1_100, 1_150, 1_200] {
+            state.discovered_observations.insert(
+                (ProtocolKind::Airdrop, "a1b2c3d4e5f6".to_string()),
+                airdrop_obs("a1b2c3d4e5f6", "Alice Mac", "https://192.168.1.55:8770", ts),
+            );
+            recompute_devices_and_emit(&mut state, ts, "goodbye");
+            assert!(
+                rx.try_recv().is_err(),
+                "last_seen_at-only refresh at {ts} must not emit device.updated"
+            );
+            let dev = state.devices.get("airdrop:a1b2c3d4e5f6").unwrap();
+            assert_eq!(dev.last_seen_at, ts);
+            assert_eq!(dev.endpoints[0].last_seen_at, ts);
+        }
+
+        // Changing actual device metadata (display_name) MUST emit `device.updated`.
+        state.discovered_observations.insert(
+            (ProtocolKind::Airdrop, "a1b2c3d4e5f6".to_string()),
+            airdrop_obs(
+                "a1b2c3d4e5f6",
+                "Alice Studio",
+                "https://192.168.1.55:8770",
+                1_300,
+            ),
+        );
+        recompute_devices_and_emit(&mut state, 1_300, "goodbye");
+        let ev2 = rx
+            .try_recv()
+            .expect("expected device.updated on name change");
+        assert_eq!(ev2.event, EventKind::DeviceUpdated);
+        assert_eq!(ev2.payload["device"]["display_name"], "Alice Studio");
+        assert!(rx.try_recv().is_err());
+
+        // Changing endpoint metadata (address_hint) MUST also emit `device.updated`.
+        state.discovered_observations.insert(
+            (ProtocolKind::Airdrop, "a1b2c3d4e5f6".to_string()),
+            airdrop_obs(
+                "a1b2c3d4e5f6",
+                "Alice Studio",
+                "https://192.168.1.55:9000",
+                1_400,
+            ),
+        );
+        recompute_devices_and_emit(&mut state, 1_400, "goodbye");
+        let ev3 = rx
+            .try_recv()
+            .expect("expected device.updated on endpoint change");
+        assert_eq!(ev3.event, EventKind::DeviceUpdated);
+        assert_eq!(
+            ev3.payload["device"]["endpoints"][0]["address_hint"],
+            "https://192.168.1.55:9000"
+        );
+        assert!(rx.try_recv().is_err());
+    }
 }

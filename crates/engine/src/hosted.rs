@@ -36,6 +36,7 @@ use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, RwLock};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+use crate::airdrop_flow::{self, AirDropRuntimeHandle, AirDropRuntimeMeta};
 use crate::events::EventBus;
 use crate::lan_flow::{self, LivePairingSession, PendingIncomingOffer, PendingPairingInvitation};
 use crate::localsend_flow::{
@@ -79,6 +80,7 @@ pub(crate) struct EngineMutableState {
     pub(crate) active_transfer_cancels: HashMap<String, watch::Sender<bool>>,
     pub(crate) localsend_incoming_sessions: HashMap<String, LocalSendIncomingSession>,
     pub(crate) quick_share_incoming_sessions: HashMap<String, String>,
+    pub(crate) airdrop_incoming_sessions: HashMap<String, String>,
     pub(crate) web_sessions: HashMap<String, LiveWebSession>,
     pub(crate) web_session_tokens: HashMap<String, String>,
     pub(crate) web_incoming_uploads: HashMap<String, WebIncomingUploadState>,
@@ -98,6 +100,8 @@ pub(crate) struct EngineCore {
     pub(crate) localsend_meta: StdRwLock<Option<LocalSendRuntimeMeta>>,
     pub(crate) quick_share_runtime: AsyncMutex<Option<QuickShareRuntimeHandle>>,
     pub(crate) quick_share_meta: StdRwLock<Option<QuickShareRuntimeMeta>>,
+    pub(crate) airdrop_runtime: AsyncMutex<Option<AirDropRuntimeHandle>>,
+    pub(crate) airdrop_meta: StdRwLock<Option<AirDropRuntimeMeta>>,
     pub(crate) web_server: AsyncMutex<Option<WebLocalServer>>,
     pub(crate) web_listen_addr: StdRwLock<Option<SocketAddr>>,
     pub(crate) state: AsyncMutex<EngineMutableState>,
@@ -223,6 +227,10 @@ impl EngineCore {
                         &mut state.quick_share_incoming_sessions,
                         &transfer_id,
                     );
+                    airdrop_flow::remove_incoming_session_by_transfer_id(
+                        &mut state.airdrop_incoming_sessions,
+                        &transfer_id,
+                    );
                     if let Some(up) = state.web_incoming_uploads.remove(&transfer_id) {
                         let _ =
                             up.decision_tx
@@ -311,6 +319,7 @@ impl EngineCore {
         state.pending_incoming_offers.clear();
         state.localsend_incoming_sessions.clear();
         state.quick_share_incoming_sessions.clear();
+        state.airdrop_incoming_sessions.clear();
         for (_, up) in state.web_incoming_uploads.drain() {
             let _ = up
                 .decision_tx
@@ -564,6 +573,7 @@ impl HostedRuntime {
 
         let localsend_enabled = adapters.get(ProtocolKind::Localsend).state().enabled;
         let quick_share_enabled = adapters.get(ProtocolKind::QuickShare).state().enabled;
+        let airdrop_enabled = adapters.get(ProtocolKind::Airdrop).state().enabled;
         let allow_web_sessions = settings.allow_web_sessions;
 
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -579,6 +589,8 @@ impl HostedRuntime {
             localsend_meta: StdRwLock::new(None),
             quick_share_runtime: AsyncMutex::new(None),
             quick_share_meta: StdRwLock::new(None),
+            airdrop_runtime: AsyncMutex::new(None),
+            airdrop_meta: StdRwLock::new(None),
             web_server: AsyncMutex::new(None),
             web_listen_addr: StdRwLock::new(None),
             state: AsyncMutex::new(EngineMutableState {
@@ -599,6 +611,7 @@ impl HostedRuntime {
                 active_transfer_cancels: HashMap::new(),
                 localsend_incoming_sessions: HashMap::new(),
                 quick_share_incoming_sessions: HashMap::new(),
+                airdrop_incoming_sessions: HashMap::new(),
                 web_sessions: HashMap::new(),
                 web_session_tokens: HashMap::new(),
                 web_incoming_uploads: HashMap::new(),
@@ -622,6 +635,9 @@ impl HostedRuntime {
         }
         if quick_share_enabled {
             let _ = quick_share_flow::start_quick_share_runtime(&core).await;
+        }
+        if airdrop_enabled {
+            let _ = airdrop_flow::start_airdrop_runtime(&core).await;
         }
         if allow_web_sessions {
             let _ = web_flow::ensure_web_server_started(&core).await;
@@ -784,6 +800,26 @@ impl HostedRuntime {
             .and_then(|g| g.as_ref().map(|m| m.listen_addr))
     }
 
+    /// Returns the currently bound AirDrop HTTPS/HTTP listener address,
+    /// or `None` when the `airdrop` adapter is disabled or unsupported.
+    pub fn airdrop_listen_addr(&self) -> Option<SocketAddr> {
+        self.core
+            .airdrop_meta
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|m| m.listen_addr))
+    }
+
+    /// Returns the active AirDrop wire protocol (`"https"` or `"http"`),
+    /// or `None` when the `airdrop` adapter is disabled or unsupported.
+    pub fn airdrop_protocol(&self) -> Option<String> {
+        self.core
+            .airdrop_meta
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|m| m.protocol.clone()))
+    }
+
     /// Returns the currently bound clientless `WebSession` (`web_local`) HTTP
     /// listener socket address, if bound.
     pub fn web_listen_addr(&self) -> Option<SocketAddr> {
@@ -878,9 +914,10 @@ impl HostedRuntime {
         let had_clients_or_subs = self.core.begin_drain().await?;
 
         let mut resources = self.resources.lock().await;
-        // Tear down LocalSend v2, Quick Share, and WebLocalServer cleanly.
+        // Tear down LocalSend v2, Quick Share, AirDrop, and WebLocalServer cleanly.
         localsend_flow::stop_localsend_runtime(&self.core).await;
         quick_share_flow::stop_quick_share_runtime(&self.core).await;
+        airdrop_flow::stop_airdrop_runtime(&self.core).await;
         web_flow::shutdown_web_runtime(&self.core).await;
 
         // Tear down LAN TCP listener and mDNS discovery cleanly.
@@ -901,6 +938,17 @@ impl HostedRuntime {
         }
         if let Ok(mut qs_guard) = self.core.quick_share_runtime.try_lock() {
             if let Some(mut handle) = qs_guard.take() {
+                handle.server.shutdown();
+                if let Some(ref disc) = handle.discovery {
+                    disc.shutdown();
+                }
+                if let Some(task) = handle.discovery_task.take() {
+                    task.abort();
+                }
+            }
+        }
+        if let Ok(mut ad_guard) = self.core.airdrop_runtime.try_lock() {
+            if let Some(mut handle) = ad_guard.take() {
                 handle.server.shutdown();
                 if let Some(ref disc) = handle.discovery {
                     disc.shutdown();
@@ -964,6 +1012,17 @@ impl Drop for HostedRuntime {
         }
         if let Ok(mut qs_guard) = self.core.quick_share_runtime.try_lock() {
             if let Some(mut handle) = qs_guard.take() {
+                handle.server.shutdown();
+                if let Some(ref disc) = handle.discovery {
+                    disc.shutdown();
+                }
+                if let Some(task) = handle.discovery_task.take() {
+                    task.abort();
+                }
+            }
+        }
+        if let Ok(mut ad_guard) = self.core.airdrop_runtime.try_lock() {
+            if let Some(mut handle) = ad_guard.take() {
                 handle.server.shutdown();
                 if let Some(ref disc) = handle.discovery {
                     disc.shutdown();

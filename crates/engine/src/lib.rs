@@ -5,6 +5,7 @@
 //! attached local-IPC client sessions (`ClientSession`), and the persistent
 //! lock-owning IPC host (`HostedRuntime`).
 
+pub(crate) mod airdrop_flow;
 pub mod dispatch;
 pub mod events;
 pub mod hosted;
