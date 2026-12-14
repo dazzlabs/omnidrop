@@ -635,7 +635,7 @@ pub(crate) async fn probe_endpoint(
     Ok(device)
 }
 
-async fn resolve_probe_socket_addr(
+pub(crate) async fn resolve_probe_socket_addr(
     endpoint: Option<String>,
     host: Option<String>,
     port: Option<u16>,
@@ -1765,6 +1765,20 @@ pub(crate) async fn start_outgoing_lan_transfer(
             device,
             preferred_channel,
             verification_pin,
+            detach_on_disconnect,
+        )
+        .await;
+    }
+
+    // Route Quick Share transfers to `quick_share_flow` before OmniDrop-specific checks.
+    if protocol == ProtocolKind::QuickShare {
+        return crate::quick_share_flow::start_outgoing_quick_share_transfer(
+            core,
+            client_session_id,
+            transfer,
+            raw_items,
+            device,
+            preferred_channel,
             detach_on_disconnect,
         )
         .await;
@@ -3176,6 +3190,7 @@ pub(crate) async fn accept_incoming_transfer(
     transfer_id: &str,
     receive_directory: Option<String>,
     conflict_policy: Option<ConflictPolicy>,
+    verification_code_confirmed: Option<bool>,
 ) -> CoreResult<Transfer> {
     let mut state = core.state.lock().await;
     if state.shutting_down {
@@ -3209,6 +3224,13 @@ pub(crate) async fn accept_incoming_transfer(
                 "incoming transfer '{transfer_id}' was already decided (current state: {})",
                 transfer.state
             ),
+        ));
+    }
+
+    if verification_code_confirmed == Some(false) {
+        return Err(CoreError::new(
+            ErrorCode::InvalidArgument,
+            "cannot accept transfer when verification_code_confirmed is explicitly false",
         ));
     }
 

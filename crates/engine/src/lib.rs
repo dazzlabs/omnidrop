@@ -10,6 +10,7 @@ pub mod events;
 pub mod hosted;
 pub(crate) mod lan_flow;
 pub(crate) mod localsend_flow;
+pub(crate) mod quick_share_flow;
 pub(crate) mod web_flow;
 
 pub use events::{EventBus, SubscriptionRegistration};

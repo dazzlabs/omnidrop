@@ -26,7 +26,7 @@ use crate::hosted::{
     cleanup_transfer_staging_dirs, pin_secret_key, public_identity_json,
     transfer_state_changed_payload, EngineCore, EngineMutableState, TransferOwnership,
 };
-use crate::{lan_flow, localsend_flow, web_flow};
+use crate::{lan_flow, localsend_flow, quick_share_flow, web_flow};
 
 const MAX_DISPLAY_NAME_LEN: usize = 64;
 
@@ -213,6 +213,13 @@ impl EngineCore {
             .update_display_name(updated.display_name.clone())
             .await;
         lan_flow::sync_mdns_advertisement(self, &updated, discoverable, discovery_active);
+        quick_share_flow::sync_quick_share_advertisement(
+            self,
+            &updated,
+            discoverable,
+            discovery_active,
+        )
+        .await;
 
         Ok(response)
     }
@@ -461,6 +468,7 @@ impl EngineCore {
         let discoverable = state.settings.discoverable;
         let discovery_active = state.discovery_active;
         let allow_web_sessions = state.settings.allow_web_sessions;
+        let identity_snapshot = state.identity.clone();
         lan_flow::sync_mdns_advertisement(self, &state.identity, discoverable, discovery_active);
 
         for protocol in &disabled_protocols {
@@ -484,6 +492,18 @@ impl EngineCore {
             let _ = localsend_flow::start_localsend_runtime(self).await;
         }
         localsend_flow::sync_localsend_discoverable(self, discoverable, discovery_active).await;
+        if disabled_protocols.contains(&ProtocolKind::QuickShare) {
+            quick_share_flow::stop_quick_share_runtime(self).await;
+        } else if enabled_protocols.contains(&ProtocolKind::QuickShare) {
+            let _ = quick_share_flow::start_quick_share_runtime(self).await;
+        }
+        quick_share_flow::sync_quick_share_advertisement(
+            self,
+            &identity_snapshot,
+            discoverable,
+            discovery_active,
+        )
+        .await;
         if allow_web_sessions {
             let _ = web_flow::ensure_web_server_started(self).await;
         }
@@ -520,7 +540,7 @@ impl EngineCore {
         }
         let params: Params = parse_params(params)?;
 
-        let (payload, start_localsend, stop_localsend) = {
+        let (payload, start_localsend, stop_localsend, start_quick_share, stop_quick_share) = {
             let mut state = self.state.lock().await;
             ensure_not_shutting_down(&state)?;
 
@@ -562,13 +582,22 @@ impl EngineCore {
                 params.protocol == ProtocolKind::Localsend && !was_enabled && updated.enabled;
             let stop_ls =
                 params.protocol == ProtocolKind::Localsend && was_enabled && !updated.enabled;
-            (payload, start_ls, stop_ls)
+            let start_qs =
+                params.protocol == ProtocolKind::QuickShare && !was_enabled && updated.enabled;
+            let stop_qs =
+                params.protocol == ProtocolKind::QuickShare && was_enabled && !updated.enabled;
+            (payload, start_ls, stop_ls, start_qs, stop_qs)
         };
 
         if stop_localsend {
             localsend_flow::stop_localsend_runtime(self).await;
         } else if start_localsend {
             let _ = localsend_flow::start_localsend_runtime(self).await;
+        }
+        if stop_quick_share {
+            quick_share_flow::stop_quick_share_runtime(self).await;
+        } else if start_quick_share {
+            let _ = quick_share_flow::start_quick_share_runtime(self).await;
         }
 
         Ok(payload)
@@ -579,7 +608,7 @@ impl EngineCore {
     // -------------------------------------------------------------------------
 
     async fn handle_discovery_start(&self) -> CoreResult<Value> {
-        let discoverable = {
+        let (identity, discoverable) = {
             let mut state = self.state.lock().await;
             ensure_not_shutting_down(&state)?;
             state.discovery_active = true;
@@ -589,14 +618,15 @@ impl EngineCore {
                 state.settings.discoverable,
                 true,
             );
-            state.settings.discoverable
+            (state.identity.clone(), state.settings.discoverable)
         };
         localsend_flow::sync_localsend_discoverable(self, discoverable, true).await;
+        quick_share_flow::sync_quick_share_advertisement(self, &identity, discoverable, true).await;
         Ok(json!({ "active": true, "ok": true }))
     }
 
     async fn handle_discovery_stop(&self) -> CoreResult<Value> {
-        let discoverable = {
+        let (identity, discoverable) = {
             let mut state = self.state.lock().await;
             ensure_not_shutting_down(&state)?;
             state.discovery_active = false;
@@ -606,14 +636,16 @@ impl EngineCore {
                 state.settings.discoverable,
                 false,
             );
-            state.settings.discoverable
+            (state.identity.clone(), state.settings.discoverable)
         };
         localsend_flow::sync_localsend_discoverable(self, discoverable, false).await;
+        quick_share_flow::sync_quick_share_advertisement(self, &identity, discoverable, false)
+            .await;
         Ok(json!({ "active": false, "ok": true }))
     }
 
     async fn handle_discovery_refresh(&self) -> CoreResult<Value> {
-        {
+        let (identity, discoverable, discovery_active) = {
             let state = self.state.lock().await;
             ensure_not_shutting_down(&state)?;
             lan_flow::sync_mdns_advertisement(
@@ -622,8 +654,20 @@ impl EngineCore {
                 state.settings.discoverable,
                 state.discovery_active,
             );
-        }
+            (
+                state.identity.clone(),
+                state.settings.discoverable,
+                state.discovery_active,
+            )
+        };
         localsend_flow::refresh_localsend_discovery(self).await;
+        quick_share_flow::sync_quick_share_advertisement(
+            self,
+            &identity,
+            discoverable,
+            discovery_active,
+        )
+        .await;
         let now = current_timestamp_ms();
         Ok(json!({ "refreshed_at": now, "ok": true }))
     }
@@ -658,7 +702,15 @@ impl EngineCore {
             let lower = ep.trim().to_ascii_lowercase();
             lower.starts_with("http://") || lower.starts_with("https://")
         });
-        let device = if params.protocol == Some(ProtocolKind::Localsend) || is_http_endpoint {
+        let device = if params.protocol == Some(ProtocolKind::QuickShare) {
+            quick_share_flow::probe_quick_share_endpoint(
+                self,
+                params.endpoint,
+                params.host,
+                params.port,
+            )
+            .await?
+        } else if params.protocol == Some(ProtocolKind::Localsend) || is_http_endpoint {
             localsend_flow::probe_localsend_endpoint(
                 self,
                 params.endpoint,
@@ -1312,7 +1364,7 @@ impl EngineCore {
             #[serde(default)]
             conflict_policy: Option<ConflictPolicy>,
             #[serde(default)]
-            _verification_code_confirmed: Option<bool>,
+            verification_code_confirmed: Option<bool>,
         }
         let params: Params = parse_params(params)?;
         if let Some(ref dir) = params.receive_directory {
@@ -1325,6 +1377,7 @@ impl EngineCore {
             &params.transfer_id,
             params.receive_directory,
             params.conflict_policy,
+            params.verification_code_confirmed,
         )
         .await?;
         let items = self
@@ -1404,6 +1457,10 @@ impl EngineCore {
         state.pending_incoming_offers.remove(&transfer.transfer_id);
         localsend_flow::remove_incoming_session_by_transfer_id(
             &mut state.localsend_incoming_sessions,
+            &transfer.transfer_id,
+        );
+        quick_share_flow::remove_incoming_session_by_transfer_id(
+            &mut state.quick_share_incoming_sessions,
             &transfer.transfer_id,
         );
         if let Some(up) = state.web_incoming_uploads.remove(&transfer.transfer_id) {
@@ -1935,6 +1992,10 @@ impl EngineCore {
                 &mut state.localsend_incoming_sessions,
                 &transfer.transfer_id,
             );
+            quick_share_flow::remove_incoming_session_by_transfer_id(
+                &mut state.quick_share_incoming_sessions,
+                &transfer.transfer_id,
+            );
             if let Some(cancel_tx) = state.active_transfer_cancels.remove(&transfer.transfer_id) {
                 let _ = cancel_tx.send(true);
             }
@@ -1996,6 +2057,10 @@ impl EngineCore {
             state.pending_incoming_offers.remove(&transfer.transfer_id);
             localsend_flow::remove_incoming_session_by_transfer_id(
                 &mut state.localsend_incoming_sessions,
+                &transfer.transfer_id,
+            );
+            quick_share_flow::remove_incoming_session_by_transfer_id(
+                &mut state.quick_share_incoming_sessions,
                 &transfer.transfer_id,
             );
             if let Some(cancel_tx) = state.active_transfer_cancels.remove(&transfer.transfer_id) {
