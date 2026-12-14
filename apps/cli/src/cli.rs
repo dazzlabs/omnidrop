@@ -608,7 +608,7 @@ pub struct DeviceProbeArgs {
     #[arg(value_name = "endpoint")]
     pub endpoint: String,
 
-    /// Protocol adapter to probe (`omnidrop`, `localsend`, or `quick_share`).
+    /// Protocol adapter to probe (`omnidrop`, `localsend`, `quick_share`, or `airdrop`).
     #[arg(short = 'p', long, value_enum, value_name = "string")]
     pub protocol: Option<ProtocolArg>,
 
@@ -1201,6 +1201,44 @@ mod tests {
                 "-p",
                 "quick_share",
                 "--json",
+            ],
+            &[
+                "omnidrop",
+                "device",
+                "probe",
+                "https://192.168.1.5:8770",
+                "-p",
+                "airdrop",
+                "--json",
+            ],
+            &[
+                "omnidrop",
+                "device",
+                "probe",
+                "192.168.1.5:8770",
+                "-p",
+                "airdrop",
+                "--json",
+            ],
+            &[
+                "omnidrop",
+                "send",
+                "./file.txt",
+                "-d",
+                "https://192.168.1.5:8770",
+                "-p",
+                "airdrop",
+                "--json",
+            ],
+            &[
+                "omnidrop",
+                "send",
+                "--link",
+                "https://omnidrop.dazzlabs.io",
+                "-d",
+                "192.168.1.5:8770",
+                "-p",
+                "airdrop",
             ],
             &["omnidrop", "web"],
             &["omnidrop", "web", "--receive-only", "-y"],

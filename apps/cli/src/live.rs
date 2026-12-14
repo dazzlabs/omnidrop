@@ -477,13 +477,6 @@ fn validate_probe_endpoint(
     raw: &str,
     protocol: Option<ProtocolKind>,
 ) -> CoreResult<Option<ProtocolKind>> {
-    if let Some(proto @ ProtocolKind::Airdrop) = protocol {
-        return Err(CoreError::new(
-            ErrorCode::AdapterCapabilityUnsupported,
-            format!("direct endpoint probing is not supported for protocol '{proto}'"),
-        ));
-    }
-
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(CoreError::new(
@@ -509,7 +502,7 @@ fn validate_probe_endpoint(
                 format!("invalid HTTP(S) endpoint `{raw}`"),
             ));
         }
-        return Ok(Some(ProtocolKind::Localsend));
+        return Ok(Some(protocol.unwrap_or(ProtocolKind::Localsend)));
     }
 
     parse_host_port(trimmed)?;
@@ -1656,21 +1649,22 @@ async fn resolve_send_target_device(
     let trimmed = raw.trim();
     if looks_like_http_endpoint(trimmed) {
         if let Some(proto) = protocol_override {
-            if proto != ProtocolKind::Localsend {
+            if !matches!(proto, ProtocolKind::Localsend | ProtocolKind::Airdrop) {
                 return Err(CoreError::new(
                     ErrorCode::AdapterCapabilityUnsupported,
                     format!(
-                        "HTTP(S) endpoint '{trimmed}' is only supported for protocol 'localsend' (got '{proto}')"
+                        "HTTP(S) endpoint '{trimmed}' is only supported for protocols 'localsend' and 'airdrop' (got '{proto}')"
                     ),
                 ));
             }
         }
+        let target_protocol = protocol_override.unwrap_or(ProtocolKind::Localsend);
         let probed = runtime
             .call(
                 ControlMethod::DiscoveryProbeEndpoint,
                 Some(json!({
                     "endpoint": trimmed,
-                    "protocol": ProtocolKind::Localsend,
+                    "protocol": target_protocol,
                 })),
             )
             .await?;
@@ -1684,16 +1678,10 @@ async fn resolve_send_target_device(
                     format!("probe of '{trimmed}' returned device without device_id"),
                 )
             })?;
-        return Ok((device_id.to_string(), Some(ProtocolKind::Localsend)));
+        return Ok((device_id.to_string(), Some(target_protocol)));
     }
 
     if looks_like_host_port(trimmed) {
-        if let Some(proto @ ProtocolKind::Airdrop) = protocol_override {
-            return Err(CoreError::new(
-                ErrorCode::AdapterCapabilityUnsupported,
-                format!("direct endpoint probing is not supported for protocol '{proto}'"),
-            ));
-        }
         let mut params = json!({ "endpoint": trimmed });
         if let Some(proto) = protocol_override {
             params["protocol"] = json!(proto);
@@ -2686,7 +2674,8 @@ fn emit_transfer_summary<WOut: Write, WErr: Write>(
                     let res = item["conflict_resolution"].as_str().unwrap_or("none");
                     let _ = writeln!(stdout, "  {path} ({res})");
                 } else if let Some(text) = item["inline_text"].as_str() {
-                    let _ = writeln!(stdout, "  [text] {text}");
+                    let kind = item["kind"].as_str().unwrap_or("text");
+                    let _ = writeln!(stdout, "  [{kind}] {text}");
                 }
             }
         }
@@ -2699,7 +2688,8 @@ fn emit_transfer_summary<WOut: Write, WErr: Write>(
                         let res = item["conflict_resolution"].as_str().unwrap_or("none");
                         let _ = writeln!(stdout, "{path}\t{res}");
                     } else if let Some(text) = item["inline_text"].as_str() {
-                        let _ = writeln!(stdout, "text\t{text}");
+                        let kind = item["kind"].as_str().unwrap_or("text");
+                        let _ = writeln!(stdout, "{kind}\t{text}");
                     }
                 }
             }
@@ -3650,4 +3640,68 @@ fn emit_web_session_mutation<WOut: Write, WErr: Write>(
 #[allow(dead_code)]
 fn _assert_terminal_matches(state: TransferState) -> bool {
     state.is_terminal()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_probe_endpoint_accepts_airdrop_https_http_and_host_port() {
+        assert_eq!(
+            validate_probe_endpoint("https://127.0.0.1:8770", Some(ProtocolKind::Airdrop)).unwrap(),
+            Some(ProtocolKind::Airdrop)
+        );
+        assert_eq!(
+            validate_probe_endpoint("http://127.0.0.1:8770", Some(ProtocolKind::Airdrop)).unwrap(),
+            Some(ProtocolKind::Airdrop)
+        );
+        assert_eq!(
+            validate_probe_endpoint("127.0.0.1:8770", Some(ProtocolKind::Airdrop)).unwrap(),
+            Some(ProtocolKind::Airdrop)
+        );
+        assert_eq!(
+            validate_probe_endpoint("[::1]:8770", Some(ProtocolKind::Airdrop)).unwrap(),
+            Some(ProtocolKind::Airdrop)
+        );
+    }
+
+    #[test]
+    fn validate_probe_endpoint_preserves_other_protocol_rules() {
+        assert_eq!(
+            validate_probe_endpoint("https://127.0.0.1:53317", None).unwrap(),
+            Some(ProtocolKind::Localsend)
+        );
+        assert_eq!(
+            validate_probe_endpoint("https://127.0.0.1:53317", Some(ProtocolKind::Localsend))
+                .unwrap(),
+            Some(ProtocolKind::Localsend)
+        );
+        assert_eq!(
+            validate_probe_endpoint("127.0.0.1:43210", None).unwrap(),
+            None
+        );
+        assert_eq!(
+            validate_probe_endpoint("127.0.0.1:54321", Some(ProtocolKind::QuickShare)).unwrap(),
+            Some(ProtocolKind::QuickShare)
+        );
+        assert_eq!(
+            validate_probe_endpoint("https://127.0.0.1:43210", Some(ProtocolKind::Omnidrop))
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidArgument
+        );
+        assert_eq!(
+            validate_probe_endpoint("https://127.0.0.1:54321", Some(ProtocolKind::QuickShare))
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidArgument
+        );
+        assert_eq!(
+            validate_probe_endpoint("", Some(ProtocolKind::Airdrop))
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidArgument
+        );
+    }
 }
