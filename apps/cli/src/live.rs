@@ -477,7 +477,7 @@ fn validate_probe_endpoint(
     raw: &str,
     protocol: Option<ProtocolKind>,
 ) -> CoreResult<Option<ProtocolKind>> {
-    if let Some(proto @ (ProtocolKind::QuickShare | ProtocolKind::Airdrop)) = protocol {
+    if let Some(proto @ ProtocolKind::Airdrop) = protocol {
         return Err(CoreError::new(
             ErrorCode::AdapterCapabilityUnsupported,
             format!("direct endpoint probing is not supported for protocol '{proto}'"),
@@ -493,10 +493,10 @@ fn validate_probe_endpoint(
     }
 
     if looks_like_http_endpoint(trimmed) {
-        if protocol == Some(ProtocolKind::Omnidrop) {
+        if let Some(proto @ (ProtocolKind::Omnidrop | ProtocolKind::QuickShare)) = protocol {
             return Err(CoreError::new(
                 ErrorCode::InvalidArgument,
-                "omnidrop probe expects `host:port`, not an HTTP(S) URL",
+                format!("{proto} probe expects `host:port`, not an HTTP(S) URL"),
             ));
         }
         let authority = trimmed
@@ -1688,8 +1688,7 @@ async fn resolve_send_target_device(
     }
 
     if looks_like_host_port(trimmed) {
-        if let Some(proto @ (ProtocolKind::QuickShare | ProtocolKind::Airdrop)) = protocol_override
-        {
+        if let Some(proto @ ProtocolKind::Airdrop) = protocol_override {
             return Err(CoreError::new(
                 ErrorCode::AdapterCapabilityUnsupported,
                 format!("direct endpoint probing is not supported for protocol '{proto}'"),
@@ -1937,6 +1936,7 @@ fn read_utf8_payload_from_stdin() -> CoreResult<String> {
 struct QueuedOffer {
     transfer: Value,
     peer_device: Option<Value>,
+    verification_code: Option<String>,
     auto_accepted: bool,
 }
 
@@ -2016,9 +2016,11 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
             Ok(tr_val) => {
                 if tr_val["state"].as_str() == Some("waiting_acceptance") {
                     seen_offer_ids.insert(tid.clone());
+                    let verification_code = extract_verification_code(&tr_val, None);
                     pending_offers.push_back(QueuedOffer {
                         transfer: tr_val,
                         peer_device: None,
+                        verification_code,
                         auto_accepted: false,
                     });
                 } else {
@@ -2054,9 +2056,11 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
                     {
                         if let Some(tid) = tr["transfer_id"].as_str() {
                             if seen_offer_ids.insert(tid.to_string()) {
+                                let verification_code = extract_verification_code(tr, None);
                                 pending_offers.push_back(QueuedOffer {
                                     transfer: tr.clone(),
                                     peer_device: None,
+                                    verification_code,
                                     auto_accepted: false,
                                 });
                             }
@@ -2107,26 +2111,31 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
             .to_string();
 
         if !offer.auto_accepted {
-            if let Some(expected_code) = offer.transfer["verification_code"]
-                .as_str()
+            let verification_code = offer
+                .verification_code
+                .as_deref()
                 .filter(|s| !s.is_empty())
-            {
-                match args.verify_code.as_deref() {
-                    None if non_interactive => {
-                        let err = CoreError::new(
-                            ErrorCode::InvalidArgument,
-                            "incoming transfer requires `--verify-code <code>` in non-interactive mode",
-                        );
-                        break emit_core_error(cli, &err, stderr);
-                    }
-                    Some(given) if given.trim() != expected_code => {
+                .or_else(|| {
+                    offer.transfer["verification_code"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                });
+
+            if let Some(expected_code) = verification_code {
+                if let Some(given) = args.verify_code.as_deref() {
+                    if given.trim() != expected_code {
                         let err = CoreError::new(
                             ErrorCode::PairingVerificationFailed,
                             "provided `--verify-code` does not match incoming offer verification_code",
                         );
                         break emit_core_error(cli, &err, stderr);
                     }
-                    _ => {}
+                } else if non_interactive && !args.yes {
+                    let err = CoreError::new(
+                        ErrorCode::InvalidArgument,
+                        "incoming transfer requires `--verify-code <code>` or `-y/--yes` in non-interactive mode",
+                    );
+                    break emit_core_error(cli, &err, stderr);
                 }
             }
 
@@ -2148,14 +2157,21 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
                     stderr,
                     "Incoming transfer {transfer_id} from {sender_name} ({sender_id}) via {proto}: {item_count} item(s), {total_bytes} bytes"
                 );
-                if let Some(code) = offer.transfer["verification_code"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                {
-                    let _ = writeln!(stderr, "  Verification code: {code}");
-                }
-                let _ = stderr.flush();
             }
+            if let Some(code) = verification_code {
+                if args.yes {
+                    let _ = writeln!(
+                        stderr,
+                        "Verification code: {code} — accepting transfer (--yes)"
+                    );
+                } else {
+                    let _ = writeln!(
+                        stderr,
+                        "Verification code: {code} — confirm it matches the sender"
+                    );
+                }
+            }
+            let _ = stderr.flush();
 
             let decision = if args.yes {
                 OfferPromptDecision::Accept
@@ -2163,6 +2179,7 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
                 prompt_accept_offer_with_events(
                     &runtime,
                     &transfer_id,
+                    verification_code,
                     &mut pending_offers,
                     &mut seen_offer_ids,
                     stderr,
@@ -2209,11 +2226,7 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
                 let policy: ConflictPolicy = conflict.into();
                 accept_params["conflict_policy"] = json!(policy);
             }
-            if args.verify_code.is_some()
-                || offer.transfer["verification_code"]
-                    .as_str()
-                    .is_some_and(|s| !s.is_empty())
-            {
+            if args.verify_code.is_some() || verification_code.is_some() {
                 accept_params["verification_code_confirmed"] = json!(true);
             }
 
@@ -2262,6 +2275,15 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
     exit_code
 }
 
+fn extract_verification_code(transfer: &Value, payload: Option<&Value>) -> Option<String> {
+    transfer["verification_code"]
+        .as_str()
+        .or_else(|| payload.and_then(|p| p["verification_code"].as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
 fn push_offer_event(
     payload: &Value,
     pending: &mut VecDeque<QueuedOffer>,
@@ -2272,9 +2294,11 @@ fn push_offer_event(
         return;
     };
     if seen.insert(tid.to_string()) {
+        let verification_code = extract_verification_code(transfer, Some(payload));
         pending.push_back(QueuedOffer {
             transfer: transfer.clone(),
             peer_device: payload.get("peer_device").cloned(),
+            verification_code,
             auto_accepted: payload["auto_accepted"].as_bool().unwrap_or(false),
         });
     }
@@ -2492,12 +2516,17 @@ async fn track_transfer_until_terminal<WOut: Write, WErr: Write>(
                     {
                         let state = ev.payload["state"].as_str().unwrap_or("");
                         if state == "waiting_acceptance" {
-                            if let Some(code) = ev.payload["verification_code"]
-                                .as_str()
-                                .filter(|s| !s.is_empty())
-                            {
-                                let _ = writeln!(stderr, "Verification code: {code}");
-                                let _ = stderr.flush();
+                            if ev.payload["direction"].as_str() != Some("incoming") {
+                                if let Some(code) = ev.payload["verification_code"]
+                                    .as_str()
+                                    .filter(|s| !s.is_empty())
+                                {
+                                    let _ = writeln!(
+                                        stderr,
+                                        "Verification code: {code} — confirm on receiver"
+                                    );
+                                    let _ = stderr.flush();
+                                }
                             }
                         } else if state == "completed" {
                             let final_tr =
@@ -2761,11 +2790,19 @@ enum OfferPromptDecision {
 async fn prompt_accept_offer_with_events<WErr: Write>(
     runtime: &CliRuntime,
     transfer_id: &str,
+    verification_code: Option<&str>,
     pending_offers: &mut VecDeque<QueuedOffer>,
     seen_offer_ids: &mut HashSet<String>,
     stderr: &mut WErr,
 ) -> OfferPromptDecision {
-    let _ = write!(stderr, "Accept incoming transfer? [y/N] ");
+    if let Some(code) = verification_code {
+        let _ = write!(
+            stderr,
+            "Accept incoming transfer (Verification code: {code})? [y/N] "
+        );
+    } else {
+        let _ = write!(stderr, "Accept incoming transfer? [y/N] ");
+    }
     let _ = stderr.flush();
 
     let mut line_task = tokio::task::spawn_blocking(read_confirmation_line);

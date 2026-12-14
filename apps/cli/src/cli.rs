@@ -608,7 +608,7 @@ pub struct DeviceProbeArgs {
     #[arg(value_name = "endpoint")]
     pub endpoint: String,
 
-    /// Protocol adapter to probe (`omnidrop` or `localsend`).
+    /// Protocol adapter to probe (`omnidrop`, `localsend`, or `quick_share`).
     #[arg(short = 'p', long, value_enum, value_name = "string")]
     pub protocol: Option<ProtocolArg>,
 
@@ -1191,6 +1191,15 @@ mod tests {
                 "192.168.1.5:53317",
                 "-p",
                 "localsend",
+                "--json",
+            ],
+            &[
+                "omnidrop",
+                "device",
+                "probe",
+                "192.168.1.5:54321",
+                "-p",
+                "quick_share",
                 "--json",
             ],
             &["omnidrop", "web"],

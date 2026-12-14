@@ -325,13 +325,17 @@ const DEVICE_PROBE_HELP: HelpDoc = HelpDoc {
     usage: &["omnidrop device probe <endpoint> [flags]"],
     command_groups: &[],
     flags: &[
-        ("-p, --protocol <string>", "Protocol: {omnidrop|localsend}"),
+        (
+            "-p, --protocol <string>",
+            "Protocol: {omnidrop|localsend|quick_share}",
+        ),
         ("--json", "Output result as JSON"),
         ("-h, --help", "Show help for command"),
     ],
     examples: &[
         "$ omnidrop device probe 192.168.1.20:43210",
         "$ omnidrop device probe 192.168.1.20:53317 -p localsend",
+        "$ omnidrop device probe 192.168.1.20:54321 -p quick_share",
         "$ omnidrop device probe https://192.168.1.20:53317",
     ],
     learn_more: &[],
