@@ -104,10 +104,10 @@ stateDiagram-v2
 | --- | --- | --- | --- | --- |
 | **定位与可关闭性** | 核心内建协议（不可禁用） | 可插拔第三方适配器（可启停） | 可插拔第三方适配器（可启停） | 可插拔第三方适配器（可启停） |
 | **发现机制** | mDNS / DNS-SD（`_omnidrop._tcp.local.`）、手动地址探测、二维码 / 短码会合 | 局域网 UDP 组播宣告与 HTTP 端点探测 | BLE 广播发现 + 近场/局域网端点协商 | BLE 唤醒广播 + 近场点对点无线服务发现 |
-| **承载通道（`ChannelKind`）** | `lan_direct`、`encrypted_relay`、`web_local`、`web_relay` | `lan_direct` | `proximity_direct`、`lan_direct` | `proximity_direct` |
+| **承载通道（`ChannelKind`）** | `lan_direct`、`encrypted_relay`、`web_local`、`web_relay` | `lan_direct` | `proximity_direct`、`lan_direct` | `proximity_direct`、`lan_direct` |
 | **文件传输（`supports_files`）** | `true`（单/多文件） | `true`（单/多文件） | `true`（单/多文件） | `true`（媒体与通用文件） |
-| **目录树（`supports_directories`）** | `true`（完整保留嵌套目录结构与空目录） | `true`（通过相对路径前缀映射还原，严守路径沙箱） | `false`（协议仅支持扁平文件集；发目录须预检拦截） | `false`（不支持原生目录树；发目录须预检拦截） |
-| **纯文本/剪贴板（`supports_text`）** | `true`（含 `is_clipboard_snapshot` 语义） | `true`（按纯文本载荷映射） | `true`（文本与剪贴板片段映射） | `false`（协议不支持裸纯文本流） |
+| **目录树（`supports_directories`）** | `true`（完整保留嵌套目录结构与空目录） | `true`（通过相对路径前缀映射还原，严守路径沙箱） | `false`（协议仅支持扁平文件集；发目录须预检拦截） | `true`（通过 CPIO 归档完整保留嵌套目录结构与空目录，严守路径沙箱） |
+| **纯文本/剪贴板（`supports_text`）** | `true`（含 `is_clipboard_snapshot` 语义） | `true`（按纯文本载荷映射） | `true`（文本与剪贴板片段映射） | `true`（纯文本与剪贴板片段映射） |
 | **链接传输（`supports_links`）** | `true` | `true`（文本/URL 条目映射） | `true`（URL 载荷映射） | `true`（安全 HTTP/HTTPS 链接映射） |
 | **零知识中继（`supports_relay`）** | `true` | `false` | `false` | `false` |
 | **网页访客会话（`supports_web_session`）** | `true` | `false` | `false` | `false` |
@@ -213,19 +213,18 @@ flowchart TD
 ### 5.3 AirDrop（`airdrop` 互通）
 
 - **发现与网络链路**：
-  - 通过 BLE 近场唤醒广播发现周边设备，并在宿主机支持的近场点对点无线直连链路（`ChannelKind = proximity_direct`）上建立 TLS 加密连接完成邀约与数据流传输。
+  - 通过 BLE 近场唤醒广播或局域网 mDNS / DNS-SD（`_airdrop._tcp.local.`）发现周边设备，并在近场点对点无线直连链路（`ChannelKind = proximity_direct`）或同局域网直连（`ChannelKind = lan_direct`）上建立 TLS 加密连接完成邀约与数据流传输。
 - **宿主机硬件与系统能力门禁**：
   - 由于该协议依赖特定近场点对点无线直连能力，运行时必须在启动与网络/无线电状态变更时严格检测宿主能力：
     - 不支持该近场直连能力的宿主机：适配器恒定报告 `status = unsupported`、`direction_support = none`、`status_reason_code = ADAPTER_UNSUPPORTED_ON_HOST`；
     - 仅具备单向互通条件的宿主机：如实报告 `status = degraded` 及 `direction_support = send_only` 或 `receive_only`，禁止对不支持的方向发起操作；
     - 蓝牙关闭或无权限时：降级报告 `ADAPTER_BLUETOOTH_REQUIRED`。
 - **可见性与人工确认边界**：
-  - 遵循 `ReceiveSettings.discoverable` 控制近场广播可见性，不访问或上传云端联系人身份；
-  - 收到入站邀约时解析对端宣称名称与文件/链接摘要，一律进入 `waiting_acceptance` 等待用户显式接受或拒绝。
+  - 遵循 `ReceiveSettings.discoverable` 控制近场与局域网广播可见性，不访问或上传云端联系人身份；
+  - 收到入站邀约时解析对端宣称名称与文件/目录/文本/链接摘要，一律进入 `waiting_acceptance` 等待用户显式接受或拒绝。
 - **载荷映射与能力边界**：
-  - 媒体文件与通用文件映射为 `file`，安全链接（如 `http://` / `https://`）映射为 `link`；
-  - 默认声明 `supports_directories = false`、`supports_text = false`，若出站传输包含不支持的条目类型，前置预检直接返回 `ADAPTER_CAPABILITY_UNSUPPORTED`；
-  - 接收端同样执行文件名清洗、路径沙箱约束、磁盘空间预检与同卷原子提交；取消或断连时立即销毁未提交临时文件。
+  - 媒体文件与通用文件映射为 `file`，嵌套目录与空子目录通过 CPIO 归档流映射为 `directory` + 规范化 `relative_path` 的 `file`，纯文本与安全链接（如 `http://` / `https://`）分别映射为 `text` 与 `link`；
+  - 接收端同样执行文件名清洗、路径沙箱约束、符号链接拒收、磁盘空间预检与同卷原子提交；取消或断连时立即销毁未提交临时文件。
 
 ---
 

@@ -109,8 +109,8 @@ impl ProtocolAdapterCapabilities {
             },
             ProtocolKind::Airdrop => Self {
                 supports_files: true,
-                supports_directories: false,
-                supports_text: false,
+                supports_directories: true,
+                supports_text: true,
                 supports_links: true,
                 supports_relay: false,
                 supports_web_session: false,

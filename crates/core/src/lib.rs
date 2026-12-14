@@ -406,7 +406,7 @@ mod tests {
 
         let ad = ProtocolAdapterCapabilities::for_protocol(ProtocolKind::Airdrop);
         assert!(
-            ad.supports_files && !ad.supports_directories && !ad.supports_text && ad.supports_links
+            ad.supports_files && ad.supports_directories && ad.supports_text && ad.supports_links
         );
         assert!(
             !ad.supports_relay
@@ -1124,7 +1124,7 @@ mod tests {
             .validate_items(TransferDirection::Outgoing, &text_item)
             .unwrap();
 
-        // AirDrop rejects text with ADAPTER_CAPABILITY_UNSUPPORTED
+        // AirDrop supports files, directories, text, and links in allowed directions
         let ad_ok = DummyAdapter(adapter_state(
             ProtocolKind::Airdrop,
             true,
@@ -1132,13 +1132,15 @@ mod tests {
             AdapterDirectionSupport::SendOnly,
             None,
         ));
-        assert_eq!(
-            ad_ok
-                .validate_items(TransferDirection::Outgoing, &text_item)
-                .unwrap_err()
-                .code,
-            ErrorCode::AdapterCapabilityUnsupported
-        );
+        ad_ok
+            .validate_items(TransferDirection::Outgoing, &file_item)
+            .unwrap();
+        ad_ok
+            .validate_items(TransferDirection::Outgoing, &dir_item)
+            .unwrap();
+        ad_ok
+            .validate_items(TransferDirection::Outgoing, &text_item)
+            .unwrap();
         // SendOnly rejects incoming
         assert_eq!(
             ad_ok

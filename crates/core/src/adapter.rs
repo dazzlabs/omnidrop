@@ -46,7 +46,12 @@ pub const fn protocol_supports_channel(protocol: ProtocolKind, channel: ChannelK
                 ChannelKind::ProximityDirect | ChannelKind::LanDirect
             )
         }
-        ProtocolKind::Airdrop => matches!(channel, ChannelKind::ProximityDirect),
+        ProtocolKind::Airdrop => {
+            matches!(
+                channel,
+                ChannelKind::ProximityDirect | ChannelKind::LanDirect
+            )
+        }
     }
 }
 

@@ -26,12 +26,14 @@ cbc = { version = "0.1", features = ["alloc"] }
 chacha20poly1305 = "0.10"
 clap = { version = "4", features = ["derive"] }
 ed25519-dalek = { version = "2", features = ["rand_core"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 fs2 = "0.4"
 hex = "0.4"
 hkdf = "0.12"
 hmac = "0.12"
 mdns-sd = "0.13"
 p256 = { version = "0.13", features = ["ecdh"] }
+plist = "1"
 prost = "0.13"
 rand = "0.8"
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring"] }
