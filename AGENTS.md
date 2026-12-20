@@ -78,6 +78,27 @@ python3 apps/mobile/scripts/build_runtime.py --platform iphonesimulator --config
 python3 apps/desktop/scripts/bootstrap.py --crossswift-only
 ```
 
+## GitHub Issue & PR Labels
+
+Apply labels when creating **every issue and PR**, including draft PRs. Choose issue labels from the affected behavior and acceptance criteria. For a PR, start with the linked issues and adjust the labels to match the actual changes.
+
+Reuse the [repository labels](https://github.com/dazzlabs/omnidrop/labels) as written. Preserve GitHub defaults. Custom categories use lowercase `category:value` names with hyphens between words. Keep `security` and `spec` as standalone labels. Track releases with GitHub Milestones.
+
+- **Type** — Use GitHub defaults such as `bug`, `enhancement`, `documentation`, and `accessibility` where applicable. Add `spec` for product or system specification changes and `security` for security or privacy boundaries.
+- **Priority** — Assign one priority to each backlog issue. Use `priority:p0` for blockers or critical work, `priority:p1` for high priority, `priority:p2` for medium priority, and `priority:p3` for low priority or nice-to-have improvements. Carry the relevant issue priority onto its PR. Use at most one priority per PR.
+- **Area** — Include every directly affected module. Map `crates/<name>` to `area:core`, `area:protocol`, `area:storage`, `area:transport`, `area:adapters`, or `area:engine`. Use `area:runtime` for the UniFFI bridge and Swift bindings in `packages/runtime`. Use the client labels below for app changes.
+- **Platform** — Combine area and platform labels whenever both apply. Select all affected targets across clients. For platform-specific changes, select only the relevant targets. Omit platform labels for platform-independent work such as repository housekeeping.
+
+| Client area | Platform labels for changes affecting the whole client |
+| --- | --- |
+| `area:desktop` or `area:cli` (including the daemon) | `platform:macos`, `platform:windows`, `platform:linux` |
+| `area:mobile` | `platform:ios`, `platform:android`, `platform:harmony` (HarmonyOS) |
+| `area:web` | `platform:web` plus any OS explicitly targeted for browser compatibility |
+
+For example, a macOS-only CLI crash with high priority gets `bug`, `priority:p1`, `area:cli`, and `platform:macos`.
+
+With GitHub CLI, pass `--label` to `gh issue create` or `gh pr create`. Verify the result with `gh issue view <number> --json labels` or `gh pr view <number> --json labels`. Use `--add-label` with the corresponding edit command to fill gaps while preserving existing labels.
+
 ## Commits & PRs
 
 - Write concise, clear imperative English commit messages (short subject line + brief body when helpful) focused on a single concern.
