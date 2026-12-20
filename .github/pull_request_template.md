@@ -1,19 +1,19 @@
-## 变更与原因
+## What changed and why
 
-<!-- 说明解决的问题、用户可观察到的变化，以及本次未覆盖的范围。 -->
+<!-- Describe the problem, what users will notice, and anything left out of scope. -->
 
-## 关联 Issue
+## Related issues
 
-<!-- 完整解决时使用 Closes #<编号>，部分实现或仅相关时使用 Refs #<编号>。无关联 Issue 时可删除本节。 -->
+<!-- Use Closes #<number> for a full fix or Refs #<number> for partial or related work. Remove this section if there are no related issues. -->
 
-## 验证结果
+## Verification
 
-<!-- 列出测试命令、平台和结果。跨设备传输请注明收发端和协议。说明尚未验证的场景及原因。 -->
+<!-- List test commands, platforms, and results. For transfers, include both devices and the protocol. Note what you could not verify and why. -->
 
-## 提交检查
+## Checklist
 
-<!-- 草稿 PR 也要在 Labels 中选择标签。无权限时，请在正文列出建议标签，供维护者补齐。 -->
+<!-- Apply labels even on draft PRs. If you lack permission, list suggested labels here for a maintainer. -->
 
-- [ ] 已按[标签规范](https://github.com/dazzlabs/omnidrop/blob/main/AGENTS.md#github-issue--pr-labels)核对类型、所有直接涉及的 `area:*` 和受影响的 `platform:*`。按实际改动沿用关联 Issue 的优先级，最多一个 `priority:*`。
-- [ ] 已检查是否涉及规格、安全隐私或无障碍，按需添加 `spec`、`security`、`accessibility`。行为或协议变更已同步更新相关 `specs/`。
-- [ ] 已确认提交内容、截图和日志中没有密钥、PIN、配对链接或其他敏感数据。
+- [ ] The type, `area:*`, and `platform:*` labels match the [label guidelines](https://github.com/dazzlabs/omnidrop/blob/main/AGENTS.md#github-issue--pr-labels) and the scope of this PR. I carried over at most one relevant `priority:*` label from linked issues.
+- [ ] I added `spec`, `security`, and `accessibility` where applicable and updated `specs/` for any behavior or protocol changes.
+- [ ] The changes, screenshots, and logs contain no keys, PINs, pairing links, or other sensitive data.

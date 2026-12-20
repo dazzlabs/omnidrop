@@ -1,40 +1,40 @@
-name: 建议新功能或改进
-description: 描述使用场景、期望的变化和验收标准。
+name: Request a feature or improvement
+description: Describe your use case, the change you want, and how to verify it.
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        表单会添加 `enhancement` 标签。下拉选项只写入正文。
+        This form applies the `enhancement` label. Dropdown selections appear only in the issue body.
 
-        有标签管理权限的提交者或维护者请按[标签规范](https://github.com/dazzlabs/omnidrop/blob/main/AGENTS.md#github-issue--pr-labels)补齐相关模块和平台，为待办事项选择一个优先级，并按需添加 `spec`、`security`、`accessibility`。
+        If you can manage labels, follow the [label guidelines](https://github.com/dazzlabs/omnidrop/blob/main/AGENTS.md#github-issue--pr-labels) to add the affected areas and platforms. Choose one priority for backlog items. Add `spec`, `security`, and `accessibility` as appropriate.
 
-        请勿公开未修复漏洞的利用细节或敏感数据。
+        Keep sensitive data and exploit details for unpatched vulnerabilities out of public issues.
   - type: textarea
     id: goal
     attributes:
-      label: 背景与目标
-      description: 你想完成什么任务？现有流程有什么限制？
+      label: Problem and goal
+      description: What are you trying to do? What gets in the way today?
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: 方案要点
-      description: 描述期望的操作流程、涉及的客户端或协议，以及需要保持不变的行为。
+      label: Proposed behavior
+      description: Describe the workflow, which clients or protocols it affects, and what should stay the same.
   - type: textarea
     id: acceptance
     attributes:
-      label: 验收标准
-      description: 列出可以观察或测试的结果。
-      placeholder: "- [ ] 发送端只重试未完成的文件。\n- [ ] 接收端不产生重复文件。"
+      label: Acceptance criteria
+      description: List outcomes that someone can observe or test.
+      placeholder: "- [ ] The sender retries only unfinished files.\n- [ ] The receiver gets no duplicate files."
     validations:
       required: true
   - type: dropdown
     id: areas
     attributes:
-      label: 涉及模块
-      description: 可多选。选择直接相关的客户端和底层模块。engine 指本地引擎，runtime 指 UniFFI 桥接和 Swift 绑定。不确定时可留空。
+      label: Affected areas
+      description: Select all directly affected clients and modules. Use area:engine for the local engine and area:runtime for the UniFFI bridge and Swift bindings. Leave blank if unsure.
       multiple: true
       options:
         - "area:desktop"
@@ -51,8 +51,8 @@ body:
   - type: dropdown
     id: platforms
     attributes:
-      label: 受影响的平台
-      description: 可多选。桌面端和 CLI 覆盖 macOS、Windows、Linux，移动端覆盖 iOS、Android、HarmonyOS。仅选实际受影响的平台。浏览器选 web，涉及特定系统兼容性时加选该系统。平台无关时留空。
+      label: Affected platforms
+      description: Select all affected platforms. Desktop and CLI support macOS, Windows, and Linux. Mobile covers iOS, Android, and HarmonyOS. For browser issues, select platform:web and any OS with a specific compatibility issue. Leave blank for platform-independent work.
       multiple: true
       options:
         - "platform:macos"
@@ -65,8 +65,8 @@ body:
   - type: dropdown
     id: priority
     attributes:
-      label: 建议优先级
-      description: p0 阻塞或紧急，p1 高，p2 中，p3 低或锦上添花。不确定时可留给维护者评估。
+      label: Suggested priority
+      description: Choose p0 for blockers or critical issues, p1 for high priority, p2 for medium, or p3 for low. Leave blank if you would like maintainers to decide.
       options:
         - "priority:p0"
         - "priority:p1"
