@@ -1,0 +1,81 @@
+name: 变更产品或系统规格
+description: 讨论客户端行为、协议、传输或安全边界的约定。
+labels: ["spec"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        表单会添加 `spec` 标签。下拉选项只写入正文。
+
+        有标签管理权限的提交者或维护者请按[标签规范](https://github.com/dazzlabs/omnidrop/blob/main/AGENTS.md#github-issue--pr-labels)补齐相关模块和平台，为待办事项选择一个优先级，并按需添加 `security`、`accessibility`。
+
+        请勿公开未修复漏洞的利用细节或敏感数据。
+  - type: input
+    id: location
+    attributes:
+      label: 涉及的规格
+      description: 填写 specs/ 下的文件和章节，或说明需要新增的约定。
+      placeholder: "specs/protocol.md 中的 OFFER_ACCEPT"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 现有约定与建议变更
+      description: 说明现有行为、变更原因和期望的可观察行为。
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: 兼容性与边界
+      description: 说明旧版本、第三方协议、错误处理或安全与隐私边界受到的影响。
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 列出验证新约定的正常场景和异常场景。
+    validations:
+      required: true
+  - type: dropdown
+    id: areas
+    attributes:
+      label: 涉及模块
+      description: 可多选。选择直接相关的客户端和底层模块。engine 指本地引擎，runtime 指 UniFFI 桥接和 Swift 绑定。不确定时可留空。
+      multiple: true
+      options:
+        - "area:desktop"
+        - "area:mobile"
+        - "area:cli"
+        - "area:web"
+        - "area:core"
+        - "area:protocol"
+        - "area:storage"
+        - "area:transport"
+        - "area:adapters"
+        - "area:engine"
+        - "area:runtime"
+  - type: dropdown
+    id: platforms
+    attributes:
+      label: 受影响的平台
+      description: 可多选。桌面端和 CLI 覆盖 macOS、Windows、Linux，移动端覆盖 iOS、Android、HarmonyOS。仅选实际受影响的平台。浏览器选 web，涉及特定系统兼容性时加选该系统。平台无关时留空。
+      multiple: true
+      options:
+        - "platform:macos"
+        - "platform:windows"
+        - "platform:linux"
+        - "platform:ios"
+        - "platform:android"
+        - "platform:harmony"
+        - "platform:web"
+  - type: dropdown
+    id: priority
+    attributes:
+      label: 建议优先级
+      description: p0 阻塞或紧急，p1 高，p2 中，p3 低或锦上添花。不确定时可留给维护者评估。
+      options:
+        - "priority:p0"
+        - "priority:p1"
+        - "priority:p2"
+        - "priority:p3"
