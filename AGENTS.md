@@ -78,6 +78,18 @@ python3 apps/mobile/scripts/build_runtime.py --platform iphonesimulator --config
 python3 apps/desktop/scripts/bootstrap.py --crossswift-only
 ```
 
+## GitHub Issue & PR Templates
+
+Write **all issue and PR titles and bodies in English**, including draft PRs. Use the current repository templates whether creating through GitHub, the CLI, or the API.
+
+- **Issues** — Choose the form that best matches the primary purpose. Complete every required field and all applicable optional fields. Keep affected areas, platforms, and suggested priority consistent with the labels applied to the issue.
+  - [Bug report](.github/ISSUE_TEMPLATE/01-bug.yml) for unexpected behavior, crashes, or failed transfers.
+  - [Feature request](.github/ISSUE_TEMPLATE/02-enhancement.yml) for new features or improvements.
+  - [Documentation issue](.github/ISSUE_TEMPLATE/03-documentation.yml) for missing, incorrect, or outdated guidance.
+  - [Specification change](.github/ISSUE_TEMPLATE/04-spec.yml) for proposed changes to product or system contracts.
+- **PRs** — Fill out the [PR template](.github/pull_request_template.md). Explain the change and its purpose, link related issues when applicable, report verification results and gaps, and check only completed items.
+- **CLI and API** — When supplying a body directly, use the selected issue form's field labels as Markdown headings in form order, or fill in the PR template's sections and checklist. Apply the corresponding GitHub labels separately.
+
 ## GitHub Issue & PR Labels
 
 Apply labels when creating **every issue and PR**, including draft PRs. Choose issue labels from the affected behavior and acceptance criteria. For a PR, start with the linked issues and adjust the labels to match the actual changes.
