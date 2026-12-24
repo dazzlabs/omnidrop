@@ -1265,6 +1265,7 @@ impl LocalSendServerHandler for EngineLocalSendHandler {
                     final_path: None,
                     conflict_resolution: None,
                     is_clipboard_snapshot: false,
+                    thumbnail: None,
                 });
             } else {
                 let display_name = sanitized_rel
@@ -1291,6 +1292,7 @@ impl LocalSendServerHandler for EngineLocalSendHandler {
                     final_path: None,
                     conflict_resolution: None,
                     is_clipboard_snapshot: false,
+                    thumbnail: None,
                 });
             }
         }
@@ -1409,6 +1411,7 @@ impl LocalSendServerHandler for EngineLocalSendHandler {
             Ok(IncomingOfferDecision::Accept {
                 receive_directory,
                 conflict_policy,
+                ..
             }) => {
                 // Reload transfer transitioned to `Transferring` by `accept_incoming_transfer`.
                 if let Ok(Some(updated)) = core.store.get_transfer(&transfer_id).await {

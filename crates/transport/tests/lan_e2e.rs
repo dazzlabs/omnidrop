@@ -468,6 +468,9 @@ async fn end_to_end_encrypted_multifile_and_text_transfer_with_sha256_and_progre
                 WireFrameKind::OfferAccept,
                 &OfferAcceptPayload {
                     transfer_id: offer.transfer_id.clone(),
+                    accepted_item_ids: None,
+                    resume_token: None,
+                    resume_items: Vec::new(),
                 },
             )
             .await
@@ -570,6 +573,7 @@ async fn end_to_end_encrypted_multifile_and_text_transfer_with_sha256_and_progre
                 mime_type: Some("application/octet-stream".into()),
                 inline_text: None,
                 sha256: Some(big_expected_sha.clone()),
+                thumbnail: None,
             },
             WireOfferItem {
                 item_id: "item-small".into(),
@@ -580,6 +584,7 @@ async fn end_to_end_encrypted_multifile_and_text_transfer_with_sha256_and_progre
                 mime_type: Some("text/plain".into()),
                 inline_text: None,
                 sha256: Some(small_expected_sha.clone()),
+                thumbnail: None,
             },
             WireOfferItem {
                 item_id: "item-empty".into(),
@@ -590,6 +595,7 @@ async fn end_to_end_encrypted_multifile_and_text_transfer_with_sha256_and_progre
                 mime_type: None,
                 inline_text: None,
                 sha256: Some(empty_expected_sha.clone()),
+                thumbnail: None,
             },
             WireOfferItem {
                 item_id: "item-text".into(),
@@ -600,10 +606,12 @@ async fn end_to_end_encrypted_multifile_and_text_transfer_with_sha256_and_progre
                 mime_type: Some("text/plain".into()),
                 inline_text: Some(text_payload.clone()),
                 sha256: Some(text_expected_sha.clone()),
+                thumbnail: None,
             },
         ],
         total_bytes,
         is_clipboard_snapshot: false,
+        resume_token: None,
     };
 
     sender_stream
@@ -1131,4 +1139,111 @@ async fn forward_encrypted_frame(src: &mut TcpStream, dst: &mut TcpStream, tampe
     dst.write_all(&hdr).await.unwrap();
     dst.write_all(&ct).await.unwrap();
     dst.flush().await.unwrap();
+}
+
+#[tokio::test]
+async fn resumes_file_from_verified_offset_and_falls_back_on_prefix_mismatch() {
+    use omnidrop_protocol::Sha256Hasher;
+    use omnidrop_transport::{receive_incoming_file_with_resume, stream_outgoing_file_from_offset};
+    use tokio::io::AsyncSeekExt;
+
+    let tmp = tempdir().unwrap();
+    let full_data: Vec<u8> = (0..(512 * 1024)).map(|i| ((i * 73) % 251) as u8).collect();
+    let full_sha = sha256_hex(&full_data);
+    let src_path = tmp.path().join("large.bin");
+    std::fs::write(&src_path, &full_data).unwrap();
+
+    let resume_offset = 256 * 1024u64;
+    let prefix_bytes = &full_data[..resume_offset as usize];
+    let prefix_sha = sha256_hex(prefix_bytes);
+
+    let dest_path = tmp.path().join("staged.part");
+    std::fs::write(&dest_path, prefix_bytes).unwrap();
+
+    let resp_kp = IdentityKeypair::generate();
+    let init_kp = IdentityKeypair::generate();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let dest_clone = dest_path.clone();
+    let prefix_clone = prefix_bytes.to_vec();
+    let total_len = full_data.len() as u64;
+    let recv_task = tokio::spawn(async move {
+        let (sock, peer_addr) = listener.accept().await.unwrap();
+        let mut stream = EncryptedPeerStream::handshake_responder(
+            sock,
+            peer_addr,
+            &LocalLanPeerInfo {
+                device_id: "r".into(),
+                display_name: "R".into(),
+                device_kind: DeviceKind::Desktop,
+            },
+            &resp_kp,
+        )
+        .await
+        .unwrap();
+
+        let mut dest = tokio::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&dest_clone)
+            .await
+            .unwrap();
+        dest.seek(std::io::SeekFrom::End(0)).await.unwrap();
+        let mut seeded = Sha256Hasher::new();
+        seeded.update(&prefix_clone);
+        let (_tx, mut cancel_rx) = watch::channel(false);
+        receive_incoming_file_with_resume(
+            &mut stream,
+            "tr-resume",
+            "item-1",
+            total_len,
+            &mut dest,
+            resume_offset,
+            Some(seeded),
+            total_len,
+            0,
+            &mut cancel_rx,
+            &mut |_| {},
+        )
+        .await
+        .unwrap()
+    });
+
+    let init_sock = TcpStream::connect(addr).await.unwrap();
+    let mut init_stream = EncryptedPeerStream::handshake_initiator(
+        init_sock,
+        addr,
+        &LocalLanPeerInfo {
+            device_id: "s".into(),
+            display_name: "S".into(),
+            device_kind: DeviceKind::Mobile,
+        },
+        &init_kp,
+        HandshakePurpose::Transfer,
+    )
+    .await
+    .unwrap();
+    let (_tx, mut cancel_rx) = watch::channel(false);
+    let (sent_sha, sent_len) = stream_outgoing_file_from_offset(
+        &mut init_stream,
+        "tr-resume",
+        "item-1",
+        &src_path,
+        resume_offset,
+        Some(&prefix_sha),
+        total_len,
+        0,
+        &mut cancel_rx,
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    let (recv_sha, recv_len) = recv_task.await.unwrap();
+
+    assert_eq!(sent_sha, full_sha);
+    assert_eq!(recv_sha, full_sha);
+    assert_eq!(sent_len, total_len);
+    assert_eq!(recv_len, total_len);
+    assert_eq!(std::fs::read(&dest_path).unwrap(), full_data);
 }

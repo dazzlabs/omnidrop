@@ -785,6 +785,41 @@ pub async fn stream_outgoing_file(
     cancel_rx: &mut watch::Receiver<bool>,
     on_progress: &mut (dyn FnMut(TransferProgressTick) + Send),
 ) -> CoreResult<(String, u64)> {
+    stream_outgoing_file_from_offset(
+        stream,
+        transfer_id,
+        item_id,
+        file_path,
+        0,
+        None,
+        total_transfer_bytes,
+        base_transferred,
+        cancel_rx,
+        on_progress,
+    )
+    .await
+}
+
+/// Streams a local file over `stream`, optionally resuming from `resume_offset`
+/// after verifying that bytes `[0..resume_offset]` match `expected_prefix_sha256`.
+///
+/// If the prefix digest does not match (or `resume_offset` exceeds file length),
+/// transparently rewinds to offset `0` and streams the complete file.
+#[allow(clippy::too_many_arguments)]
+pub async fn stream_outgoing_file_from_offset(
+    stream: &mut EncryptedPeerStream,
+    transfer_id: &str,
+    item_id: &str,
+    file_path: &Path,
+    resume_offset: u64,
+    expected_prefix_sha256: Option<&str>,
+    total_transfer_bytes: u64,
+    base_transferred: u64,
+    cancel_rx: &mut watch::Receiver<bool>,
+    on_progress: &mut (dyn FnMut(TransferProgressTick) + Send),
+) -> CoreResult<(String, u64)> {
+    use tokio::io::AsyncSeekExt;
+
     if *cancel_rx.borrow() {
         let _ = stream
             .send_cancel(transfer_id, ErrorCode::TransferCancelledLocal)
@@ -810,6 +845,57 @@ pub async fn stream_outgoing_file(
     let mut buf = vec![0u8; DEFAULT_CHUNK_SIZE];
     let mut hasher = Sha256Hasher::new();
     let mut offset: u64 = 0;
+
+    if resume_offset > 0 {
+        if let Some(expected_prefix) = expected_prefix_sha256 {
+            let mut prefix_hasher = Sha256Hasher::new();
+            let mut remaining = resume_offset;
+            let mut prefix_ok = true;
+            while remaining > 0 {
+                let to_read = usize::try_from(remaining.min(buf.len() as u64)).unwrap_or(buf.len());
+                let n = file.read(&mut buf[..to_read]).await.map_err(|err| {
+                    CoreError::new(
+                        ErrorCode::StorageIoError,
+                        format!("failed to read source file {}: {err}", file_path.display()),
+                    )
+                })?;
+                if n == 0 {
+                    prefix_ok = false;
+                    break;
+                }
+                prefix_hasher.update(&buf[..n]);
+                hasher.update(&buf[..n]);
+                remaining -= n as u64;
+            }
+            if prefix_ok
+                && prefix_hasher
+                    .finalize_hex()
+                    .eq_ignore_ascii_case(expected_prefix)
+            {
+                offset = resume_offset;
+                on_progress(TransferProgressTick {
+                    transfer_id: transfer_id.to_owned(),
+                    item_id: item_id.to_owned(),
+                    bytes_transferred: base_transferred.saturating_add(offset),
+                    total_bytes: total_transfer_bytes,
+                });
+            } else {
+                file.seek(std::io::SeekFrom::Start(0))
+                    .await
+                    .map_err(|err| {
+                        CoreError::new(
+                            ErrorCode::StorageIoError,
+                            format!(
+                                "failed to rewind source file {}: {err}",
+                                file_path.display()
+                            ),
+                        )
+                    })?;
+                hasher = Sha256Hasher::new();
+                offset = 0;
+            }
+        }
+    }
 
     loop {
         if *cancel_rx.borrow() {
@@ -905,8 +991,46 @@ pub async fn receive_incoming_file(
     cancel_rx: &mut watch::Receiver<bool>,
     on_progress: &mut (dyn FnMut(TransferProgressTick) + Send),
 ) -> CoreResult<(String, u64)> {
-    let mut hasher = Sha256Hasher::new();
-    let mut received: u64 = 0;
+    receive_incoming_file_with_resume(
+        stream,
+        transfer_id,
+        item_id,
+        expected_size,
+        dest_file,
+        0,
+        None,
+        total_transfer_bytes,
+        base_transferred,
+        cancel_rx,
+        on_progress,
+    )
+    .await
+}
+
+/// Receives encrypted `Chunk` frames for a single file item, optionally resuming
+/// from `initial_offset` with a pre-seeded `Sha256Hasher` covering bytes `[0..initial_offset]`.
+///
+/// If the sender falls back to `chunk.offset == 0` (e.g., source file changed),
+/// truncates `dest_file` to 0 and restarts hashing from scratch.
+#[allow(clippy::too_many_arguments)]
+pub async fn receive_incoming_file_with_resume(
+    stream: &mut EncryptedPeerStream,
+    transfer_id: &str,
+    item_id: &str,
+    expected_size: u64,
+    dest_file: &mut File,
+    initial_offset: u64,
+    initial_hasher: Option<Sha256Hasher>,
+    total_transfer_bytes: u64,
+    base_transferred: u64,
+    cancel_rx: &mut watch::Receiver<bool>,
+    on_progress: &mut (dyn FnMut(TransferProgressTick) + Send),
+) -> CoreResult<(String, u64)> {
+    use tokio::io::AsyncSeekExt;
+
+    let mut hasher = initial_hasher.unwrap_or_else(Sha256Hasher::new);
+    let mut received: u64 = initial_offset;
+    let mut received_any_chunk = false;
 
     loop {
         if *cancel_rx.borrow() {
@@ -945,6 +1069,25 @@ pub async fn receive_incoming_file(
                         ),
                     ));
                 }
+                if chunk.offset == 0 && received > 0 && !received_any_chunk {
+                    dest_file.set_len(0).await.map_err(|err| {
+                        CoreError::new(
+                            ErrorCode::StorageIoError,
+                            format!("failed resetting staging file for offset-0 restart: {err}"),
+                        )
+                    })?;
+                    dest_file
+                        .seek(std::io::SeekFrom::Start(0))
+                        .await
+                        .map_err(|err| {
+                            CoreError::new(
+                                ErrorCode::StorageIoError,
+                                format!("failed seeking staging file for offset-0 restart: {err}"),
+                            )
+                        })?;
+                    hasher = Sha256Hasher::new();
+                    received = 0;
+                }
                 if chunk.offset != received {
                     return Err(CoreError::new(
                         ErrorCode::ProtocolMalformedFrame,
@@ -954,6 +1097,7 @@ pub async fn receive_incoming_file(
                         ),
                     ));
                 }
+                received_any_chunk = true;
                 let next_received =
                     received
                         .checked_add(chunk.data.len() as u64)
@@ -1425,6 +1569,73 @@ fn map_connect_io_error(err: std::io::Error) -> CoreError {
         _ => ErrorCode::NetworkUnreachable,
     };
     CoreError::new(code, format!("LAN TCP connect failed: {err}"))
+}
+
+/// Default OmniDrop LAN TCP port used when expanding `#<last-octet>` shorthand
+/// without an explicit `:port`.
+pub const DEFAULT_OMNIDROP_LAN_PORT: u16 = 49200;
+
+/// Expands a `#<last-octet>` (or `#<last-octet>:<port>`) IPv4 shorthand using
+/// the first active non-loopback local IPv4 interface address (`specs/transport.md`, Issue #5).
+///
+/// Returns `Ok(None)` when `raw` does not start with `#`.
+pub fn expand_last_octet_host(raw: &str, default_port: u16) -> CoreResult<Option<(String, u16)>> {
+    let trimmed = raw.trim();
+    let Some(rest) = trimmed.strip_prefix('#') else {
+        return Ok(None);
+    };
+    let (octet_str, port) = match rest.split_once(':') {
+        Some((o, p)) => {
+            let parsed_port = p.trim().parse::<u16>().map_err(|_| {
+                CoreError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("invalid port in shorthand endpoint '{trimmed}'"),
+                )
+            })?;
+            if parsed_port == 0 {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidArgument,
+                    "port must be in 1..=65535",
+                ));
+            }
+            (o.trim(), parsed_port)
+        }
+        None => (rest.trim(), default_port),
+    };
+    let octet = octet_str.parse::<u8>().map_err(|_| {
+        CoreError::new(
+            ErrorCode::InvalidArgument,
+            format!("invalid IPv4 last octet '{octet_str}' in '{trimmed}' (expected 0..=255)"),
+        )
+    })?;
+
+    let prefix = active_local_ipv4_prefix().ok_or_else(|| {
+        CoreError::new(
+            ErrorCode::NetworkUnreachable,
+            "no active local IPv4 interface found to expand #<last-octet> shorthand",
+        )
+    })?;
+    Ok(Some((
+        format!("{}.{}.{}.{}", prefix[0], prefix[1], prefix[2], octet),
+        port,
+    )))
+}
+
+fn active_local_ipv4_prefix() -> Option<[u8; 3]> {
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        // Connect on a UDP socket never transmits packets; it asks the OS routing
+        // table which local interface IPv4 address would be used.
+        if sock.connect("192.0.2.1:80").is_ok() {
+            if let Ok(std::net::SocketAddr::V4(v4)) = sock.local_addr() {
+                let ip = v4.ip();
+                if !ip.is_unspecified() && !ip.is_loopback() && !ip.is_link_local() {
+                    let o = ip.octets();
+                    return Some([o[0], o[1], o[2]]);
+                }
+            }
+        }
+    }
+    Some([127, 0, 0])
 }
 
 fn map_io_error(err: std::io::Error) -> CoreError {

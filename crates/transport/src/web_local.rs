@@ -351,6 +351,20 @@ pub trait WebLocalHandler: Send + Sync {
         item_id: &str,
     ) -> CoreResult<WebGuestDownloadPayload>;
 
+    /// Resolves a multi-file/folder transfer as a streamed ZIP STORE archive
+    /// (`specs/clients/web.md`, Issue #9).
+    async fn download_transfer_zip(
+        &self,
+        _session_token: &str,
+        _guest_auth_token: &str,
+        _transfer_id: &str,
+    ) -> CoreResult<WebGuestZipDownloadPayload> {
+        Err(CoreError::new(
+            ErrorCode::AdapterCapabilityUnsupported,
+            "zip batch download is not implemented by this web_local handler",
+        ))
+    }
+
     /// Cancels an active transfer associated with this browser guest.
     async fn guest_cancel(
         &self,
@@ -852,6 +866,11 @@ enum Route {
         transfer_id: String,
         item_id: String,
     },
+    DownloadTransferZip {
+        session_token: String,
+        transfer_id: String,
+    },
+    OptionsPreflight,
     GuestCancel {
         session_token: String,
         transfer_id: String,
@@ -874,6 +893,9 @@ fn match_route(method: &str, path: &str) -> Result<Route, (u16, CoreError)> {
     }
 
     let refs: Vec<&str> = segs.iter().map(String::as_str).collect();
+    if method == "OPTIONS" {
+        return Ok(Route::OptionsPreflight);
+    }
     match refs.as_slice() {
         ["s", token] if !token.is_empty() => {
             if method == "GET" {
@@ -929,6 +951,15 @@ fn match_route(method: &str, path: &str) -> Result<Route, (u16, CoreError)> {
                 session_token: (*token).to_owned(),
                 transfer_id: (*transfer_id).to_owned(),
                 item_id: (*item_id).to_owned(),
+            })
+        }
+        ["api", "web", "v1", "sessions", token, "download-zip", transfer_id]
+            if !token.is_empty() && !transfer_id.is_empty() =>
+        {
+            require_method(method, "GET")?;
+            Ok(Route::DownloadTransferZip {
+                session_token: (*token).to_owned(),
+                transfer_id: (*transfer_id).to_owned(),
             })
         }
         ["api", "web", "v1", "sessions", token, "cancel", transfer_id]
@@ -1117,6 +1148,17 @@ async fn dispatch_request(
                 }
             }
         }
+        Route::OptionsPreflight => {
+            let header = "HTTP/1.1 204 No Content\r\n\
+                 Access-Control-Allow-Origin: https://omnidrop.dazzlabs.io\r\n\
+                 Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
+                 Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
+                 Access-Control-Allow-Private-Network: true\r\n\
+                 Cache-Control: no-store\r\n\
+                 Connection: close\r\n\r\n";
+            let _ = writer.write_all(header.as_bytes()).await;
+            let _ = writer.flush().await;
+        }
         Route::DownloadItem {
             session_token,
             transfer_id,
@@ -1132,6 +1174,26 @@ async fn dispatch_request(
             {
                 Ok(payload) => {
                     let _ = write_download_response(writer, payload).await;
+                }
+                Err(err) => {
+                    let _ = write_core_error_json(writer, err).await;
+                }
+            }
+        }
+        Route::DownloadTransferZip {
+            session_token,
+            transfer_id,
+        } => {
+            let Some(auth) = req.bearer_token().or_else(|| req.query_param("auth")) else {
+                let _ = write_core_error_json(writer, missing_auth_error()).await;
+                return;
+            };
+            match handler
+                .download_transfer_zip(&session_token, &auth, &transfer_id)
+                .await
+            {
+                Ok(payload) => {
+                    let _ = write_zip_store_download_response(writer, payload).await;
                 }
                 Err(err) => {
                     let _ = write_core_error_json(writer, err).await;
@@ -1687,6 +1749,195 @@ async fn write_download_response(
             writer.flush().await
         }
     }
+}
+
+/// Single file entry inside a [`WebGuestZipDownloadPayload`].
+#[derive(Debug, Clone)]
+pub struct WebGuestZipEntry {
+    pub archive_path: String,
+    pub size_bytes: u64,
+    pub expected_sha256: Option<String>,
+    pub source: WebDownloadSource,
+}
+
+/// Multi-file or folder batch streamed as a single uncompressed ZIP STORE archive.
+#[derive(Debug, Clone)]
+pub struct WebGuestZipDownloadPayload {
+    pub archive_name: String,
+    pub entries: Vec<WebGuestZipEntry>,
+}
+
+async fn write_http_chunk(writer: &mut OwnedWriteHalf, data: &[u8]) -> io::Result<()> {
+    if data.is_empty() {
+        return Ok(());
+    }
+    let prefix = format!("{:x}\r\n", data.len());
+    writer.write_all(prefix.as_bytes()).await?;
+    writer.write_all(data).await?;
+    writer.write_all(b"\r\n").await
+}
+
+fn crc32_update(mut crc: u32, data: &[u8]) -> u32 {
+    crc = !crc;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+async fn write_zip_store_download_response(
+    writer: &mut OwnedWriteHalf,
+    payload: WebGuestZipDownloadPayload,
+) -> io::Result<()> {
+    let disposition = format_content_disposition(&payload.archive_name);
+    let header = format!(
+        "HTTP/1.1 200 OK\r\n\
+         Content-Type: application/zip\r\n\
+         Transfer-Encoding: chunked\r\n\
+         Content-Disposition: {disposition}\r\n\
+         Cache-Control: no-store\r\n\
+         Referrer-Policy: no-referrer\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         Connection: close\r\n\r\n"
+    );
+    writer.write_all(header.as_bytes()).await?;
+
+    struct CentralEntry {
+        name: Vec<u8>,
+        crc32: u32,
+        size: u32,
+        local_header_offset: u32,
+    }
+
+    let mut central: Vec<CentralEntry> = Vec::with_capacity(payload.entries.len());
+    let mut archive_offset: u64 = 0;
+
+    for entry in payload.entries {
+        let name_bytes = entry.archive_path.as_bytes().to_vec();
+        let name_len = u16::try_from(name_bytes.len()).unwrap_or(u16::MAX);
+        let local_offset = u32::try_from(archive_offset).unwrap_or(u32::MAX);
+
+        // Local file header (30 bytes + name): version 2.0, UTF-8 + data descriptor (0x0808), method 0 (STORE).
+        let mut lfh = Vec::with_capacity(30 + name_bytes.len());
+        lfh.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        lfh.extend_from_slice(&20u16.to_le_bytes());
+        lfh.extend_from_slice(&0x0808u16.to_le_bytes());
+        lfh.extend_from_slice(&0u16.to_le_bytes());
+        lfh.extend_from_slice(&0u16.to_le_bytes());
+        lfh.extend_from_slice(&0u16.to_le_bytes());
+        lfh.extend_from_slice(&0u32.to_le_bytes()); // crc32 in data descriptor
+        lfh.extend_from_slice(&0u32.to_le_bytes()); // compressed size in data descriptor
+        lfh.extend_from_slice(&0u32.to_le_bytes()); // uncompressed size in data descriptor
+        lfh.extend_from_slice(&name_len.to_le_bytes());
+        lfh.extend_from_slice(&0u16.to_le_bytes());
+        lfh.extend_from_slice(&name_bytes[..usize::from(name_len)]);
+        write_http_chunk(writer, &lfh).await?;
+        archive_offset += lfh.len() as u64;
+
+        let mut crc: u32 = 0;
+        let mut written: u64 = 0;
+        let mut sha = Sha256Hasher::new();
+
+        match entry.source {
+            WebDownloadSource::InlineBytes(bytes) => {
+                crc = crc32_update(crc, &bytes);
+                sha.update(&bytes);
+                written = bytes.len() as u64;
+                write_http_chunk(writer, &bytes).await?;
+                archive_offset += written;
+            }
+            WebDownloadSource::FilePath(path) => {
+                let mut file = File::open(&path).await?;
+                let mut buf = vec![0u8; STREAM_CHUNK_BYTES];
+                loop {
+                    let n = file.read(&mut buf).await?;
+                    if n == 0 {
+                        break;
+                    }
+                    let slice = &buf[..n];
+                    crc = crc32_update(crc, slice);
+                    sha.update(slice);
+                    written += n as u64;
+                    write_http_chunk(writer, slice).await?;
+                    archive_offset += n as u64;
+                }
+            }
+        }
+
+        if let Some(ref expected) = entry.expected_sha256 {
+            let actual = sha.finalize_hex();
+            if !actual.eq_ignore_ascii_case(expected) {
+                // Abort stream immediately without writing central directory/EOCD so
+                // no corrupt archive is delivered (`specs/clients/web.md`, Issue #9).
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "INTEGRITY_HASH_MISMATCH while streaming zip entry",
+                ));
+            }
+        }
+
+        let size_u32 = u32::try_from(written).unwrap_or(u32::MAX);
+        // 16-byte Data Descriptor (PK\x07\x08 + crc32 + comp_size + uncomp_size)
+        let mut dd = Vec::with_capacity(16);
+        dd.extend_from_slice(&0x0807_4b50u32.to_le_bytes());
+        dd.extend_from_slice(&crc.to_le_bytes());
+        dd.extend_from_slice(&size_u32.to_le_bytes());
+        dd.extend_from_slice(&size_u32.to_le_bytes());
+        write_http_chunk(writer, &dd).await?;
+        archive_offset += dd.len() as u64;
+
+        central.push(CentralEntry {
+            name: name_bytes[..usize::from(name_len)].to_vec(),
+            crc32: crc,
+            size: size_u32,
+            local_header_offset: local_offset,
+        });
+    }
+
+    let cd_offset = u32::try_from(archive_offset).unwrap_or(u32::MAX);
+    let mut cd_bytes = Vec::new();
+    for entry in &central {
+        let name_len = u16::try_from(entry.name.len()).unwrap_or(u16::MAX);
+        cd_bytes.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        cd_bytes.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        cd_bytes.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        cd_bytes.extend_from_slice(&0x0808u16.to_le_bytes()); // UTF-8 + data descriptor
+        cd_bytes.extend_from_slice(&0u16.to_le_bytes()); // method STORE
+        cd_bytes.extend_from_slice(&0u16.to_le_bytes());
+        cd_bytes.extend_from_slice(&0u16.to_le_bytes());
+        cd_bytes.extend_from_slice(&entry.crc32.to_le_bytes());
+        cd_bytes.extend_from_slice(&entry.size.to_le_bytes());
+        cd_bytes.extend_from_slice(&entry.size.to_le_bytes());
+        cd_bytes.extend_from_slice(&name_len.to_le_bytes());
+        cd_bytes.extend_from_slice(&0u16.to_le_bytes());
+        cd_bytes.extend_from_slice(&0u16.to_le_bytes());
+        cd_bytes.extend_from_slice(&0u16.to_le_bytes());
+        cd_bytes.extend_from_slice(&0u16.to_le_bytes());
+        cd_bytes.extend_from_slice(&0u32.to_le_bytes());
+        cd_bytes.extend_from_slice(&entry.local_header_offset.to_le_bytes());
+        cd_bytes.extend_from_slice(&entry.name);
+    }
+
+    let cd_size = u32::try_from(cd_bytes.len()).unwrap_or(u32::MAX);
+    let entry_count = u16::try_from(central.len()).unwrap_or(u16::MAX);
+    let mut eocd = Vec::with_capacity(22);
+    eocd.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    eocd.extend_from_slice(&0u16.to_le_bytes());
+    eocd.extend_from_slice(&0u16.to_le_bytes());
+    eocd.extend_from_slice(&entry_count.to_le_bytes());
+    eocd.extend_from_slice(&entry_count.to_le_bytes());
+    eocd.extend_from_slice(&cd_size.to_le_bytes());
+    eocd.extend_from_slice(&cd_offset.to_le_bytes());
+    eocd.extend_from_slice(&0u16.to_le_bytes());
+
+    write_http_chunk(writer, &cd_bytes).await?;
+    write_http_chunk(writer, &eocd).await?;
+    writer.write_all(b"0\r\n\r\n").await?;
+    writer.flush().await
 }
 
 async fn stream_sse_events(
@@ -2660,6 +2911,22 @@ const EMBEDDED_WEB_GUEST_HTML: &str = r##"<!doctype html>
             card.appendChild(row);
           });
 
+          if (tr.direction === "outgoing") {
+            var fileCount = (tr.items || []).filter(function (it) { return it.kind === "file"; }).length;
+            if (fileCount >= 2) {
+              var zipWrap = document.createElement("div");
+              zipWrap.className = "row-end";
+              zipWrap.style.marginTop = "8px";
+              var zipBtn = document.createElement("button");
+              zipBtn.type = "button";
+              zipBtn.className = "btn btn-primary";
+              zipBtn.textContent = "Download all (.zip)";
+              zipBtn.onclick = function () { downloadTransferZip(tr.transfer_id); };
+              zipWrap.appendChild(zipBtn);
+              card.appendChild(zipWrap);
+            }
+          }
+
           if (tr.state === "offering" || tr.state === "waiting_acceptance" || tr.state === "transferring" || tr.state === "verifying") {
             var cancelWrap = document.createElement("div");
             cancelWrap.className = "row-end";
@@ -2831,6 +3098,24 @@ const EMBEDDED_WEB_GUEST_HTML: &str = r##"<!doctype html>
           setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
         } catch (err) {
           showBanner(err.message || "Download failed.");
+        }
+      }
+
+      async function downloadTransferZip(transferId) {
+        showBanner("");
+        try {
+          var res = await apiFetch("/download-zip/" + encodeURIComponent(transferId));
+          var blob = await res.blob();
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement("a");
+          a.href = url;
+          a.download = "omnidrop-" + transferId.slice(0, 8) + ".zip";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+        } catch (err) {
+          showBanner(err.message || "ZIP download failed.");
         }
       }
 

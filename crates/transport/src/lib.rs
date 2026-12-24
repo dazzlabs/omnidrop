@@ -21,10 +21,12 @@ pub use ipc::{
 };
 pub use ipc_local::{probe_local_ipc, LocalIpcTransportClient, LocalIpcTransportServer};
 pub use lan::{
-    connect_lan_peer, probe_lan_peer, receive_incoming_bytes, receive_incoming_file,
-    stream_outgoing_bytes, stream_outgoing_file, EncryptedPeerReader, EncryptedPeerStream,
-    EncryptedPeerWriter, LocalLanPeerInfo, OmniDropLanServer, PeerIdentityInfo,
-    TransferProgressTick, DEFAULT_LAN_HANDSHAKE_TIMEOUT,
+    connect_lan_peer, expand_last_octet_host, probe_lan_peer, receive_incoming_bytes,
+    receive_incoming_file, receive_incoming_file_with_resume, stream_outgoing_bytes,
+    stream_outgoing_file, stream_outgoing_file_from_offset, EncryptedPeerReader,
+    EncryptedPeerStream, EncryptedPeerWriter, LocalLanPeerInfo, OmniDropLanServer,
+    PeerIdentityInfo, TransferProgressTick, DEFAULT_LAN_HANDSHAKE_TIMEOUT,
+    DEFAULT_OMNIDROP_LAN_PORT,
 };
 pub use mdns::{DiscoveredLanPeer, LanAdvertiseInfo, MdnsDiscoveryEvent, MdnsLanDiscovery};
 pub use web::{
@@ -35,7 +37,8 @@ pub use web_local::{
     map_core_error_to_http_status, render_web_guest_html, WebDownloadSource,
     WebGuestDownloadPayload, WebGuestEvent, WebGuestJoinRequest, WebGuestJoinResponse,
     WebGuestOfferItem, WebGuestOfferRequest, WebGuestSessionMeta, WebGuestTransferItemView,
-    WebGuestTransferSummary, WebLocalHandler, WebLocalServer, WebUploadBody,
+    WebGuestTransferSummary, WebGuestZipDownloadPayload, WebGuestZipEntry, WebLocalHandler,
+    WebLocalServer, WebUploadBody,
 };
 
 #[cfg(test)]

@@ -1012,6 +1012,7 @@ impl QuickShareServerHandler for EngineQuickShareHandler {
                         final_path: None,
                         conflict_resolution: None,
                         is_clipboard_snapshot: false,
+                        thumbnail: None,
                     });
                 }
                 ItemKind::Text | ItemKind::Link => {
@@ -1039,6 +1040,7 @@ impl QuickShareServerHandler for EngineQuickShareHandler {
                         final_path: None,
                         conflict_resolution: None,
                         is_clipboard_snapshot: false,
+                        thumbnail: None,
                     });
                 }
                 ItemKind::Directory => {
@@ -1168,6 +1170,7 @@ impl QuickShareServerHandler for EngineQuickShareHandler {
             Ok(IncomingOfferDecision::Accept {
                 receive_directory,
                 conflict_policy,
+                ..
             }) => {
                 // Ensure receive directory exists and is writable before streaming payloads.
                 let staging_check = StagingPaths::new(&receive_directory)

@@ -12,24 +12,25 @@ use std::time::{Duration, Instant};
 
 use omnidrop_adapters::{deduplicate_devices, CorrelationSignal, DiscoveredEndpoint};
 use omnidrop_core::{
-    can_auto_accept_incoming, sanitize_relative_path, validate_outgoing_route, ChannelKind,
-    ConflictPolicy, ConflictResolution, CoreError, CoreResult, Device, DeviceEndpoint, ErrorCode,
-    ItemKind, LocalIdentity, ProtocolKind, TimestampMs, Transfer, TransferDirection, TransferItem,
-    TransferState, TrustLevel, TrustRecord,
+    can_auto_accept_incoming, sanitize_batch_thumbnails, sanitize_relative_path,
+    validate_outgoing_route, ChannelKind, ConflictPolicy, ConflictResolution, CoreError,
+    CoreResult, Device, DeviceEndpoint, ErrorCode, ItemKind, LocalIdentity, ProtocolKind,
+    TimestampMs, Transfer, TransferDirection, TransferItem, TransferState, TrustLevel, TrustRecord,
 };
 use omnidrop_protocol::{
     compute_key_fingerprint, decode_json_payload, decode_public_key_b64, decode_qr_payload,
     encode_qr_payload, generate_short_pairing_code, EventKind, HandshakePurpose,
     OfferAcceptPayload, OfferPayload, OfferRejectPayload, PairConfirmPayload, PairingInvitation,
-    TransferFinishAckPayload, TransferFinishPayload, WireErrorPayload, WireFrameKind,
-    WireOfferItem,
+    Sha256Hasher, TransferFinishAckPayload, TransferFinishPayload, WireErrorPayload, WireFrameKind,
+    WireItemResumeState, WireOfferItem,
 };
-use omnidrop_storage::{StagingPaths, StateStore};
+use omnidrop_storage::{StagingPaths, StateStore, DEFAULT_RESUME_TTL_MS};
 use omnidrop_transport::{
-    connect_lan_peer, probe_lan_peer, receive_incoming_bytes, receive_incoming_file,
-    stream_outgoing_bytes, stream_outgoing_file, DiscoveredLanPeer, EncryptedPeerReader,
-    EncryptedPeerStream, EncryptedPeerWriter, LanAdvertiseInfo, LocalLanPeerInfo,
-    MdnsDiscoveryEvent, PeerIdentityInfo, TransferProgressTick, DEFAULT_LAN_HANDSHAKE_TIMEOUT,
+    connect_lan_peer, expand_last_octet_host, probe_lan_peer, receive_incoming_bytes,
+    receive_incoming_file_with_resume, stream_outgoing_bytes, stream_outgoing_file_from_offset,
+    DiscoveredLanPeer, EncryptedPeerReader, EncryptedPeerStream, EncryptedPeerWriter,
+    LanAdvertiseInfo, LocalLanPeerInfo, MdnsDiscoveryEvent, PeerIdentityInfo, TransferProgressTick,
+    DEFAULT_LAN_HANDSHAKE_TIMEOUT, DEFAULT_OMNIDROP_LAN_PORT,
 };
 use rand::rngs::OsRng;
 use rand::RngCore;
@@ -99,10 +100,32 @@ pub(crate) enum IncomingOfferDecision {
     Accept {
         receive_directory: String,
         conflict_policy: ConflictPolicy,
+        accepted_item_ids: Option<Vec<String>>,
     },
     Reject {
         reason_code: ErrorCode,
     },
+}
+
+/// Volatile short-TTL resume metadata tracked by a sender for an `omnidrop` transfer.
+#[derive(Debug, Clone)]
+pub(crate) struct SenderResumeEntry {
+    pub(crate) resume_token: String,
+    pub(crate) peer_device_id: String,
+    pub(crate) channel: ChannelKind,
+    pub(crate) expires_at: TimestampMs,
+}
+
+/// Volatile short-TTL partial staging metadata tracked by a receiver for an
+/// interrupted `omnidrop` transfer.
+#[derive(Debug, Clone)]
+pub(crate) struct ReceiverResumeEntry {
+    pub(crate) staging_transfer_id: String,
+    pub(crate) peer_device_id: String,
+    pub(crate) channel: ChannelKind,
+    pub(crate) receive_directory: String,
+    pub(crate) expires_at: TimestampMs,
+    pub(crate) item_ids: HashSet<String>,
 }
 
 /// Handle stored in [`EngineMutableState::pending_incoming_offers`] for an
@@ -705,7 +728,123 @@ pub(crate) async fn probe_endpoint(
     // and returns `TRUST_KEY_MISMATCH` (`specs/protocol.md` §2.3 & §5.4).
     check_peer_key_pinning(core, &peer, trust.as_ref(), ChannelKind::LanDirect).await?;
 
+    // Persist recently reachable LAN endpoint on trusted `omnidrop` peers (`specs/transport.md`, Issue #5).
+    if let Some(mut rec) = trust {
+        if rec.trust_level == TrustLevel::Trusted && !key_mismatch {
+            rec.record_lan_endpoint(addr.to_string());
+            rec.updated_at = now;
+            let _ = core
+                .store
+                .upsert_trust_record(ProtocolKind::Omnidrop, &rec)
+                .await;
+        }
+    }
+
     Ok(device)
+}
+
+/// Concurrently probes recently reachable LAN endpoints (`last_lan_endpoints`)
+/// of trusted `omnidrop` peers missing from current online discovery results
+/// (e.g. on networks that block mDNS multicast, Issue #5).
+pub(crate) async fn probe_missing_trusted_peers(core: &EngineCore) {
+    let trust_records = match core
+        .store
+        .list_trust_records(Some(TrustLevel::Trusted))
+        .await
+    {
+        Ok(list) => list,
+        Err(_) => return,
+    };
+
+    let (local_info, online_ids) = {
+        let state = core.state.lock().await;
+        if state.shutting_down {
+            return;
+        }
+        let ids: HashSet<String> = state.devices.keys().cloned().collect();
+        (local_lan_peer_info(&state.identity), ids)
+    };
+
+    let candidates: Vec<(TrustRecord, Vec<String>)> = trust_records
+        .into_iter()
+        .filter(|rec| !online_ids.contains(&rec.device_id) && !rec.last_lan_endpoints.is_empty())
+        .map(|rec| {
+            let eps = rec.last_lan_endpoints.clone();
+            (rec, eps)
+        })
+        .collect();
+
+    if candidates.is_empty() {
+        return;
+    }
+
+    let probe_timeout = Duration::from_millis(1500);
+    let mut handles = Vec::new();
+    for (rec, endpoints) in candidates {
+        let local_info = local_info.clone();
+        let keypair = Arc::clone(&core.keypair);
+        handles.push(tokio::spawn(async move {
+            for ep in endpoints {
+                if let Ok(addr) = ep.parse::<SocketAddr>() {
+                    if let Ok(peer) =
+                        probe_lan_peer(addr, local_info.clone(), &keypair, probe_timeout).await
+                    {
+                        if peer.device_id == rec.device_id {
+                            return Some((rec, addr, peer));
+                        }
+                    }
+                }
+            }
+            None
+        }));
+    }
+
+    for handle in handles {
+        let Ok(Some((mut rec, addr, peer))) = handle.await else {
+            continue;
+        };
+        let (trust_level, key_mismatch) = evaluate_trust_status(
+            Some(&rec),
+            Some(&peer.identity_public_key),
+            Some(&peer.key_fingerprint),
+        );
+        let now = current_timestamp_ms();
+        {
+            let mut state = core.state.lock().await;
+            let obs = DiscoveredEndpoint {
+                display_name: peer.display_name.clone(),
+                device_kind: peer.device_kind,
+                endpoint: DeviceEndpoint {
+                    protocol: ProtocolKind::Omnidrop,
+                    protocol_peer_id: peer.device_id.clone(),
+                    available_channels: vec![ChannelKind::LanDirect],
+                    address_hint: Some(addr.to_string()),
+                    verification_hint: Some(peer.key_fingerprint.clone()),
+                    last_seen_at: now,
+                },
+                correlation: Some(CorrelationSignal::LocalUnicastIp(addr.ip().to_string())),
+                public_key: Some(peer.identity_public_key.clone()),
+                key_fingerprint: Some(peer.key_fingerprint.clone()),
+                trust_level,
+                key_mismatch,
+            };
+            state
+                .discovered_observations
+                .insert((ProtocolKind::Omnidrop, peer.device_id.clone()), obs);
+            recompute_devices_and_emit(&mut state, now, "goodbye");
+        }
+        if check_peer_key_pinning(core, &peer, Some(&rec), ChannelKind::LanDirect)
+            .await
+            .is_ok()
+        {
+            rec.record_lan_endpoint(addr.to_string());
+            rec.updated_at = now;
+            let _ = core
+                .store
+                .upsert_trust_record(ProtocolKind::Omnidrop, &rec)
+                .await;
+        }
+    }
 }
 
 pub(crate) async fn resolve_probe_socket_addr(
@@ -713,6 +852,51 @@ pub(crate) async fn resolve_probe_socket_addr(
     host: Option<String>,
     port: Option<u16>,
 ) -> CoreResult<(SocketAddr, String)> {
+    // Expand `#<last-octet>` (or `#<last-octet>:<port>`) IPv4 shorthand (`specs/transport.md`, Issue #5).
+    if let Some(ep) = endpoint
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.starts_with('#'))
+    {
+        if let Some((expanded_host, expanded_port)) =
+            expand_last_octet_host(ep, port.unwrap_or(DEFAULT_OMNIDROP_LAN_PORT))?
+        {
+            let sa: SocketAddr =
+                format!("{expanded_host}:{expanded_port}")
+                    .parse()
+                    .map_err(|err| {
+                        CoreError::new(
+                            ErrorCode::InvalidArgument,
+                            format!(
+                            "invalid expanded endpoint '{expanded_host}:{expanded_port}': {err}"
+                        ),
+                        )
+                    })?;
+            return Ok((sa, sa.to_string()));
+        }
+    }
+    if let Some(h) = host
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.starts_with('#'))
+    {
+        if let Some((expanded_host, expanded_port)) =
+            expand_last_octet_host(h, port.unwrap_or(DEFAULT_OMNIDROP_LAN_PORT))?
+        {
+            let sa: SocketAddr =
+                format!("{expanded_host}:{expanded_port}")
+                    .parse()
+                    .map_err(|err| {
+                        CoreError::new(
+                            ErrorCode::InvalidArgument,
+                            format!(
+                            "invalid expanded endpoint '{expanded_host}:{expanded_port}': {err}"
+                        ),
+                        )
+                    })?;
+            return Ok((sa, sa.to_string()));
+        }
+    }
     let raw_target = match (endpoint, host, port) {
         (Some(ep), _, _) if !ep.trim().is_empty() => ep.trim().to_string(),
         (_, Some(h), Some(p)) => {
@@ -1451,6 +1635,7 @@ async fn try_finalize_pairing(
         created_at,
         updated_at: now,
         last_verified_at: Some(now),
+        last_lan_endpoints: existing.map(|r| r.last_lan_endpoints).unwrap_or_default(),
     };
 
     core.store
@@ -1613,6 +1798,7 @@ pub(crate) fn expand_and_validate_outgoing_items(
                     final_path: None,
                     conflict_resolution: None,
                     is_clipboard_snapshot: false,
+                    thumbnail: None,
                 });
                 walk_directory_recursive(transfer_id, root_path, &base_rel, &mut expanded)?;
             }
@@ -1747,6 +1933,7 @@ fn walk_directory_recursive(
                 final_path: None,
                 conflict_resolution: None,
                 is_clipboard_snapshot: false,
+                thumbnail: None,
             });
             walk_directory_recursive(transfer_id, &entry_path, &child_rel, out)?;
         } else if meta.is_file() {
@@ -1765,6 +1952,7 @@ fn walk_directory_recursive(
                 final_path: None,
                 conflict_resolution: None,
                 is_clipboard_snapshot: false,
+                thumbnail: None,
             });
         } else {
             return Err(CoreError::new(
@@ -1791,6 +1979,33 @@ fn walk_directory_recursive(
 pub(crate) async fn start_outgoing_lan_transfer(
     core: &Arc<EngineCore>,
     client_session_id: &str,
+    transfer: Transfer,
+    raw_items: Vec<TransferItem>,
+    peer_device_id: &str,
+    explicit_protocol: Option<ProtocolKind>,
+    preferred_channel: Option<ChannelKind>,
+    verification_pin: Option<String>,
+    detach_on_disconnect: bool,
+) -> CoreResult<(Transfer, Vec<TransferItem>)> {
+    start_outgoing_lan_transfer_with_resume(
+        core,
+        client_session_id,
+        transfer,
+        raw_items,
+        peer_device_id,
+        explicit_protocol,
+        preferred_channel,
+        verification_pin,
+        detach_on_disconnect,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn start_outgoing_lan_transfer_with_resume(
+    core: &Arc<EngineCore>,
+    client_session_id: &str,
     mut transfer: Transfer,
     raw_items: Vec<TransferItem>,
     peer_device_id: &str,
@@ -1798,6 +2013,7 @@ pub(crate) async fn start_outgoing_lan_transfer(
     preferred_channel: Option<ChannelKind>,
     verification_pin: Option<String>,
     detach_on_disconnect: bool,
+    resume_token: Option<String>,
 ) -> CoreResult<(Transfer, Vec<TransferItem>)> {
     // 1. Resolve target device, protocol, adapter route, and LAN address hint.
     let (device, protocol, adapter_state, allow_relay, offer_timeout_secs, local_info) = {
@@ -2040,6 +2256,7 @@ pub(crate) async fn start_outgoing_lan_transfer(
         stream,
         cancel_rx,
         offer_timeout,
+        resume_token,
     ));
 
     Ok((returned_transfer, returned_items))
@@ -2052,12 +2269,18 @@ async fn run_outgoing_lan_transfer(
     mut stream: EncryptedPeerStream,
     mut cancel_rx: watch::Receiver<bool>,
     offer_timeout: Duration,
+    outbound_resume_token: Option<String>,
 ) {
     let transfer_id = transfer.transfer_id.clone();
 
+    let mut sanitized_thumbs: Vec<Option<omnidrop_core::ItemThumbnail>> =
+        items.iter().map(|it| it.thumbnail.clone()).collect();
+    sanitize_batch_thumbnails(sanitized_thumbs.iter_mut());
+
     let wire_items: Vec<WireOfferItem> = items
         .iter()
-        .map(|it| WireOfferItem {
+        .zip(sanitized_thumbs.into_iter())
+        .map(|(it, thumb)| WireOfferItem {
             item_id: it.item_id.clone(),
             kind: it.kind,
             name: it.name.clone(),
@@ -2067,6 +2290,7 @@ async fn run_outgoing_lan_transfer(
             // Stream text/link payloads after acceptance; never expose source_path.
             inline_text: None,
             sha256: it.sha256.clone(),
+            thumbnail: thumb,
         })
         .collect();
 
@@ -2075,6 +2299,7 @@ async fn run_outgoing_lan_transfer(
         items: wire_items,
         total_bytes: transfer.total_bytes,
         is_clipboard_snapshot: items.iter().any(|it| it.is_clipboard_snapshot),
+        resume_token: outbound_resume_token,
     };
 
     if let Err(err) = stream.send_json(WireFrameKind::Offer, &offer).await {
@@ -2095,7 +2320,7 @@ async fn run_outgoing_lan_transfer(
         res = tokio::time::timeout(offer_timeout, stream.recv_frame()) => res,
     };
 
-    match decision {
+    let (accepted_item_set, resume_map) = match decision {
         Err(_) => {
             let _ = stream
                 .send_cancel(&transfer_id, ErrorCode::TimeoutOfferExpired)
@@ -2111,7 +2336,34 @@ async fn run_outgoing_lan_transfer(
         }
         Ok(Ok((WireFrameKind::OfferAccept, payload))) => {
             match decode_json_payload::<OfferAcceptPayload>(&payload) {
-                Ok(acc) if acc.transfer_id == transfer_id => {}
+                Ok(acc) if acc.transfer_id == transfer_id => {
+                    if let Some(tok) = acc.resume_token {
+                        if let Some(peer_id) = transfer.peer_device_id.clone() {
+                            let now = current_timestamp_ms();
+                            let mut state = core.state.lock().await;
+                            state
+                                .sender_resume_entries
+                                .retain(|_, e| e.expires_at > now);
+                            state.sender_resume_entries.insert(
+                                transfer_id.clone(),
+                                SenderResumeEntry {
+                                    resume_token: tok,
+                                    peer_device_id: peer_id,
+                                    channel: transfer.channel.unwrap_or(ChannelKind::LanDirect),
+                                    expires_at: now.saturating_add(DEFAULT_RESUME_TTL_MS),
+                                },
+                            );
+                        }
+                    }
+                    let accepted_set: Option<HashSet<String>> =
+                        acc.accepted_item_ids.map(|ids| ids.into_iter().collect());
+                    let resume_by_id: HashMap<String, WireItemResumeState> = acc
+                        .resume_items
+                        .into_iter()
+                        .map(|r| (r.item_id.clone(), r))
+                        .collect();
+                    (accepted_set, resume_by_id)
+                }
                 _ => {
                     finalize_transfer_failure(
                         &core,
@@ -2185,7 +2437,7 @@ async fn run_outgoing_lan_transfer(
             .await;
             return;
         }
-    }
+    };
 
     // Transition Offering -> Transferring.
     if !transition_and_persist(
@@ -2209,6 +2461,16 @@ async fn run_outgoing_lan_transfer(
     let mut completed_items: u32 = 0;
 
     for item in &mut items {
+        if let Some(ref allowed) = accepted_item_set {
+            if !allowed.contains(&item.item_id) {
+                item.conflict_resolution = Some(ConflictResolution::Skipped);
+                item.transferred_bytes = 0;
+                completed_items = completed_items.saturating_add(1);
+                let _ = core.store.upsert_transfer_item(item).await;
+                continue;
+            }
+        }
+
         let mut on_progress = |tick: TransferProgressTick| {
             let _ = progress_tx.send(ProgressSignal {
                 tick,
@@ -2220,11 +2482,17 @@ async fn run_outgoing_lan_transfer(
         let item_res = match item.kind {
             ItemKind::File => match src_path_result(item.source_path.as_deref()) {
                 Ok(path) => {
-                    stream_outgoing_file(
+                    let (resume_offset, expected_prefix) = resume_map
+                        .get(&item.item_id)
+                        .map(|r| (r.verified_offset, Some(r.prefix_sha256.as_str())))
+                        .unwrap_or((0, None));
+                    stream_outgoing_file_from_offset(
                         &mut stream,
                         &transfer_id,
                         &item.item_id,
                         path,
+                        resume_offset,
+                        expected_prefix,
                         transfer.total_bytes,
                         base_transferred,
                         &mut cancel_rx,
@@ -2585,13 +2853,15 @@ async fn handle_incoming_transfer_stream(core: Arc<EngineCore>, mut stream: Encr
             final_path: None,
             conflict_resolution: None,
             is_clipboard_snapshot: offer.is_clipboard_snapshot,
+            thumbnail: wi.thumbnail.clone(),
         })
         .collect();
+    sanitize_batch_thumbnails(items.iter_mut().map(|it| &mut it.thumbnail));
 
     let peer_device = build_transient_peer_device(&peer, trust_level, key_mismatch, now);
     let (cancel_tx, mut cancel_rx) = watch::channel(false);
 
-    let (mut transfer, receive_dir, conflict_policy) = if auto_accept {
+    let (mut transfer, receive_dir, conflict_policy, accepted_item_ids) = if auto_accept {
         // Verify default receive_directory is writable before accepting.
         if let Err(err) = ensure_dir_writable(Path::new(&settings.receive_directory)) {
             let _ = stream
@@ -2680,6 +2950,7 @@ async fn handle_incoming_transfer_stream(core: Arc<EngineCore>, mut stream: Encr
             transfer,
             settings.receive_directory.clone(),
             settings.conflict_policy,
+            None,
         )
     } else {
         // Manual acceptance flow: persist in `waiting_acceptance` and await decision.
@@ -2810,12 +3081,18 @@ async fn handle_incoming_transfer_stream(core: Arc<EngineCore>, mut stream: Encr
             Ok(IncomingOfferDecision::Accept {
                 receive_directory,
                 conflict_policy,
+                accepted_item_ids,
             }) => {
                 // Reload transfer updated by `accept_incoming_transfer`.
                 if let Ok(Some(updated)) = core.store.get_transfer(&transfer.transfer_id).await {
                     transfer = updated;
                 }
-                (transfer, receive_directory, conflict_policy)
+                (
+                    transfer,
+                    receive_directory,
+                    conflict_policy,
+                    accepted_item_ids,
+                )
             }
             Ok(IncomingOfferDecision::Reject { reason_code }) => {
                 let _ = stream
@@ -2843,21 +3120,9 @@ async fn handle_incoming_transfer_stream(core: Arc<EngineCore>, mut stream: Encr
         }
     };
 
-    // 6. Send OfferAccept and run the staging + atomic commit receive pipeline!
+    // 6. Send OfferAccept (with optional accepted_item_ids & short-TTL resume state)
+    //    and run the staging + atomic commit receive pipeline!
     let transfer_id = transfer.transfer_id.clone();
-    if let Err(err) = stream
-        .send_json(
-            WireFrameKind::OfferAccept,
-            &OfferAcceptPayload {
-                transfer_id: transfer_id.clone(),
-            },
-        )
-        .await
-    {
-        finalize_transfer_failure(&core, &mut transfer, err.code, Some(err.message)).await;
-        let _ = stream.shutdown().await;
-        return;
-    }
 
     let staging = match StagingPaths::new(&receive_dir) {
         Ok(s) => s,
@@ -2869,13 +3134,112 @@ async fn handle_incoming_transfer_stream(core: Arc<EngineCore>, mut stream: Encr
         }
     };
 
+    // Opportunistically prune expired receiver resume entries and clean up their staging dirs.
+    let prior_resume = {
+        let now_ms = current_timestamp_ms();
+        let mut state = core.state.lock().await;
+        let expired: Vec<ReceiverResumeEntry> = state
+            .receiver_resume_entries
+            .values()
+            .filter(|e| e.expires_at <= now_ms)
+            .cloned()
+            .collect();
+        state
+            .receiver_resume_entries
+            .retain(|_, e| e.expires_at > now_ms);
+        for exp in expired {
+            if let Ok(sp) = StagingPaths::new(&exp.receive_directory) {
+                let _ = sp.cleanup_transfer_staging(&exp.staging_transfer_id);
+            }
+        }
+        offer.resume_token.as_deref().and_then(|tok| {
+            let matches = state.receiver_resume_entries.get(tok).is_some_and(|e| {
+                e.peer_device_id == peer.device_id
+                    && e.channel == ChannelKind::LanDirect
+                    && e.receive_directory == receive_dir
+                    && e.expires_at > now_ms
+            });
+            if matches {
+                state.receiver_resume_entries.remove(tok)
+            } else {
+                None
+            }
+        })
+    };
+
+    // Build verified resume offsets for any retained partial `.part` files matching this offer.
+    let mut resume_items_wire: Vec<WireItemResumeState> = Vec::new();
+    let mut resume_staging_tid: Option<String> = None;
+    let mut resume_item_state: HashMap<String, (u64, Sha256Hasher)> = HashMap::new();
+    if let Some(ref entry) = prior_resume {
+        resume_staging_tid = Some(entry.staging_transfer_id.clone());
+        for item in &items {
+            if item.kind != ItemKind::File || !entry.item_ids.contains(&item.item_id) {
+                continue;
+            }
+            if let Ok((part_path, _file, len)) =
+                staging.open_part_file_for_resume(&entry.staging_transfer_id, &item.item_id)
+            {
+                if len > 0 && len < item.size_bytes {
+                    if let Ok((prefix_hex, hasher)) = compute_file_prefix_sha256(&part_path, len) {
+                        resume_items_wire.push(WireItemResumeState {
+                            item_id: item.item_id.clone(),
+                            verified_offset: len,
+                            prefix_sha256: prefix_hex,
+                        });
+                        resume_item_state.insert(item.item_id.clone(), (len, hasher));
+                    }
+                }
+            }
+        }
+    }
+
+    let active_staging_tid = resume_staging_tid
+        .clone()
+        .unwrap_or_else(|| transfer_id.clone());
+    let mut token_bytes = [0u8; 16];
+    OsRng.fill_bytes(&mut token_bytes);
+    let issued_resume_token = hex::encode(token_bytes);
+
+    if let Err(err) = stream
+        .send_json(
+            WireFrameKind::OfferAccept,
+            &OfferAcceptPayload {
+                transfer_id: transfer_id.clone(),
+                accepted_item_ids: accepted_item_ids.clone(),
+                resume_token: Some(issued_resume_token.clone()),
+                resume_items: resume_items_wire,
+            },
+        )
+        .await
+    {
+        let _ = staging.cleanup_transfer_staging(&active_staging_tid);
+        finalize_transfer_failure(&core, &mut transfer, err.code, Some(err.message)).await;
+        let _ = stream.shutdown().await;
+        return;
+    }
+
+    let accepted_set: Option<HashSet<String>> =
+        accepted_item_ids.map(|ids| ids.into_iter().collect());
+
     let total_items = items.len() as u32;
     let (progress_tx, progress_handle) =
         spawn_progress_emitter(Arc::clone(&core), transfer_id.clone(), total_items);
     let mut base_transferred: u64 = 0;
     let mut completed_items: u32 = 0;
+    let mut staged_item_ids: HashSet<String> = HashSet::new();
 
     for item in &mut items {
+        if let Some(ref allowed) = accepted_set {
+            if !allowed.contains(&item.item_id) {
+                item.conflict_resolution = Some(ConflictResolution::Skipped);
+                item.transferred_bytes = 0;
+                completed_items = completed_items.saturating_add(1);
+                let _ = core.store.upsert_transfer_item(item).await;
+                continue;
+            }
+        }
+
         let mut on_progress = |tick: TransferProgressTick| {
             let _ = progress_tx.send(ProgressSignal {
                 tick,
@@ -2916,16 +3280,39 @@ async fn handle_incoming_transfer_stream(core: Arc<EngineCore>, mut stream: Encr
                 match rel_res {
                     Err(err) => Err(err),
                     Ok(sanitized_rel) => {
-                        match staging.prepare_part_file_handle(&transfer_id, &item.item_id) {
+                        let open_res = if let Some((initial_offset, initial_hasher)) =
+                            resume_item_state.remove(&item.item_id)
+                        {
+                            staging
+                                .open_part_file_for_resume(&active_staging_tid, &item.item_id)
+                                .map(|(p, f, _)| (p, f, initial_offset, Some(initial_hasher)))
+                                .or_else(|_| {
+                                    staging
+                                        .prepare_part_file_handle(
+                                            &active_staging_tid,
+                                            &item.item_id,
+                                        )
+                                        .map(|(p, f)| (p, f, 0, None))
+                                })
+                        } else {
+                            staging
+                                .prepare_part_file_handle(&active_staging_tid, &item.item_id)
+                                .map(|(p, f)| (p, f, 0, None))
+                        };
+
+                        match open_res {
                             Err(err) => Err(err),
-                            Ok((part_path, std_file)) => {
+                            Ok((part_path, std_file, initial_offset, initial_hasher)) => {
+                                staged_item_ids.insert(item.item_id.clone());
                                 let mut tokio_file = TokioFile::from_std(std_file);
-                                let recv_res = receive_incoming_file(
+                                let recv_res = receive_incoming_file_with_resume(
                                     &mut stream,
                                     &transfer_id,
                                     &item.item_id,
                                     item.size_bytes,
                                     &mut tokio_file,
+                                    initial_offset,
+                                    initial_hasher,
                                     transfer.total_bytes,
                                     base_transferred,
                                     &mut cancel_rx,
@@ -3014,7 +3401,29 @@ async fn handle_incoming_transfer_stream(core: Arc<EngineCore>, mut stream: Encr
         if let Err(err) = step_res {
             drop(progress_tx);
             let _ = progress_handle.await;
-            let _ = staging.cleanup_transfer_staging(&transfer_id);
+            let retain_for_resume = matches!(
+                err.code,
+                ErrorCode::ConnectionReset
+                    | ErrorCode::NetworkUnreachable
+                    | ErrorCode::TimeoutTransferIdle
+            ) && !staged_item_ids.is_empty();
+            if retain_for_resume {
+                let now_ms = current_timestamp_ms();
+                let mut state = core.state.lock().await;
+                state.receiver_resume_entries.insert(
+                    issued_resume_token.clone(),
+                    ReceiverResumeEntry {
+                        staging_transfer_id: active_staging_tid.clone(),
+                        peer_device_id: peer.device_id.clone(),
+                        channel: ChannelKind::LanDirect,
+                        receive_directory: receive_dir.clone(),
+                        expires_at: now_ms.saturating_add(DEFAULT_RESUME_TTL_MS),
+                        item_ids: staged_item_ids.clone(),
+                    },
+                );
+            } else {
+                let _ = staging.cleanup_transfer_staging(&active_staging_tid);
+            }
             if err.code == ErrorCode::TransferCancelledLocal {
                 let _ = stream.shutdown().await;
                 finalize_transfer_cancelled(
@@ -3278,6 +3687,7 @@ pub(crate) async fn accept_incoming_transfer(
     receive_directory: Option<String>,
     conflict_policy: Option<ConflictPolicy>,
     verification_code_confirmed: Option<bool>,
+    accepted_item_ids: Option<Vec<String>>,
 ) -> CoreResult<Transfer> {
     let mut state = core.state.lock().await;
     if state.shutting_down {
@@ -3321,6 +3731,21 @@ pub(crate) async fn accept_incoming_transfer(
         ));
     }
 
+    if accepted_item_ids.is_some() && transfer.protocol != Some(ProtocolKind::Omnidrop) {
+        return Err(CoreError::new(
+            ErrorCode::AdapterCapabilityUnsupported,
+            "per-item selection (accepted_item_ids) is only supported for the omnidrop protocol",
+        ));
+    }
+    if let Some(ref ids) = accepted_item_ids {
+        if ids.is_empty() {
+            return Err(CoreError::new(
+                ErrorCode::InvalidArgument,
+                "accepted_item_ids must not be empty (use transfer.reject to decline all items)",
+            ));
+        }
+    }
+
     let effective_receive_dir =
         receive_directory.unwrap_or_else(|| state.settings.receive_directory.clone());
     ensure_dir_writable(Path::new(&effective_receive_dir))?;
@@ -3353,9 +3778,48 @@ pub(crate) async fn accept_incoming_transfer(
     let _ = pending.decision_tx.send(IncomingOfferDecision::Accept {
         receive_directory: effective_receive_dir,
         conflict_policy: effective_conflict,
+        accepted_item_ids,
     });
 
     Ok(transfer)
+}
+
+fn compute_file_prefix_sha256(path: &Path, len: u64) -> CoreResult<(String, Sha256Hasher)> {
+    use std::io::Read;
+    let mut file = fs::File::open(path).map_err(|err| {
+        CoreError::new(
+            ErrorCode::StorageIoError,
+            format!(
+                "failed opening staged file '{}' for prefix hash: {err}",
+                path.display()
+            ),
+        )
+    })?;
+    let mut hasher = Sha256Hasher::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut remaining = len;
+    while remaining > 0 {
+        let to_read = usize::try_from(remaining.min(buf.len() as u64)).unwrap_or(buf.len());
+        let n = file.read(&mut buf[..to_read]).map_err(|err| {
+            CoreError::new(
+                ErrorCode::StorageIoError,
+                format!(
+                    "failed reading staged file '{}' for prefix hash: {err}",
+                    path.display()
+                ),
+            )
+        })?;
+        if n == 0 {
+            return Err(CoreError::new(
+                ErrorCode::StorageIoError,
+                "unexpected EOF while hashing staged prefix",
+            ));
+        }
+        hasher.update(&buf[..n]);
+        remaining -= n as u64;
+    }
+    let prefix_hex = hasher.clone_digest_hex();
+    Ok((prefix_hex, hasher))
 }
 
 pub(crate) async fn reject_incoming_transfer(
@@ -3907,6 +4371,8 @@ mod tests {
             web_session_tokens: HashMap::new(),
             web_incoming_uploads: HashMap::new(),
             web_outgoing_downloads: HashMap::new(),
+            sender_resume_entries: HashMap::new(),
+            receiver_resume_entries: HashMap::new(),
         };
         (state, rx)
     }

@@ -38,7 +38,10 @@ use uuid::Uuid;
 
 use crate::airdrop_flow::{self, AirDropRuntimeHandle, AirDropRuntimeMeta};
 use crate::events::EventBus;
-use crate::lan_flow::{self, LivePairingSession, PendingIncomingOffer, PendingPairingInvitation};
+use crate::lan_flow::{
+    self, LivePairingSession, PendingIncomingOffer, PendingPairingInvitation, ReceiverResumeEntry,
+    SenderResumeEntry,
+};
 use crate::localsend_flow::{
     self, LocalSendIncomingSession, LocalSendRuntimeHandle, LocalSendRuntimeMeta,
 };
@@ -85,6 +88,10 @@ pub(crate) struct EngineMutableState {
     pub(crate) web_session_tokens: HashMap<String, String>,
     pub(crate) web_incoming_uploads: HashMap<String, WebIncomingUploadState>,
     pub(crate) web_outgoing_downloads: HashMap<String, HashSet<String>>,
+    /// Volatile short-TTL sender resume tokens keyed by `transfer_id` (`omnidrop` only).
+    pub(crate) sender_resume_entries: HashMap<String, SenderResumeEntry>,
+    /// Volatile short-TTL receiver partial staging state keyed by `resume_token` (`omnidrop` only).
+    pub(crate) receiver_resume_entries: HashMap<String, ReceiverResumeEntry>,
 }
 
 /// Shared state owned by [`HostedRuntime`] and invoked by [`LocalIpcTransportServer`].
@@ -616,6 +623,8 @@ impl HostedRuntime {
                 web_session_tokens: HashMap::new(),
                 web_incoming_uploads: HashMap::new(),
                 web_outgoing_downloads: HashMap::new(),
+                sender_resume_entries: HashMap::new(),
+                receiver_resume_entries: HashMap::new(),
             }),
             shutdown_tx,
             owner_kind,

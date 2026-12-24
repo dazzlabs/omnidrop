@@ -23,7 +23,7 @@ use omnidrop_transport::{
     constant_time_eq, resolve_web_session_channel, verify_web_guest_proof, WebDownloadSource,
     WebGuestDownloadPayload, WebGuestEvent, WebGuestJoinRequest, WebGuestJoinResponse,
     WebGuestOfferRequest, WebGuestSessionMeta, WebGuestTransferItemView, WebGuestTransferSummary,
-    WebLocalHandler, WebLocalServer, WebUploadBody,
+    WebGuestZipDownloadPayload, WebGuestZipEntry, WebLocalHandler, WebLocalServer, WebUploadBody,
 };
 use rand::rngs::OsRng;
 use rand::RngCore;
@@ -1348,6 +1348,7 @@ impl WebLocalHandler for EngineWebLocalHandler {
                         final_path: None,
                         conflict_resolution: None,
                         is_clipboard_snapshot: false,
+                        thumbnail: None,
                     }
                 }
                 ItemKind::Text | ItemKind::Link => {
@@ -1394,6 +1395,7 @@ impl WebLocalHandler for EngineWebLocalHandler {
                         final_path: None,
                         conflict_resolution: None,
                         is_clipboard_snapshot: false,
+                        thumbnail: None,
                     }
                 }
             };
@@ -2054,6 +2056,161 @@ impl WebLocalHandler for EngineWebLocalHandler {
         Ok(payload)
     }
 
+    async fn download_transfer_zip(
+        &self,
+        session_token: &str,
+        guest_auth_token: &str,
+        transfer_id: &str,
+    ) -> CoreResult<WebGuestZipDownloadPayload> {
+        let (session_id, session) = self
+            .authenticate_guest(session_token, guest_auth_token, true)
+            .await?;
+        if !matches!(
+            session.mode,
+            WebSessionMode::SendToWeb | WebSessionMode::Bidirectional
+        ) {
+            return Err(CoreError::new(
+                ErrorCode::TransferRejectedByPolicy,
+                "downloads are disabled in receive_from_web mode",
+            ));
+        }
+
+        let mut transfer = self
+            .0
+            .store
+            .get_transfer(transfer_id)
+            .await?
+            .ok_or_else(|| {
+                CoreError::new(
+                    ErrorCode::TransferNotFound,
+                    format!("transfer '{transfer_id}' not found"),
+                )
+            })?;
+        if transfer.web_session_id.as_deref() != Some(session_id.as_str())
+            || transfer.direction != TransferDirection::Outgoing
+        {
+            return Err(CoreError::new(
+                ErrorCode::TransferNotFound,
+                format!("transfer '{transfer_id}' does not belong to this web session"),
+            ));
+        }
+
+        let mut items = self.0.store.list_transfer_items(transfer_id).await?;
+        let mut entries: Vec<WebGuestZipEntry> = Vec::new();
+        for item in &items {
+            match item.kind {
+                ItemKind::Directory => continue,
+                ItemKind::File => {
+                    let src = item.source_path.as_deref().ok_or_else(|| {
+                        CoreError::new(
+                            ErrorCode::StorageItemNotFound,
+                            format!("file item '{}' missing source_path", item.item_id),
+                        )
+                    })?;
+                    let path = PathBuf::from(src);
+                    let meta = std::fs::symlink_metadata(&path).map_err(|err| {
+                        let code = if err.kind() == std::io::ErrorKind::NotFound {
+                            ErrorCode::StorageItemNotFound
+                        } else {
+                            ErrorCode::StorageIoError
+                        };
+                        CoreError::new(
+                            code,
+                            format!(
+                                "failed to inspect download file '{}': {err}",
+                                path.display()
+                            ),
+                        )
+                    })?;
+                    if meta.file_type().is_symlink() {
+                        return Err(CoreError::new(
+                            ErrorCode::PathSymlinkRejected,
+                            "refusing to serve symlink source file",
+                        ));
+                    }
+                    if !meta.is_file() {
+                        return Err(CoreError::new(
+                            ErrorCode::StorageItemNotFound,
+                            "download source path is not a regular file",
+                        ));
+                    }
+                    let archive_path = item
+                        .relative_path
+                        .as_deref()
+                        .unwrap_or(&item.name)
+                        .trim_start_matches('/')
+                        .to_string();
+                    entries.push(WebGuestZipEntry {
+                        archive_path,
+                        size_bytes: meta.len(),
+                        expected_sha256: item.sha256.clone(),
+                        source: WebDownloadSource::FilePath(path),
+                    });
+                }
+                ItemKind::Text | ItemKind::Link => {
+                    let bytes = item
+                        .inline_text
+                        .as_deref()
+                        .unwrap_or_default()
+                        .as_bytes()
+                        .to_vec();
+                    entries.push(WebGuestZipEntry {
+                        archive_path: format!("{}.txt", item.name),
+                        size_bytes: bytes.len() as u64,
+                        expected_sha256: item.sha256.clone(),
+                        source: WebDownloadSource::InlineBytes(bytes),
+                    });
+                }
+            }
+        }
+
+        if entries.is_empty() {
+            return Err(CoreError::new(
+                ErrorCode::InvalidArgument,
+                "transfer contains no downloadable files",
+            ));
+        }
+
+        if transfer.state == TransferState::Offering {
+            let _ = transition_and_persist(
+                &self.0,
+                &mut transfer,
+                TransferState::Transferring,
+                None,
+                None,
+            )
+            .await;
+        }
+        for item in &mut items {
+            if item.kind != ItemKind::Directory {
+                item.transferred_bytes = item.size_bytes;
+                let _ = self.0.store.upsert_transfer_item(item).await;
+            }
+        }
+        {
+            let mut state = self.0.state.lock().await;
+            state.web_outgoing_downloads.remove(transfer_id);
+        }
+        transfer.transferred_bytes = transfer.total_bytes;
+        if !transfer.state.is_terminal()
+            && transition_and_persist(&self.0, &mut transfer, TransferState::Verifying, None, None)
+                .await
+        {
+            finalize_transfer_completed(&self.0, &mut transfer, &items).await;
+            if let Ok(Some(reloaded)) = self.0.store.get_transfer(transfer_id).await {
+                transfer = reloaded;
+            }
+        }
+        let summary = project_transfer_summary(&transfer, &items, None);
+        push_sse_transfer_update(&self.0, &session_id, &summary).await;
+
+        let short_id: String = transfer_id.chars().take(8).collect();
+        Ok(WebGuestZipDownloadPayload {
+            archive_name: format!("omnidrop-{short_id}.zip"),
+            entries,
+        })
+    }
+
     async fn guest_cancel(
         &self,
         session_token: &str,
@@ -2230,6 +2387,7 @@ async fn run_web_incoming_offer_waiter(
         Ok(IncomingOfferDecision::Accept {
             receive_directory,
             conflict_policy,
+            ..
         }) => {
             if let Ok(Some(updated)) = core.store.get_transfer(&transfer_id).await {
                 transfer = updated;

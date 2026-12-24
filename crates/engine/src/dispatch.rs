@@ -107,6 +107,10 @@ impl EngineCore {
                 self.handle_transfer_create_and_send(client_session_id, request.params)
                     .await
             }
+            ControlMethod::TransferRetry => {
+                self.handle_transfer_retry(client_session_id, request.params)
+                    .await
+            }
             ControlMethod::TransferAccept => self.handle_transfer_accept(request.params).await,
             ControlMethod::TransferReject => self.handle_transfer_reject(request.params).await,
             ControlMethod::TransferCancel => self.handle_transfer_cancel(request.params).await,
@@ -266,6 +270,10 @@ impl EngineCore {
             #[serde(default)]
             keep_history_limit: Option<u32>,
             #[serde(default)]
+            auto_save_media_to_gallery: Option<bool>,
+            #[serde(default)]
+            auto_copy_trusted_clipboard_snapshot: Option<bool>,
+            #[serde(default)]
             protocol_configs: Option<Vec<ProtocolConfigUpdate>>,
         }
 
@@ -326,6 +334,12 @@ impl EngineCore {
         }
         if let Some(keep_limit) = params.keep_history_limit {
             next_settings.keep_history_limit = keep_limit;
+        }
+        if let Some(auto_save) = params.auto_save_media_to_gallery {
+            next_settings.auto_save_media_to_gallery = auto_save;
+        }
+        if let Some(auto_copy) = params.auto_copy_trusted_clipboard_snapshot {
+            next_settings.auto_copy_trusted_clipboard_snapshot = auto_copy;
         }
 
         // Validate all protocol_configs updates atomically before applying any side effects.
@@ -656,6 +670,7 @@ impl EngineCore {
         localsend_flow::sync_localsend_discoverable(self, discoverable, true).await;
         quick_share_flow::sync_quick_share_advertisement(self, &identity, discoverable, true).await;
         airdrop_flow::sync_airdrop_advertisement(self, &identity, discoverable, true).await;
+        lan_flow::probe_missing_trusted_peers(self).await;
         Ok(json!({ "active": true, "ok": true }))
     }
 
@@ -705,6 +720,7 @@ impl EngineCore {
         .await;
         airdrop_flow::sync_airdrop_advertisement(self, &identity, discoverable, discovery_active)
             .await;
+        lan_flow::probe_missing_trusted_peers(self).await;
         let now = current_timestamp_ms();
         Ok(json!({ "refreshed_at": now, "ok": true }))
     }
@@ -961,6 +977,7 @@ impl EngineCore {
                     created_at: now,
                     updated_at: now,
                     last_verified_at: None,
+                    last_lan_endpoints: Vec::new(),
                 },
             },
             TrustLevel::Untrusted => {
@@ -1395,6 +1412,223 @@ impl EngineCore {
         transfer_with_items_json(&submitted, &expanded_items)
     }
 
+    async fn handle_transfer_retry(
+        self: &Arc<Self>,
+        client_session_id: &str,
+        params: Option<Value>,
+    ) -> CoreResult<Value> {
+        #[derive(Deserialize)]
+        struct Params {
+            transfer_id: String,
+            #[serde(default)]
+            include_completed: bool,
+            #[serde(default)]
+            protocol: Option<ProtocolKind>,
+            #[serde(default)]
+            preferred_channel: Option<ChannelKind>,
+            #[serde(default)]
+            verification_pin: Option<String>,
+            #[serde(default)]
+            detach_on_disconnect: Option<bool>,
+        }
+        let params: Params = parse_params(params)?;
+        let detach_on_disconnect = params.detach_on_disconnect.unwrap_or(false);
+        if detach_on_disconnect && self.owner_kind == RuntimeOwnerKind::CliEphemeral {
+            return Err(CoreError::new(
+                ErrorCode::RuntimeDetachUnsupported,
+                "detach_on_disconnect=true requires a persistent desktop or daemon runtime owner",
+            ));
+        }
+
+        let orig = self
+            .store
+            .get_transfer(&params.transfer_id)
+            .await?
+            .ok_or_else(|| {
+                CoreError::new(
+                    ErrorCode::TransferNotFound,
+                    format!("transfer '{}' not found", params.transfer_id),
+                )
+            })?;
+
+        if orig.direction != TransferDirection::Outgoing {
+            return Err(CoreError::new(
+                ErrorCode::InvalidStateTransition,
+                format!(
+                    "transfer '{}' is not an outgoing transfer and cannot be retried",
+                    orig.transfer_id
+                ),
+            ));
+        }
+        if !matches!(
+            orig.state,
+            TransferState::Failed | TransferState::Cancelled | TransferState::Expired
+        ) {
+            return Err(CoreError::new(
+                ErrorCode::InvalidStateTransition,
+                format!(
+                    "transfer '{}' in state {} cannot be retried (expected failed, cancelled, or expired)",
+                    orig.transfer_id, orig.state
+                ),
+            ));
+        }
+
+        let peer_id = orig.peer_device_id.as_deref().ok_or_else(|| {
+            CoreError::new(
+                ErrorCode::InvalidStateTransition,
+                format!(
+                    "transfer '{}' has no peer_device_id to retry",
+                    orig.transfer_id
+                ),
+            )
+        })?;
+
+        let orig_items = self.store.list_transfer_items(&orig.transfer_id).await?;
+        let is_item_completed = |it: &TransferItem| -> bool {
+            match it.kind {
+                ItemKind::File => it.sha256.is_some() && it.transferred_bytes >= it.size_bytes,
+                ItemKind::Text | ItemKind::Link => it.sha256.is_some(),
+                ItemKind::Directory => false,
+            }
+        };
+
+        let mut selected: Vec<TransferItem> = if params.include_completed {
+            orig_items.clone()
+        } else {
+            let unfinished_files: Vec<&TransferItem> = orig_items
+                .iter()
+                .filter(|it| it.kind != ItemKind::Directory && !is_item_completed(it))
+                .collect();
+            let needed_dir_prefixes: Vec<String> = unfinished_files
+                .iter()
+                .filter_map(|it| it.relative_path.as_deref())
+                .map(|rel| rel.to_string())
+                .collect();
+            orig_items
+                .iter()
+                .filter(|it| match it.kind {
+                    ItemKind::Directory => {
+                        let Some(dir_rel) = it.relative_path.as_deref() else {
+                            return false;
+                        };
+                        let prefix = format!("{dir_rel}/");
+                        needed_dir_prefixes.iter().any(|p| p.starts_with(&prefix))
+                    }
+                    _ => !is_item_completed(it),
+                })
+                .cloned()
+                .collect()
+        };
+
+        if selected.is_empty() {
+            return Err(CoreError::new(
+                ErrorCode::InvalidStateTransition,
+                format!(
+                    "all items in transfer '{}' already completed; pass include_completed=true to resend all",
+                    orig.transfer_id
+                ),
+            ));
+        }
+
+        // Verify remaining file/directory source paths exist and are readable.
+        let mut missing_item_ids: Vec<String> = Vec::new();
+        for it in &selected {
+            if matches!(it.kind, ItemKind::File | ItemKind::Directory) {
+                match it.source_path.as_deref() {
+                    Some(src) if Path::new(src).exists() => {}
+                    _ => missing_item_ids.push(it.item_id.clone()),
+                }
+            }
+        }
+        if !missing_item_ids.is_empty() {
+            return Err(CoreError::new(
+                ErrorCode::StorageItemNotFound,
+                format!(
+                    "{} source item(s) are no longer available for retry",
+                    missing_item_ids.len()
+                ),
+            )
+            .with_details(json!({ "missing_item_ids": missing_item_ids })));
+        }
+
+        // Check for a live short-TTL resume token for the same peer and channel (`omnidrop` only).
+        let effective_protocol = params.protocol.or(orig.protocol).or(orig.target_protocol);
+        let resume_token = if effective_protocol == Some(ProtocolKind::Omnidrop) {
+            let now = current_timestamp_ms();
+            let mut state = self.state.lock().await;
+            state
+                .sender_resume_entries
+                .retain(|_, e| e.expires_at > now);
+            state
+                .sender_resume_entries
+                .get(&orig.transfer_id)
+                .filter(|e| {
+                    e.peer_device_id == peer_id
+                        && orig.channel.is_none_or(|c| c == e.channel)
+                        && params.preferred_channel.is_none_or(|c| c == e.channel)
+                        && e.expires_at > now
+                })
+                .map(|e| e.resume_token.clone())
+        } else {
+            None
+        };
+
+        let new_transfer_id = Uuid::new_v4().to_string();
+        for it in &mut selected {
+            // Preserve item_id when resuming so receiver can match retained `.part` files.
+            if resume_token.is_none() {
+                it.item_id = Uuid::new_v4().to_string();
+            }
+            it.transfer_id = new_transfer_id.clone();
+            it.transferred_bytes = 0;
+            it.sha256 = None;
+            it.final_path = None;
+            it.conflict_resolution = None;
+        }
+
+        let now = current_timestamp_ms();
+        let total_bytes: u64 = selected.iter().map(|i| i.size_bytes).sum();
+        let new_transfer = Transfer {
+            transfer_id: new_transfer_id,
+            direction: TransferDirection::Outgoing,
+            state: TransferState::Draft,
+            protocol: None,
+            target_protocol: effective_protocol,
+            peer_device_id: None,
+            peer_display_name: None,
+            channel: None,
+            verification_code: None,
+            web_session_id: None,
+            conflict_policy_applied: None,
+            receive_directory_applied: None,
+            item_count: selected.len() as u32,
+            total_bytes,
+            transferred_bytes: 0,
+            error_code: None,
+            error_message: None,
+            expires_at: None,
+            created_at: now,
+            started_at: None,
+            finished_at: None,
+        };
+
+        let (submitted, expanded_items) = lan_flow::start_outgoing_lan_transfer_with_resume(
+            self,
+            client_session_id,
+            new_transfer,
+            selected,
+            peer_id,
+            effective_protocol,
+            params.preferred_channel,
+            params.verification_pin,
+            detach_on_disconnect,
+            resume_token,
+        )
+        .await?;
+
+        transfer_with_items_json(&submitted, &expanded_items)
+    }
+
     async fn handle_transfer_accept(&self, params: Option<Value>) -> CoreResult<Value> {
         #[derive(Deserialize)]
         struct Params {
@@ -1405,6 +1639,8 @@ impl EngineCore {
             conflict_policy: Option<ConflictPolicy>,
             #[serde(default)]
             verification_code_confirmed: Option<bool>,
+            #[serde(default)]
+            accepted_item_ids: Option<Vec<String>>,
         }
         let params: Params = parse_params(params)?;
         if let Some(ref dir) = params.receive_directory {
@@ -1418,6 +1654,7 @@ impl EngineCore {
             params.receive_directory,
             params.conflict_policy,
             params.verification_code_confirmed,
+            params.accepted_item_ids,
         )
         .await?;
         let items = self
@@ -2155,6 +2392,8 @@ struct DraftItemInput {
     size_bytes: Option<u64>,
     #[serde(default)]
     is_clipboard_snapshot: bool,
+    #[serde(default)]
+    thumbnail: Option<omnidrop_core::ItemThumbnail>,
 }
 
 fn build_draft_items(
@@ -2231,6 +2470,7 @@ fn build_draft_items(
                     final_path: None,
                     conflict_resolution: None,
                     is_clipboard_snapshot: input.is_clipboard_snapshot,
+                    thumbnail: input.thumbnail.clone(),
                 }
             }
             ItemKind::Text | ItemKind::Link => {
@@ -2281,6 +2521,7 @@ fn build_draft_items(
                     final_path: None,
                     conflict_resolution: None,
                     is_clipboard_snapshot: input.is_clipboard_snapshot,
+                    thumbnail: input.thumbnail.clone(),
                 }
             }
         };

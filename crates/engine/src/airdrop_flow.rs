@@ -1027,6 +1027,7 @@ impl AirDropServerHandler for EngineAirDropHandler {
                     final_path: None,
                     conflict_resolution: None,
                     is_clipboard_snapshot: false,
+                    thumbnail: None,
                 });
             } else {
                 let declared_size = file.file_size;
@@ -1057,6 +1058,7 @@ impl AirDropServerHandler for EngineAirDropHandler {
                     final_path: None,
                     conflict_resolution: None,
                     is_clipboard_snapshot: false,
+                    thumbnail: None,
                 });
             }
         }
@@ -1104,6 +1106,7 @@ impl AirDropServerHandler for EngineAirDropHandler {
                 final_path: None,
                 conflict_resolution: None,
                 is_clipboard_snapshot: false,
+                thumbnail: None,
             });
         }
 
@@ -1223,6 +1226,7 @@ impl AirDropServerHandler for EngineAirDropHandler {
             Ok(IncomingOfferDecision::Accept {
                 receive_directory,
                 conflict_policy,
+                ..
             }) => {
                 // Ensure receive directory exists and is writable before streaming payloads.
                 let staging_check = StagingPaths::new(&receive_directory)
@@ -1521,6 +1525,7 @@ impl AirDropUploadSink for EngineAirDropUploadSink {
                 final_path: Some(final_path),
                 conflict_resolution: Some(ConflictResolution::None),
                 is_clipboard_snapshot: false,
+                thumbnail: None,
             };
             self.core.store.upsert_transfer_item(&new_item).await?;
             self.total_items = self.total_items.saturating_add(1);
@@ -1587,6 +1592,7 @@ impl AirDropUploadSink for EngineAirDropUploadSink {
                 final_path: None,
                 conflict_resolution: None,
                 is_clipboard_snapshot: false,
+                thumbnail: None,
             };
             self.core.store.upsert_transfer_item(&new_item).await?;
             self.total_bytes = self.total_bytes.saturating_add(size_bytes);
@@ -1804,6 +1810,7 @@ impl AirDropUploadSink for EngineAirDropUploadSink {
                 final_path: None,
                 conflict_resolution: None,
                 is_clipboard_snapshot: false,
+                thumbnail: None,
             };
             self.core.store.upsert_transfer_item(&new_item).await?;
             self.total_bytes = self.total_bytes.saturating_add(text_len);
