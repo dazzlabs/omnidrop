@@ -1,3 +1,5 @@
+#![cfg(any(target_os = "macos", target_os = "ios"))]
+
 use std::fs;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};

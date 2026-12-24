@@ -762,7 +762,713 @@ mod unix_impl {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod windows_impl {
+    use std::collections::HashMap;
+    use std::fmt;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex as StdMutex};
+    use std::time::Duration;
+
+    use omnidrop_core::{ClientKind, CoreError, CoreResult, ErrorCode, RuntimeInstanceInfo};
+    use omnidrop_protocol::{ControlErrorBody, ControlRequest, ControlResponse, EventEnvelope};
+    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
+    use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, Notify};
+    use tokio::task::{JoinHandle, JoinSet};
+
+    use crate::ipc::{
+        constant_time_eq, read_ipc_frame, write_ipc_frame, IpcWireMessage, LocalIpcDescriptor,
+        LocalIpcHandler,
+    };
+
+    const IPC_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+    const IPC_CONNECT_RETRY_TIMEOUT: Duration = Duration::from_millis(500);
+    const ERROR_PIPE_BUSY: i32 = 231;
+
+    fn validate_windows_pipe_path(socket_path: &Path) -> CoreResult<&str> {
+        let path_str = socket_path.to_str().ok_or_else(|| {
+            CoreError::new(
+                ErrorCode::InvalidArgument,
+                "local IPC pipe path must be valid UTF-8",
+            )
+        })?;
+        LocalIpcDescriptor::validate_endpoint(path_str)?;
+        if !path_str.trim().starts_with(r"\\.\pipe\") {
+            return Err(CoreError::new(
+                ErrorCode::InvalidArgument,
+                r"Windows local IPC endpoint must be a named pipe under \\.\pipe\",
+            ));
+        }
+        Ok(path_str.trim())
+    }
+
+    async fn wait_for_shutdown(rx: &mut watch::Receiver<bool>) {
+        if *rx.borrow() {
+            return;
+        }
+        while rx.changed().await.is_ok() {
+            if *rx.borrow() {
+                return;
+            }
+        }
+    }
+
+    /// Windows Named Pipe local-only IPC server bound by the exclusive
+    /// `runtime.lock` owner (`specs/protocol.md` §6.6).
+    pub struct LocalIpcTransportServer {
+        socket_path: PathBuf,
+        shutdown_tx: watch::Sender<bool>,
+        accept_handle: AsyncMutex<Option<JoinHandle<()>>>,
+    }
+
+    impl fmt::Debug for LocalIpcTransportServer {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.debug_struct("LocalIpcTransportServer")
+                .field("socket_path", &self.socket_path)
+                .field("shutting_down", &*self.shutdown_tx.borrow())
+                .finish()
+        }
+    }
+
+    impl LocalIpcTransportServer {
+        /// Validates `socket_path` as a local-only Windows Named Pipe path,
+        /// creates the first pipe instance with `reject_remote_clients(true)`,
+        /// and spawns the accept loop.
+        pub fn bind(
+            socket_path: &Path,
+            auth_token: String,
+            handler: Arc<dyn LocalIpcHandler>,
+        ) -> CoreResult<Self> {
+            let pipe_name = validate_windows_pipe_path(socket_path)?.to_string();
+
+            if auth_token.trim().is_empty() {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidArgument,
+                    "local IPC auth_token must not be empty",
+                ));
+            }
+
+            let first_server = ServerOptions::new()
+                .first_pipe_instance(true)
+                .reject_remote_clients(true)
+                .create(&pipe_name)
+                .map_err(|err| {
+                    CoreError::new(
+                        ErrorCode::RuntimeIpcUnavailable,
+                        format!("failed to bind local IPC named pipe {pipe_name}: {err}"),
+                    )
+                })?;
+
+            let (shutdown_tx, shutdown_rx) = watch::channel(false);
+            let expected_token = Arc::new(auth_token);
+            let accept_handle = tokio::spawn(run_accept_loop(
+                first_server,
+                pipe_name,
+                expected_token,
+                handler,
+                shutdown_rx,
+            ));
+
+            Ok(Self {
+                socket_path: socket_path.to_path_buf(),
+                shutdown_tx,
+                accept_handle: AsyncMutex::new(Some(accept_handle)),
+            })
+        }
+
+        /// Returns the bound Windows Named Pipe path.
+        pub fn socket_path(&self) -> &Path {
+            &self.socket_path
+        }
+
+        /// Stops accepting new clients and disconnects active client streams.
+        pub async fn shutdown(&self) -> CoreResult<()> {
+            let _ = self.shutdown_tx.send(true);
+
+            let handle = self.accept_handle.lock().await.take();
+            if let Some(handle) = handle {
+                let _ = handle.await;
+            }
+            Ok(())
+        }
+    }
+
+    impl Drop for LocalIpcTransportServer {
+        fn drop(&mut self) {
+            let _ = self.shutdown_tx.send(true);
+            if let Ok(mut guard) = self.accept_handle.try_lock() {
+                if let Some(handle) = guard.take() {
+                    handle.abort();
+                }
+            }
+        }
+    }
+
+    async fn run_accept_loop(
+        mut current_server: NamedPipeServer,
+        pipe_name: String,
+        expected_token: Arc<String>,
+        handler: Arc<dyn LocalIpcHandler>,
+        mut shutdown_rx: watch::Receiver<bool>,
+    ) {
+        let mut client_tasks: JoinSet<()> = JoinSet::new();
+
+        loop {
+            tokio::select! {
+                biased;
+                _ = wait_for_shutdown(&mut shutdown_rx) => {
+                    break;
+                }
+                Some(_) = client_tasks.join_next(), if !client_tasks.is_empty() => {}
+                connect_res = current_server.connect() => {
+                    match connect_res {
+                        Ok(()) => {
+                            let connected = current_server;
+                            let next_server = match ServerOptions::new()
+                                .reject_remote_clients(true)
+                                .create(&pipe_name)
+                            {
+                                Ok(srv) => srv,
+                                Err(_) => {
+                                    // Still service the connected client, then exit loop.
+                                    let token = Arc::clone(&expected_token);
+                                    let handler = Arc::clone(&handler);
+                                    let conn_shutdown = shutdown_rx.clone();
+                                    client_tasks.spawn(handle_client_connection(
+                                        connected,
+                                        token,
+                                        handler,
+                                        conn_shutdown,
+                                    ));
+                                    while client_tasks.join_next().await.is_some() {}
+                                    return;
+                                }
+                            };
+                            current_server = next_server;
+
+                            let token = Arc::clone(&expected_token);
+                            let handler = Arc::clone(&handler);
+                            let conn_shutdown = shutdown_rx.clone();
+                            client_tasks.spawn(handle_client_connection(
+                                connected,
+                                token,
+                                handler,
+                                conn_shutdown,
+                            ));
+                        }
+                        Err(_) => {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    }
+                }
+            }
+        }
+
+        drop(current_server);
+        while client_tasks.join_next().await.is_some() {}
+    }
+
+    async fn handle_client_connection(
+        mut stream: NamedPipeServer,
+        expected_token: Arc<String>,
+        handler: Arc<dyn LocalIpcHandler>,
+        mut shutdown_rx: watch::Receiver<bool>,
+    ) {
+        let hello = tokio::select! {
+            biased;
+            _ = wait_for_shutdown(&mut shutdown_rx) => return,
+            res = tokio::time::timeout(IPC_HANDSHAKE_TIMEOUT, read_ipc_frame(&mut stream)) => {
+                match res {
+                    Ok(Ok(Some(msg))) => msg,
+                    Ok(Ok(None)) | Err(_) => return,
+                    Ok(Err(err)) => {
+                        let _ = write_ipc_frame(
+                            &mut stream,
+                            &IpcWireMessage::HelloError {
+                                error: ControlErrorBody::from(err),
+                            },
+                        )
+                        .await;
+                        return;
+                    }
+                }
+            }
+        };
+
+        let (token, client_kind, claims_incoming_ui) = match hello {
+            IpcWireMessage::Hello {
+                token,
+                client_kind,
+                claims_incoming_ui,
+            } => (token, client_kind, claims_incoming_ui),
+            _ => {
+                let err = CoreError::new(
+                    ErrorCode::ProtocolMalformedFrame,
+                    "expected Hello frame as first local IPC message",
+                );
+                let _ = write_ipc_frame(
+                    &mut stream,
+                    &IpcWireMessage::HelloError {
+                        error: ControlErrorBody::from(err),
+                    },
+                )
+                .await;
+                return;
+            }
+        };
+
+        if expected_token.is_empty()
+            || !constant_time_eq(token.as_bytes(), expected_token.as_bytes())
+        {
+            let err = CoreError::new(
+                ErrorCode::RuntimeIpcUnavailable,
+                "invalid per-epoch local IPC authentication token",
+            );
+            let _ = write_ipc_frame(
+                &mut stream,
+                &IpcWireMessage::HelloError {
+                    error: ControlErrorBody::from(err),
+                },
+            )
+            .await;
+            return;
+        }
+
+        let (client_session_id, runtime) =
+            match handler.on_attach(client_kind, claims_incoming_ui).await {
+                Ok(attached) => attached,
+                Err(err) => {
+                    let _ = write_ipc_frame(
+                        &mut stream,
+                        &IpcWireMessage::HelloError {
+                            error: ControlErrorBody::from(err),
+                        },
+                    )
+                    .await;
+                    return;
+                }
+            };
+
+        let mut event_rx = handler.subscribe_events(&client_session_id).await;
+
+        let ack = IpcWireMessage::HelloAck {
+            client_session_id: client_session_id.clone(),
+            runtime,
+        };
+        if write_ipc_frame(&mut stream, &ack).await.is_err() {
+            handler.on_detach(&client_session_id).await;
+            return;
+        }
+
+        let (mut reader, mut writer) = tokio::io::split(stream);
+        let (out_tx, mut out_rx) = mpsc::unbounded_channel::<IpcWireMessage>();
+        let writer_closed = Arc::new(Notify::new());
+        let writer_closed_signal = Arc::clone(&writer_closed);
+        let mut writer_shutdown_rx = shutdown_rx.clone();
+
+        let writer_handle = tokio::spawn(async move {
+            loop {
+                let next_frame = tokio::select! {
+                    biased;
+                    _ = wait_for_shutdown(&mut writer_shutdown_rx) => break,
+                    maybe_msg = out_rx.recv() => {
+                        match maybe_msg {
+                            Some(msg) => msg,
+                            None => break,
+                        }
+                    }
+                    maybe_event = async {
+                        match event_rx.as_mut() {
+                            Some(rx) => rx.recv().await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        match maybe_event {
+                            Some(event) => IpcWireMessage::Event { event },
+                            None => {
+                                event_rx = None;
+                                continue;
+                            }
+                        }
+                    }
+                };
+
+                let write_res = tokio::select! {
+                    biased;
+                    _ = wait_for_shutdown(&mut writer_shutdown_rx) => break,
+                    res = write_ipc_frame(&mut writer, &next_frame) => res,
+                };
+                if write_res.is_err() {
+                    break;
+                }
+            }
+            drop(writer);
+            writer_closed_signal.notify_one();
+        });
+
+        let mut req_tasks: JoinSet<()> = JoinSet::new();
+
+        loop {
+            tokio::select! {
+                biased;
+                _ = wait_for_shutdown(&mut shutdown_rx) => {
+                    break;
+                }
+                _ = writer_closed.notified() => {
+                    break;
+                }
+                frame_res = read_ipc_frame(&mut reader) => {
+                    match frame_res {
+                        Ok(Some(IpcWireMessage::Request { id, request })) => {
+                            let handler = Arc::clone(&handler);
+                            let sid = client_session_id.clone();
+                            let tx = out_tx.clone();
+                            req_tasks.spawn(async move {
+                                let response = handler.on_request(&sid, request).await;
+                                let _ = tx.send(IpcWireMessage::Response { id, response });
+                            });
+                            while req_tasks.try_join_next().is_some() {}
+                        }
+                        Ok(Some(_unexpected)) => {
+                            break;
+                        }
+                        Ok(None) | Err(_) => {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        req_tasks.abort_all();
+        while req_tasks.join_next().await.is_some() {}
+
+        drop(out_tx);
+        writer_handle.abort();
+        let _ = writer_handle.await;
+        drop(reader);
+
+        handler.on_detach(&client_session_id).await;
+    }
+
+    struct PendingState {
+        closed: bool,
+        waiters: HashMap<u64, oneshot::Sender<CoreResult<ControlResponse>>>,
+    }
+
+    fn fail_all_pending(pending: &StdMutex<PendingState>, reason: &str) {
+        let drained = {
+            let mut state = pending.lock().unwrap_or_else(|e| e.into_inner());
+            state.closed = true;
+            std::mem::take(&mut state.waiters)
+        };
+        for (_, tx) in drained {
+            let _ = tx.send(Err(CoreError::new(
+                ErrorCode::RuntimeIpcUnavailable,
+                reason,
+            )));
+        }
+    }
+
+    struct PendingGuard {
+        id: u64,
+        pending: Arc<StdMutex<PendingState>>,
+        armed: bool,
+    }
+
+    impl Drop for PendingGuard {
+        fn drop(&mut self) {
+            if self.armed {
+                let mut state = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                state.waiters.remove(&self.id);
+            }
+        }
+    }
+
+    /// Windows Named Pipe local-only IPC client used by attached surfaces.
+    pub struct LocalIpcTransportClient {
+        client_session_id: String,
+        runtime_info: RuntimeInstanceInfo,
+        next_request_id: AtomicU64,
+        out_tx: mpsc::UnboundedSender<IpcWireMessage>,
+        pending: Arc<StdMutex<PendingState>>,
+        event_rx: AsyncMutex<mpsc::UnboundedReceiver<EventEnvelope>>,
+        close_tx: Arc<watch::Sender<bool>>,
+        tasks: StdMutex<Option<(JoinHandle<()>, JoinHandle<()>)>>,
+    }
+
+    impl fmt::Debug for LocalIpcTransportClient {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.debug_struct("LocalIpcTransportClient")
+                .field("client_session_id", &self.client_session_id)
+                .field("runtime_info", &self.runtime_info)
+                .finish()
+        }
+    }
+
+    impl LocalIpcTransportClient {
+        /// Connects to `socket_path` over a local-only Windows Named Pipe and
+        /// completes the authenticated `Hello` / `HelloAck` handshake.
+        pub async fn connect(
+            socket_path: &Path,
+            auth_token: &str,
+            client_kind: ClientKind,
+            claims_incoming_ui: bool,
+        ) -> CoreResult<Self> {
+            let pipe_name = validate_windows_pipe_path(socket_path)?;
+
+            let deadline = tokio::time::Instant::now() + IPC_CONNECT_RETRY_TIMEOUT;
+            let mut stream = loop {
+                match ClientOptions::new().open(pipe_name) {
+                    Ok(client) => break client,
+                    Err(err)
+                        if err.raw_os_error() == Some(ERROR_PIPE_BUSY)
+                            && tokio::time::Instant::now() < deadline =>
+                    {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    Err(err) => {
+                        return Err(CoreError::new(
+                            ErrorCode::RuntimeIpcUnavailable,
+                            format!("failed to connect to local IPC named pipe {pipe_name}: {err}"),
+                        ));
+                    }
+                }
+            };
+
+            let hello = IpcWireMessage::Hello {
+                token: auth_token.to_string(),
+                client_kind,
+                claims_incoming_ui,
+            };
+            write_ipc_frame(&mut stream, &hello).await?;
+
+            let ack_frame =
+                tokio::time::timeout(IPC_HANDSHAKE_TIMEOUT, read_ipc_frame(&mut stream))
+                    .await
+                    .map_err(|_| {
+                        CoreError::new(
+                            ErrorCode::RuntimeIpcUnavailable,
+                            "timed out waiting for local IPC HelloAck",
+                        )
+                    })??;
+
+            let (client_session_id, runtime_info) = match ack_frame {
+                Some(IpcWireMessage::HelloAck {
+                    client_session_id,
+                    runtime,
+                }) => (client_session_id, runtime),
+                Some(IpcWireMessage::HelloError { error }) => {
+                    return Err(CoreError::from(error));
+                }
+                Some(_) => {
+                    return Err(CoreError::new(
+                        ErrorCode::ProtocolMalformedFrame,
+                        "unexpected frame received during local IPC handshake",
+                    ));
+                }
+                None => {
+                    return Err(CoreError::new(
+                        ErrorCode::RuntimeIpcUnavailable,
+                        "local IPC server closed connection during handshake",
+                    ));
+                }
+            };
+
+            let (mut reader, mut writer) = tokio::io::split(stream);
+            let (out_tx, mut out_rx) = mpsc::unbounded_channel::<IpcWireMessage>();
+            let (event_tx, event_rx) = mpsc::unbounded_channel::<EventEnvelope>();
+            let pending = Arc::new(StdMutex::new(PendingState {
+                closed: false,
+                waiters: HashMap::new(),
+            }));
+            let (close_tx, close_rx) = watch::channel(false);
+            let close_tx = Arc::new(close_tx);
+
+            let writer_close_tx = Arc::clone(&close_tx);
+            let mut writer_close_rx = close_rx.clone();
+            let writer_pending = Arc::clone(&pending);
+            let writer_handle = tokio::spawn(async move {
+                loop {
+                    let msg = tokio::select! {
+                        biased;
+                        _ = wait_for_shutdown(&mut writer_close_rx) => break,
+                        maybe_msg = out_rx.recv() => {
+                            match maybe_msg {
+                                Some(msg) => msg,
+                                None => break,
+                            }
+                        }
+                    };
+                    let write_res = tokio::select! {
+                        biased;
+                        _ = wait_for_shutdown(&mut writer_close_rx) => break,
+                        res = write_ipc_frame(&mut writer, &msg) => res,
+                    };
+                    if write_res.is_err() {
+                        break;
+                    }
+                }
+                let _ = writer_close_tx.send(true);
+                fail_all_pending(&writer_pending, "local IPC connection closed");
+                drop(writer);
+            });
+
+            let reader_close_tx = Arc::clone(&close_tx);
+            let mut reader_close_rx = close_rx;
+            let reader_pending = Arc::clone(&pending);
+            let reader_handle = tokio::spawn(async move {
+                loop {
+                    let frame_res = tokio::select! {
+                        biased;
+                        _ = wait_for_shutdown(&mut reader_close_rx) => break,
+                        res = read_ipc_frame(&mut reader) => res,
+                    };
+
+                    match frame_res {
+                        Ok(Some(IpcWireMessage::Response { id, response })) => {
+                            let waiter = {
+                                let mut state =
+                                    reader_pending.lock().unwrap_or_else(|e| e.into_inner());
+                                state.waiters.remove(&id)
+                            };
+                            if let Some(tx) = waiter {
+                                let _ = tx.send(Ok(response));
+                            }
+                        }
+                        Ok(Some(IpcWireMessage::Event { event })) => {
+                            let _ = event_tx.send(event);
+                        }
+                        Ok(Some(_unexpected)) => {
+                            break;
+                        }
+                        Ok(None) | Err(_) => {
+                            break;
+                        }
+                    }
+                }
+                let _ = reader_close_tx.send(true);
+                fail_all_pending(&reader_pending, "local IPC connection closed");
+                drop(event_tx);
+                drop(reader);
+            });
+
+            Ok(Self {
+                client_session_id,
+                runtime_info,
+                next_request_id: AtomicU64::new(1),
+                out_tx,
+                pending,
+                event_rx: AsyncMutex::new(event_rx),
+                close_tx,
+                tasks: StdMutex::new(Some((reader_handle, writer_handle))),
+            })
+        }
+
+        /// Returns the `client_session_id` assigned by the runtime during attach.
+        pub fn client_session_id(&self) -> &str {
+            &self.client_session_id
+        }
+
+        /// Returns the [`RuntimeInstanceInfo`] snapshot reported during attach.
+        pub fn runtime_info(&self) -> &RuntimeInstanceInfo {
+            &self.runtime_info
+        }
+
+        /// Sends a [`ControlRequest`] over the multiplexed local IPC connection
+        /// and awaits its matching [`ControlResponse`].
+        pub async fn call(&self, request: ControlRequest) -> CoreResult<ControlResponse> {
+            let id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
+            let (tx, rx) = oneshot::channel();
+
+            {
+                let mut state = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                if state.closed {
+                    return Err(CoreError::new(
+                        ErrorCode::RuntimeIpcUnavailable,
+                        "local IPC connection is closed",
+                    ));
+                }
+                state.waiters.insert(id, tx);
+            }
+
+            let mut guard = PendingGuard {
+                id,
+                pending: Arc::clone(&self.pending),
+                armed: true,
+            };
+
+            if self
+                .out_tx
+                .send(IpcWireMessage::Request { id, request })
+                .is_err()
+            {
+                return Err(CoreError::new(
+                    ErrorCode::RuntimeIpcUnavailable,
+                    "local IPC connection is closed",
+                ));
+            }
+
+            let result = rx.await;
+            guard.armed = false;
+
+            match result {
+                Ok(resp) => resp,
+                Err(_) => Err(CoreError::new(
+                    ErrorCode::RuntimeIpcUnavailable,
+                    "local IPC connection closed before response arrived",
+                )),
+            }
+        }
+
+        /// Receives the next server-pushed [`EventEnvelope`], returning `None`
+        /// once the local IPC stream has closed and all buffered events have
+        /// been drained.
+        pub async fn recv_event(&self) -> Option<EventEnvelope> {
+            let mut rx = self.event_rx.lock().await;
+            rx.recv().await
+        }
+
+        /// Cleanly closes the local IPC connection and stops background I/O tasks.
+        pub async fn close(&self) {
+            let _ = self.close_tx.send(true);
+            fail_all_pending(&self.pending, "local IPC client closed");
+            let handles = self.tasks.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some((reader_handle, writer_handle)) = handles {
+                let _ = reader_handle.await;
+                let _ = writer_handle.await;
+            }
+        }
+    }
+
+    impl Drop for LocalIpcTransportClient {
+        fn drop(&mut self) {
+            let _ = self.close_tx.send(true);
+            fail_all_pending(&self.pending, "local IPC client dropped");
+            let handles = self.tasks.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some((reader_handle, writer_handle)) = handles {
+                reader_handle.abort();
+                writer_handle.abort();
+            }
+        }
+    }
+
+    /// Lightweight reachability probe for `daemon status` and Attach-First
+    /// discovery: returns `true` iff a local IPC server is actively listening
+    /// on `socket_path`.
+    pub async fn probe_local_ipc(socket_path: &Path) -> bool {
+        let Ok(pipe_name) = validate_windows_pipe_path(socket_path) else {
+            return false;
+        };
+        match ClientOptions::new().open(pipe_name) {
+            Ok(_) => true,
+            Err(err) => err.raw_os_error() == Some(ERROR_PIPE_BUSY),
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 mod fallback_impl {
     use std::fmt;
     use std::path::{Path, PathBuf};
@@ -890,7 +1596,10 @@ mod fallback_impl {
 #[cfg(unix)]
 pub use unix_impl::{probe_local_ipc, LocalIpcTransportClient, LocalIpcTransportServer};
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub use windows_impl::{probe_local_ipc, LocalIpcTransportClient, LocalIpcTransportServer};
+
+#[cfg(not(any(unix, windows)))]
 pub use fallback_impl::{probe_local_ipc, LocalIpcTransportClient, LocalIpcTransportServer};
 
 #[cfg(all(test, unix))]

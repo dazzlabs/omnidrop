@@ -255,9 +255,13 @@ mod tests {
         #[cfg(not(windows))]
         assert_eq!(layout.ipc_socket_path(), data_dir.join("runtime.sock"));
         #[cfg(windows)]
-        assert_eq!(
-            layout.ipc_socket_path(),
-            PathBuf::from(r"\\.\pipe\omnidrop-ipc")
+        assert!(
+            layout
+                .ipc_socket_path()
+                .to_string_lossy()
+                .starts_with(r"\\.\pipe\omnidrop-ipc-"),
+            "unexpected Windows IPC pipe path: {}",
+            layout.ipc_socket_path().display()
         );
 
         layout.ensure_private_dir().unwrap();

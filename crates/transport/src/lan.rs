@@ -1621,18 +1621,65 @@ pub fn expand_last_octet_host(raw: &str, default_port: u16) -> CoreResult<Option
     )))
 }
 
+fn is_rfc1918_lan(ip: std::net::Ipv4Addr) -> bool {
+    let o = ip.octets();
+    o[0] == 10 || (o[0] == 172 && (16..=31).contains(&o[1])) || (o[0] == 192 && o[1] == 168)
+}
+
+fn is_virtual_iface_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("utun")
+        || lower.starts_with("tun")
+        || lower.starts_with("tap")
+        || lower.starts_with("docker")
+        || lower.starts_with("br-")
+        || lower.starts_with("veth")
+        || lower.starts_with("virbr")
+        || lower.starts_with("meta")
+        || lower.contains("mihomo")
+        || lower.contains("warp")
+        || lower.contains("vmware")
+        || lower.contains("vmnet")
+        || lower.contains("vethernet")
+        || lower.contains("wsl")
+        || lower.contains("tailscale")
+}
+
 fn active_local_ipv4_prefix() -> Option<[u8; 3]> {
-    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
-        // Connect on a UDP socket never transmits packets; it asks the OS routing
-        // table which local interface IPv4 address would be used.
-        if sock.connect("192.0.2.1:80").is_ok() {
-            if let Ok(std::net::SocketAddr::V4(v4)) = sock.local_addr() {
-                let ip = v4.ip();
-                if !ip.is_unspecified() && !ip.is_loopback() && !ip.is_link_local() {
-                    let o = ip.octets();
-                    return Some([o[0], o[1], o[2]]);
+    // Enumerate OS interfaces directly so active VPN/TUN default routes (e.g. 198.18.0.0/15)
+    // never shadow the host's real physical RFC 1918 LAN subnet.
+    if let Ok(ifaces) = if_addrs::get_if_addrs() {
+        let mut rfc1918_physical: Option<[u8; 3]> = None;
+        let mut rfc1918_any: Option<[u8; 3]> = None;
+        let mut other_non_tun: Option<[u8; 3]> = None;
+
+        for iface in ifaces {
+            if let std::net::IpAddr::V4(ip) = iface.ip() {
+                if ip.is_unspecified() || ip.is_loopback() || ip.is_link_local() {
+                    continue;
+                }
+                let o = ip.octets();
+                // Skip RFC 2544 (198.18.0.0/15) fake-IP TUNs and CGNAT (100.64.0.0/10).
+                if (o[0] == 198 && (18..=19).contains(&o[1]))
+                    || (o[0] == 100 && (64..=127).contains(&o[1]))
+                {
+                    continue;
+                }
+                let prefix = [o[0], o[1], o[2]];
+                if is_rfc1918_lan(ip) {
+                    if !is_virtual_iface_name(&iface.name) && rfc1918_physical.is_none() {
+                        rfc1918_physical = Some(prefix);
+                    } else if rfc1918_any.is_none() {
+                        rfc1918_any = Some(prefix);
+                    }
+                } else if !is_virtual_iface_name(&iface.name) && other_non_tun.is_none() {
+                    other_non_tun = Some(prefix);
                 }
             }
+        }
+
+        if let Some(p) = rfc1918_physical.or(rfc1918_any).or(other_non_tun) {
+            return Some(p);
         }
     }
     Some([127, 0, 0])

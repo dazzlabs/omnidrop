@@ -7,7 +7,7 @@
 //! - `omnidrop config set airdrop.enabled false` disabling AirDrop cleanly and persisting
 //!   across daemon restart, followed by clean `daemon stop` on both daemons.
 
-#![cfg(unix)]
+#![cfg(any(target_os = "macos", target_os = "ios"))]
 
 use std::fs;
 use std::net::TcpListener;

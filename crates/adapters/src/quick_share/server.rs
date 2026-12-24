@@ -721,6 +721,13 @@ async fn run_sharing_session<W: AsyncWrite + Unpin>(
             if err.code != ErrorCode::TransferCancelledRemote {
                 let _ = send_cancel_frame(write_half, encoder).await;
                 let _ = write_half.shutdown().await;
+                // Allow the peer to read the CancelFrame before dropping the socket
+                // (prevents Windows Winsock from issuing an immediate TCP RST when
+                // unread sender chunks remain in the receive buffer).
+                let _ = tokio::time::timeout(Duration::from_millis(50), async {
+                    while frame_rx.recv().await.is_some() {}
+                })
+                .await;
             }
             sink.on_cancel().await;
             handler

@@ -915,6 +915,7 @@ async fn handle_status_retry<WOut: Write, WErr: Write>(
     let params = json!({
         "transfer_id": transfer_id.trim(),
         "include_completed": include_completed,
+        "detach_on_disconnect": runtime.is_attached(),
     });
     let exit_code = match runtime
         .call(ControlMethod::TransferRetry, Some(params))
@@ -2180,11 +2181,18 @@ mod tests {
     async fn explicit_unreachable_ipc_fails_without_spawning_standalone() {
         let tmp = tempdir().unwrap();
         let data_dir = tmp.path().join("data");
-        let bogus_sock = tmp.path().join("nonexistent.sock");
+        #[cfg(windows)]
+        let bogus_sock = format!(r"\\.\pipe\omnidrop-ipc-nonexistent-{}", std::process::id());
+        #[cfg(not(windows))]
+        let bogus_sock = tmp
+            .path()
+            .join("nonexistent.sock")
+            .to_string_lossy()
+            .into_owned();
 
         let (code, out, err) = exec_in(
             &data_dir,
-            &["omnidrop", "--ipc", bogus_sock.to_str().unwrap(), "status"],
+            &["omnidrop", "--ipc", bogus_sock.as_str(), "status"],
             false,
         )
         .await;

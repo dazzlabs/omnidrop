@@ -278,11 +278,21 @@ impl DataDirLayout {
     }
 
     /// Returns the local-only IPC socket/pipe path (`<data_dir>/runtime.sock`
-    /// on Unix, `\\.\pipe\omnidrop-ipc` on Windows).
+    /// on Unix, `\\.\pipe\omnidrop-ipc-<hash>` scoped per `data_dir` on Windows).
     pub fn ipc_socket_path(&self) -> PathBuf {
         #[cfg(windows)]
         {
-            PathBuf::from(IPC_WINDOWS_PIPE_NAME)
+            let normalized = self
+                .data_dir
+                .to_string_lossy()
+                .trim_end_matches(['\\', '/'])
+                .to_ascii_lowercase();
+            let mut hash: u64 = 0xcbf29ce484222325;
+            for byte in normalized.as_bytes() {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+            PathBuf::from(format!("{IPC_WINDOWS_PIPE_NAME}-{hash:016x}"))
         }
         #[cfg(not(windows))]
         {
