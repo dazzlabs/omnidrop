@@ -26,9 +26,9 @@ pub use wire::{
     encode_plain_frame, CancelPayload, ChunkBody, HandshakePurpose, HelloAckPayload, HelloPayload,
     ItemDonePayload, OfferAcceptPayload, OfferPayload, OfferRejectPayload, PairConfirmPayload,
     TransferFinishAckPayload, TransferFinishPayload, WireErrorPayload, WireFrameHeader,
-    WireFrameKind, WireOfferItem, AEAD_TAG_LEN, DEFAULT_CHUNK_SIZE, DEFAULT_MAX_CHUNK_BYTES,
-    ENCRYPTED_FRAME_HEADER_LEN, MAX_CHUNK_BYTES_LIMIT, MAX_WIRE_FRAME_BYTES,
-    PLAIN_FRAME_HEADER_LEN, PROTOCOL_VERSION,
+    WireFrameKind, WireItemResumeState, WireOfferItem, AEAD_TAG_LEN, DEFAULT_CHUNK_SIZE,
+    DEFAULT_MAX_CHUNK_BYTES, ENCRYPTED_FRAME_HEADER_LEN, MAX_CHUNK_BYTES_LIMIT,
+    MAX_WIRE_FRAME_BYTES, PLAIN_FRAME_HEADER_LEN, PROTOCOL_VERSION,
 };
 
 #[cfg(test)]
@@ -41,10 +41,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn control_method_catalog_has_exact_41_canonical_names() {
-        assert_eq!(ControlMethod::ALL.len(), 41);
+    fn control_method_catalog_has_exact_42_canonical_names() {
+        assert_eq!(ControlMethod::ALL.len(), 42);
 
-        let expected: [&str; 41] = [
+        let expected: [&str; 42] = [
             // 2.1 Identity, Settings & Capabilities
             "identity.get",
             "identity.update_display_name",
@@ -73,6 +73,7 @@ mod tests {
             "transfer.update_draft",
             "transfer.submit_draft",
             "transfer.create_and_send",
+            "transfer.retry",
             "transfer.accept",
             "transfer.reject",
             "transfer.cancel",
@@ -109,7 +110,7 @@ mod tests {
 
             assert!(seen.insert(*method), "duplicate control method {method}");
         }
-        assert_eq!(seen.len(), 41);
+        assert_eq!(seen.len(), 42);
     }
 
     #[test]

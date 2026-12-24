@@ -22,6 +22,15 @@ pub const DEFAULT_OFFER_TIMEOUT_SECONDS: u32 = 60;
 /// Default maximum number of retained terminal transfers in local history.
 pub const DEFAULT_KEEP_HISTORY_LIMIT: u32 = 200;
 
+/// Maximum number of recently reachable LAN `ip:port` endpoints retained per `TrustRecord`.
+pub const MAX_TRUST_LAST_LAN_ENDPOINTS: usize = 3;
+
+/// Hard per-item byte limit (16 KiB) for optional incoming offer thumbnails (`omnidrop` only).
+pub const MAX_ITEM_THUMBNAIL_BYTES: usize = 16 * 1024;
+
+/// Hard per-batch total byte limit (128 KiB) for optional incoming offer thumbnails (`omnidrop` only).
+pub const MAX_BATCH_THUMBNAIL_BYTES: usize = 128 * 1024;
+
 /// Volatile metadata describing the active single-instance local runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuntimeInstanceInfo {
@@ -219,6 +228,25 @@ pub struct TrustRecord {
     pub updated_at: TimestampMs,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_verified_at: Option<TimestampMs>,
+    /// Up to [`MAX_TRUST_LAST_LAN_ENDPOINTS`] recently reachable LAN `ip:port` endpoints
+    /// for unicast probing when multicast discovery is unavailable (local metadata only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub last_lan_endpoints: Vec<String>,
+}
+
+impl TrustRecord {
+    /// Records a recently reachable LAN `ip:port` endpoint at the front of
+    /// `last_lan_endpoints`, deduplicating and capping at [`MAX_TRUST_LAST_LAN_ENDPOINTS`].
+    pub fn record_lan_endpoint(&mut self, endpoint: impl Into<String>) {
+        let ep = endpoint.into().trim().to_string();
+        if ep.is_empty() {
+            return;
+        }
+        self.last_lan_endpoints.retain(|existing| existing != &ep);
+        self.last_lan_endpoints.insert(0, ep);
+        self.last_lan_endpoints
+            .truncate(MAX_TRUST_LAST_LAN_ENDPOINTS);
+    }
 }
 
 /// Singleton persistent receive, privacy, relay, and protocol adapter settings.
@@ -237,6 +265,10 @@ pub struct ReceiveSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_auto_accept_bytes: Option<u64>,
     pub keep_history_limit: u32,
+    #[serde(default)]
+    pub auto_save_media_to_gallery: bool,
+    #[serde(default)]
+    pub auto_copy_trusted_clipboard_snapshot: bool,
     pub updated_at: TimestampMs,
 }
 
@@ -258,8 +290,37 @@ impl ReceiveSettings {
             offer_timeout_seconds: DEFAULT_OFFER_TIMEOUT_SECONDS,
             max_auto_accept_bytes: None,
             keep_history_limit: DEFAULT_KEEP_HISTORY_LIMIT,
+            auto_save_media_to_gallery: false,
+            auto_copy_trusted_clipboard_snapshot: false,
             updated_at,
         }
+    }
+
+    /// Evaluates whether an incoming `TransferItem` may be automatically copied
+    /// to the local system clipboard (`specs/core.md`, Issue #7).
+    ///
+    /// Strictly requires ALL 6 conditions:
+    /// 1. `auto_copy_trusted_clipboard_snapshot == true`
+    /// 2. `protocol == ProtocolKind::Omnidrop`
+    /// 3. `trust_level == TrustLevel::Trusted`
+    /// 4. `key_mismatch == false`
+    /// 5. `auto_accepted == true`
+    /// 6. `item.kind` is `Text` or `Link` AND `item.is_clipboard_snapshot == true`
+    pub fn should_auto_copy_clipboard_snapshot(
+        &self,
+        protocol: ProtocolKind,
+        trust_level: TrustLevel,
+        key_mismatch: bool,
+        auto_accepted: bool,
+        item: &TransferItem,
+    ) -> bool {
+        self.auto_copy_trusted_clipboard_snapshot
+            && protocol == ProtocolKind::Omnidrop
+            && trust_level == TrustLevel::Trusted
+            && !key_mismatch
+            && auto_accepted
+            && matches!(item.kind, ItemKind::Text | ItemKind::Link)
+            && item.is_clipboard_snapshot
     }
 }
 
@@ -303,6 +364,79 @@ pub struct Transfer {
     pub finished_at: Option<TimestampMs>,
 }
 
+/// Optional size-bounded thumbnail preview for an incoming `omnidrop` media item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemThumbnail {
+    pub mime_type: String,
+    pub data_base64: String,
+}
+
+impl ItemThumbnail {
+    /// Returns the approximate decoded byte length of `data_base64`, or `None` if malformed.
+    pub fn decoded_byte_len(&self) -> Option<usize> {
+        let s = self.data_base64.trim();
+        if s.is_empty() || s.len() % 4 != 0 {
+            return None;
+        }
+        let bytes = s.as_bytes();
+        let mut padding = 0usize;
+        if bytes.ends_with(b"==") {
+            padding = 2;
+        } else if bytes.ends_with(b"=") {
+            padding = 1;
+        }
+        let body_len = bytes.len() - padding;
+        if !bytes[..body_len].iter().all(|b| {
+            b.is_ascii_alphanumeric() || *b == b'+' || *b == b'/' || *b == b'-' || *b == b'_'
+        }) {
+            return None;
+        }
+        Some((bytes.len() / 4) * 3 - padding)
+    }
+
+    /// Returns whether this thumbnail has a safe raster image MIME type and fits
+    /// within [`MAX_ITEM_THUMBNAIL_BYTES`].
+    pub fn is_valid(&self) -> bool {
+        let mime_ok = matches!(
+            self.mime_type.as_str(),
+            "image/jpeg" | "image/png" | "image/webp"
+        );
+        if !mime_ok {
+            return false;
+        }
+        match self.decoded_byte_len() {
+            Some(len) => len > 0 && len <= MAX_ITEM_THUMBNAIL_BYTES,
+            None => false,
+        }
+    }
+}
+
+/// Validates and sanitizes thumbnails across an incoming batch, dropping any
+/// malformed, oversized, or over-batch-budget thumbnails cleanly.
+pub fn sanitize_batch_thumbnails<'a, I>(thumbnails: I)
+where
+    I: IntoIterator<Item = &'a mut Option<ItemThumbnail>>,
+{
+    let mut remaining = MAX_BATCH_THUMBNAIL_BYTES;
+    for slot in thumbnails {
+        let keep = match slot.as_ref() {
+            Some(thumb) if thumb.is_valid() => {
+                let len = thumb.decoded_byte_len().unwrap_or(usize::MAX);
+                if len <= remaining {
+                    remaining -= len;
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if !keep {
+            *slot = None;
+        }
+    }
+}
+
 /// Single payload item belonging to a `Transfer`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransferItem {
@@ -327,6 +461,9 @@ pub struct TransferItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conflict_resolution: Option<ConflictResolution>,
     pub is_clipboard_snapshot: bool,
+    /// Volatile optional preview thumbnail (`omnidrop` only, never persisted to SQLite).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<ItemThumbnail>,
 }
 
 /// Ephemeral clientless browser session, strictly scoped to `omnidrop`.

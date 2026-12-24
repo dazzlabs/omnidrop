@@ -19,7 +19,7 @@ use crate::paths::{ensure_private_dir_at, set_file_permissions_0600, DataDirLayo
 use crate::store::{validate_trust_record, RecoveryReport, StateStore, WebSessionAuditRecord};
 
 /// Current forward-migrated SQLite schema version recorded in `meta`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
 const META_SCHEMA_VERSION: &str = "schema_version";
 const META_RUNTIME_EPOCH: &str = "runtime_epoch";
@@ -139,6 +139,12 @@ CREATE TABLE IF NOT EXISTS web_session_audit (
     closed_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_web_session_audit_state ON web_session_audit(state);
+"#;
+
+const MIGRATION_V2_SQL: &str = r#"
+ALTER TABLE receive_settings ADD COLUMN auto_save_media_to_gallery INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE receive_settings ADD COLUMN auto_copy_trusted_clipboard_snapshot INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE trust_records ADD COLUMN last_lan_endpoints TEXT NOT NULL DEFAULT '[]';
 "#;
 
 /// SQLite WAL-backed [`StateStore`] owned exclusively by the `runtime.lock` holder.
@@ -489,7 +495,8 @@ impl StateStore for SqliteStateStore {
             .query_row(
                 "SELECT auto_accept_policy, conflict_policy, receive_directory, discoverable, \
                         allow_encrypted_relay, relay_endpoint, allow_web_sessions, \
-                        offer_timeout_seconds, max_auto_accept_bytes, keep_history_limit, updated_at \
+                        offer_timeout_seconds, max_auto_accept_bytes, keep_history_limit, \
+                        auto_save_media_to_gallery, auto_copy_trusted_clipboard_snapshot, updated_at \
                  FROM receive_settings WHERE singleton_id = 1",
                 [],
                 |row| {
@@ -505,6 +512,8 @@ impl StateStore for SqliteStateStore {
                         row.get::<_, Option<i64>>(8)?,
                         row.get::<_, i64>(9)?,
                         row.get::<_, i64>(10)?,
+                        row.get::<_, i64>(11)?,
+                        row.get::<_, i64>(12)?,
                     ))
                 },
             )
@@ -522,6 +531,8 @@ impl StateStore for SqliteStateStore {
             offer_timeout_seconds,
             max_auto_accept_bytes,
             keep_history_limit,
+            auto_save_media_to_gallery,
+            auto_copy_trusted_clipboard_snapshot,
             updated_at,
         )) = row_opt
         else {
@@ -576,6 +587,8 @@ impl StateStore for SqliteStateStore {
                 keep_history_limit,
                 "receive_settings.keep_history_limit",
             )?,
+            auto_save_media_to_gallery: auto_save_media_to_gallery != 0,
+            auto_copy_trusted_clipboard_snapshot: auto_copy_trusted_clipboard_snapshot != 0,
             updated_at: i64_to_u64(updated_at, "receive_settings.updated_at")?,
         }))
     }
@@ -604,8 +617,9 @@ impl StateStore for SqliteStateStore {
             "INSERT INTO receive_settings ( \
                  singleton_id, auto_accept_policy, conflict_policy, receive_directory, \
                  discoverable, allow_encrypted_relay, relay_endpoint, allow_web_sessions, \
-                 offer_timeout_seconds, max_auto_accept_bytes, keep_history_limit, updated_at \
-             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+                 offer_timeout_seconds, max_auto_accept_bytes, keep_history_limit, \
+                 auto_save_media_to_gallery, auto_copy_trusted_clipboard_snapshot, updated_at \
+             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
              ON CONFLICT(singleton_id) DO UPDATE SET \
                  auto_accept_policy = excluded.auto_accept_policy, \
                  conflict_policy = excluded.conflict_policy, \
@@ -617,6 +631,8 @@ impl StateStore for SqliteStateStore {
                  offer_timeout_seconds = excluded.offer_timeout_seconds, \
                  max_auto_accept_bytes = excluded.max_auto_accept_bytes, \
                  keep_history_limit = excluded.keep_history_limit, \
+                 auto_save_media_to_gallery = excluded.auto_save_media_to_gallery, \
+                 auto_copy_trusted_clipboard_snapshot = excluded.auto_copy_trusted_clipboard_snapshot, \
                  updated_at = excluded.updated_at",
             params![
                 settings.auto_accept_policy.as_str(),
@@ -629,6 +645,8 @@ impl StateStore for SqliteStateStore {
                 i64::from(settings.offer_timeout_seconds),
                 max_auto,
                 i64::from(settings.keep_history_limit),
+                bool_to_i64(settings.auto_save_media_to_gallery),
+                bool_to_i64(settings.auto_copy_trusted_clipboard_snapshot),
                 u64_to_i64(settings.updated_at, "receive_settings.updated_at")?,
             ],
         )
@@ -665,7 +683,7 @@ impl StateStore for SqliteStateStore {
                 .prepare(
                     "SELECT device_id, display_name_snapshot, device_kind, pinned_public_key, \
                             key_fingerprint, trust_level, paired_via, paired_at, created_at, \
-                            updated_at, last_verified_at \
+                            updated_at, last_verified_at, last_lan_endpoints \
                      FROM trust_records WHERE trust_level = ?1 ORDER BY device_id ASC",
                 )
                 .map_err(map_sql_err)?;
@@ -678,7 +696,7 @@ impl StateStore for SqliteStateStore {
                 .prepare(
                     "SELECT device_id, display_name_snapshot, device_kind, pinned_public_key, \
                             key_fingerprint, trust_level, paired_via, paired_at, created_at, \
-                            updated_at, last_verified_at \
+                            updated_at, last_verified_at, last_lan_endpoints \
                      FROM trust_records ORDER BY device_id ASC",
                 )
                 .map_err(map_sql_err)?;
@@ -695,7 +713,7 @@ impl StateStore for SqliteStateStore {
             .query_row(
                 "SELECT device_id, display_name_snapshot, device_kind, pinned_public_key, \
                         key_fingerprint, trust_level, paired_via, paired_at, created_at, \
-                        updated_at, last_verified_at \
+                        updated_at, last_verified_at, last_lan_endpoints \
                  FROM trust_records WHERE device_id = ?1",
                 params![device_id],
                 read_trust_record_row,
@@ -711,13 +729,20 @@ impl StateStore for SqliteStateStore {
         record: &TrustRecord,
     ) -> CoreResult<()> {
         validate_trust_record(protocol, record)?;
+        let last_lan_endpoints_json =
+            serde_json::to_string(&record.last_lan_endpoints).map_err(|err| {
+                CoreError::new(
+                    ErrorCode::StorageIoError,
+                    format!("failed to serialize trust_records.last_lan_endpoints: {err}"),
+                )
+            })?;
         let conn = self.lock_conn()?;
         conn.execute(
             "INSERT INTO trust_records ( \
                  device_id, display_name_snapshot, device_kind, pinned_public_key, \
                  key_fingerprint, trust_level, paired_via, paired_at, created_at, \
-                 updated_at, last_verified_at \
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+                 updated_at, last_verified_at, last_lan_endpoints \
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
              ON CONFLICT(device_id) DO UPDATE SET \
                  display_name_snapshot = excluded.display_name_snapshot, \
                  device_kind = excluded.device_kind, \
@@ -728,7 +753,8 @@ impl StateStore for SqliteStateStore {
                  paired_at = excluded.paired_at, \
                  created_at = excluded.created_at, \
                  updated_at = excluded.updated_at, \
-                 last_verified_at = excluded.last_verified_at",
+                 last_verified_at = excluded.last_verified_at, \
+                 last_lan_endpoints = excluded.last_lan_endpoints",
             params![
                 record.device_id,
                 record.display_name_snapshot,
@@ -741,6 +767,7 @@ impl StateStore for SqliteStateStore {
                 u64_to_i64(record.created_at, "trust_records.created_at")?,
                 u64_to_i64(record.updated_at, "trust_records.updated_at")?,
                 opt_u64_to_i64(record.last_verified_at, "trust_records.last_verified_at")?,
+                last_lan_endpoints_json,
             ],
         )
         .map_err(map_sql_err)?;
@@ -1160,6 +1187,13 @@ fn run_migrations(conn: &mut Connection) -> CoreResult<()> {
             params![META_CREATED_AT, now_ms.to_string()],
         )
         .map_err(map_sql_err)?;
+    }
+
+    if current_version < 2 {
+        tx.execute_batch(MIGRATION_V2_SQL).map_err(map_sql_err)?;
+    }
+
+    if current_version < CURRENT_SCHEMA_VERSION {
         tx.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2) \
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -1321,8 +1355,16 @@ fn read_trust_record_row(row: &Row<'_>) -> rusqlite::Result<CoreResult<TrustReco
     let created_at: i64 = row.get(8)?;
     let updated_at: i64 = row.get(9)?;
     let last_verified_at: Option<i64> = row.get(10)?;
+    let last_lan_endpoints_json: String = row.get(11)?;
 
     Ok((|| {
+        let last_lan_endpoints: Vec<String> = serde_json::from_str(&last_lan_endpoints_json)
+            .map_err(|err| {
+                CoreError::new(
+                    ErrorCode::StorageIoError,
+                    format!("invalid trust_records.last_lan_endpoints JSON: {err}"),
+                )
+            })?;
         Ok(TrustRecord {
             device_id,
             display_name_snapshot,
@@ -1335,6 +1377,7 @@ fn read_trust_record_row(row: &Row<'_>) -> rusqlite::Result<CoreResult<TrustReco
             created_at: i64_to_u64(created_at, "trust_records.created_at")?,
             updated_at: i64_to_u64(updated_at, "trust_records.updated_at")?,
             last_verified_at: opt_i64_to_u64(last_verified_at, "trust_records.last_verified_at")?,
+            last_lan_endpoints,
         })
     })())
 }
@@ -1435,6 +1478,7 @@ fn read_transfer_item_row(row: &Row<'_>) -> rusqlite::Result<CoreResult<Transfer
                 .map(parse_conflict_resolution)
                 .transpose()?,
             is_clipboard_snapshot: is_clipboard_snapshot != 0,
+            thumbnail: None,
         })
     })())
 }

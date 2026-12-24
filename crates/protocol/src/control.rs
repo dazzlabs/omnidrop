@@ -56,7 +56,7 @@ pub enum ControlMethod {
     #[serde(rename = "trust.remove")]
     TrustRemove,
 
-    // 2.5 Transfers (11)
+    // 2.5 Transfers (12)
     #[serde(rename = "transfer.create_draft")]
     TransferCreateDraft,
     #[serde(rename = "transfer.update_draft")]
@@ -65,6 +65,8 @@ pub enum ControlMethod {
     TransferSubmitDraft,
     #[serde(rename = "transfer.create_and_send")]
     TransferCreateAndSend,
+    #[serde(rename = "transfer.retry")]
+    TransferRetry,
     #[serde(rename = "transfer.accept")]
     TransferAccept,
     #[serde(rename = "transfer.reject")]
@@ -110,8 +112,8 @@ pub enum ControlMethod {
 }
 
 impl ControlMethod {
-    /// Complete ordered list of all 41 canonical Control API methods.
-    pub const ALL: [Self; 41] = [
+    /// Complete ordered list of all 42 canonical Control API methods.
+    pub const ALL: [Self; 42] = [
         // 2.1 Identity, Settings & Capabilities
         Self::IdentityGet,
         Self::IdentityUpdateDisplayName,
@@ -140,6 +142,7 @@ impl ControlMethod {
         Self::TransferUpdateDraft,
         Self::TransferSubmitDraft,
         Self::TransferCreateAndSend,
+        Self::TransferRetry,
         Self::TransferAccept,
         Self::TransferReject,
         Self::TransferCancel,
@@ -189,6 +192,7 @@ impl ControlMethod {
             Self::TransferUpdateDraft => "transfer.update_draft",
             Self::TransferSubmitDraft => "transfer.submit_draft",
             Self::TransferCreateAndSend => "transfer.create_and_send",
+            Self::TransferRetry => "transfer.retry",
             Self::TransferAccept => "transfer.accept",
             Self::TransferReject => "transfer.reject",
             Self::TransferCancel => "transfer.cancel",

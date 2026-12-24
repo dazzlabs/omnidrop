@@ -19,6 +19,10 @@ use crate::paths::{
 /// files live on the same volume as final commit targets.
 pub const STAGING_DIR_NAME: &str = ".omnidrop-staging";
 
+/// Default short-TTL window (10 minutes) for resuming interrupted `omnidrop`
+/// transfers before partial staging files are garbage-collected.
+pub const DEFAULT_RESUME_TTL_MS: u64 = 10 * 60 * 1000;
+
 /// Result of atomically committing a staged `.part` file into `receive_directory`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommittedFile {
@@ -179,6 +183,73 @@ impl StagingPaths {
         })?;
         set_file_permissions_0600(&part_path)?;
         Ok((part_path, file))
+    }
+
+    /// Opens an existing staged `.part` file without truncating for a short-TTL
+    /// `omnidrop` resume handshake, enforcing symlink rejection and confinement.
+    ///
+    /// Returns `(part_path, file_opened_read_write_at_end, current_byte_len)`.
+    pub fn open_part_file_for_resume(
+        &self,
+        transfer_id: &str,
+        item_id: &str,
+    ) -> CoreResult<(PathBuf, File, u64)> {
+        use std::io::{Seek, SeekFrom};
+
+        let canonical_root = self.ensure_receive_directory()?;
+        let staging_root = self.staging_root();
+        ensure_confined_private_dir(&staging_root, &canonical_root)?;
+        let transfer_dir = self.transfer_dir(transfer_id)?;
+        ensure_confined_private_dir(&transfer_dir, &canonical_root)?;
+
+        let part_path = self.item_part_path(transfer_id, item_id)?;
+        let meta = fs::symlink_metadata(&part_path).map_err(|err| {
+            let code = if err.kind() == ErrorKind::NotFound {
+                ErrorCode::StorageItemNotFound
+            } else {
+                ErrorCode::StorageIoError
+            };
+            CoreError::new(
+                code,
+                format!(
+                    "staged part file '{}' unavailable: {err}",
+                    part_path.display()
+                ),
+            )
+        })?;
+        if meta.file_type().is_symlink() {
+            return Err(CoreError::new(
+                ErrorCode::PathSymlinkRejected,
+                format!(
+                    "staged part path '{}' must not be a symlink",
+                    part_path.display()
+                ),
+            ));
+        }
+
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&part_path)
+            .map_err(|err| {
+                map_write_io_error(
+                    err,
+                    format!(
+                        "failed to open part file '{}' for resume",
+                        part_path.display()
+                    ),
+                )
+            })?;
+        let len = file.seek(SeekFrom::End(0)).map_err(|err| {
+            CoreError::new(
+                ErrorCode::StorageIoError,
+                format!(
+                    "failed seeking staged part file '{}': {err}",
+                    part_path.display()
+                ),
+            )
+        })?;
+        Ok((part_path, file, len))
     }
 
     /// Atomically commits `part_path` into `receive_dir` at `sanitized_rel_path`

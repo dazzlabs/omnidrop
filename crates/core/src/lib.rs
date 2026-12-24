@@ -18,10 +18,11 @@ pub use adapter::{
     ProtocolAdapter, PROTOCOL_PRIORITY,
 };
 pub use entities::{
-    ChannelCapabilities, Device, DeviceEndpoint, LocalIdentity, ProtocolAdapterCapabilities,
-    ProtocolAdapterConfig, ProtocolAdapterState, ReceiveSettings, RuntimeInstanceInfo, TimestampMs,
-    Transfer, TransferItem, TrustRecord, WebSession, DEFAULT_KEEP_HISTORY_LIMIT,
-    DEFAULT_OFFER_TIMEOUT_SECONDS, DEFAULT_RELAY_ENDPOINT,
+    sanitize_batch_thumbnails, ChannelCapabilities, Device, DeviceEndpoint, ItemThumbnail,
+    LocalIdentity, ProtocolAdapterCapabilities, ProtocolAdapterConfig, ProtocolAdapterState,
+    ReceiveSettings, RuntimeInstanceInfo, TimestampMs, Transfer, TransferItem, TrustRecord,
+    WebSession, DEFAULT_KEEP_HISTORY_LIMIT, DEFAULT_OFFER_TIMEOUT_SECONDS, DEFAULT_RELAY_ENDPOINT,
+    MAX_BATCH_THUMBNAIL_BYTES, MAX_ITEM_THUMBNAIL_BYTES, MAX_TRUST_LAST_LAN_ENDPOINTS,
 };
 pub use enums::{
     AdapterDirectionSupport, AdapterStatus, AutoAcceptPolicy, ChannelKind, ClientKind,
@@ -481,6 +482,7 @@ mod tests {
             created_at: 250,
             updated_at: 300,
             last_verified_at: Some(300),
+            last_lan_endpoints: vec!["192.168.1.42:49200".into()],
         };
         let trust_json = serde_json::to_value(&trust).unwrap();
         assert_eq!(trust_json["display_name_snapshot"], "iPhone");
@@ -1031,6 +1033,7 @@ mod tests {
             final_path: None,
             conflict_resolution: None,
             is_clipboard_snapshot: false,
+            thumbnail: None,
         }
     }
 
@@ -1406,5 +1409,156 @@ mod tests {
             AdapterStatus::Available,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn trust_record_last_lan_endpoints_dedups_and_caps_at_three() {
+        let mut trust = TrustRecord {
+            device_id: "dev-1".into(),
+            display_name_snapshot: "Peer".into(),
+            device_kind: DeviceKind::Desktop,
+            pinned_public_key: Some("ed25519:pub".into()),
+            key_fingerprint: Some("ABCD".into()),
+            trust_level: TrustLevel::Trusted,
+            paired_via: Some("qr_code".into()),
+            paired_at: Some(1),
+            created_at: 1,
+            updated_at: 1,
+            last_verified_at: Some(1),
+            last_lan_endpoints: Vec::new(),
+        };
+        trust.record_lan_endpoint("192.168.1.10:49200");
+        trust.record_lan_endpoint("192.168.1.11:49200");
+        trust.record_lan_endpoint("192.168.1.12:49200");
+        trust.record_lan_endpoint("192.168.1.13:49200");
+        assert_eq!(
+            trust.last_lan_endpoints,
+            vec![
+                "192.168.1.13:49200",
+                "192.168.1.12:49200",
+                "192.168.1.11:49200",
+            ]
+        );
+        trust.record_lan_endpoint("192.168.1.11:49200");
+        assert_eq!(
+            trust.last_lan_endpoints,
+            vec![
+                "192.168.1.11:49200",
+                "192.168.1.13:49200",
+                "192.168.1.12:49200",
+            ]
+        );
+    }
+
+    #[test]
+    fn auto_copy_clipboard_snapshot_enforces_all_six_conditions() {
+        let mut settings = ReceiveSettings::with_defaults("/tmp/recv", 100);
+        assert!(!settings.auto_copy_trusted_clipboard_snapshot);
+        assert!(!settings.auto_save_media_to_gallery);
+
+        let mut item = sample_item(ItemKind::Text, 12);
+        item.is_clipboard_snapshot = true;
+
+        // Default off -> false
+        assert!(!settings.should_auto_copy_clipboard_snapshot(
+            ProtocolKind::Omnidrop,
+            TrustLevel::Trusted,
+            false,
+            true,
+            &item,
+        ));
+
+        settings.auto_copy_trusted_clipboard_snapshot = true;
+        // All 6 conditions satisfied -> true
+        assert!(settings.should_auto_copy_clipboard_snapshot(
+            ProtocolKind::Omnidrop,
+            TrustLevel::Trusted,
+            false,
+            true,
+            &item,
+        ));
+        // Third-party protocol -> false
+        assert!(!settings.should_auto_copy_clipboard_snapshot(
+            ProtocolKind::Localsend,
+            TrustLevel::Trusted,
+            false,
+            true,
+            &item,
+        ));
+        // Untrusted -> false
+        assert!(!settings.should_auto_copy_clipboard_snapshot(
+            ProtocolKind::Omnidrop,
+            TrustLevel::Untrusted,
+            false,
+            true,
+            &item,
+        ));
+        // Key mismatch -> false
+        assert!(!settings.should_auto_copy_clipboard_snapshot(
+            ProtocolKind::Omnidrop,
+            TrustLevel::Trusted,
+            true,
+            true,
+            &item,
+        ));
+        // Not auto-accepted -> false
+        assert!(!settings.should_auto_copy_clipboard_snapshot(
+            ProtocolKind::Omnidrop,
+            TrustLevel::Trusted,
+            false,
+            false,
+            &item,
+        ));
+        // File item -> false
+        let mut file_item = sample_item(ItemKind::File, 12);
+        file_item.is_clipboard_snapshot = true;
+        assert!(!settings.should_auto_copy_clipboard_snapshot(
+            ProtocolKind::Omnidrop,
+            TrustLevel::Trusted,
+            false,
+            true,
+            &file_item,
+        ));
+        // Not a clipboard snapshot -> false
+        item.is_clipboard_snapshot = false;
+        assert!(!settings.should_auto_copy_clipboard_snapshot(
+            ProtocolKind::Omnidrop,
+            TrustLevel::Trusted,
+            false,
+            true,
+            &item,
+        ));
+    }
+
+    #[test]
+    fn batch_thumbnail_sanitization_enforces_mime_item_and_batch_limits() {
+        let valid_12k = "AAAA".repeat(4000); // 12,000 bytes
+        let oversized_20k = "AAAA".repeat(7000); // 21,000 bytes (> 16 KiB)
+
+        let mut slots: Vec<Option<ItemThumbnail>> = vec![
+            // Invalid MIME -> dropped
+            Some(ItemThumbnail {
+                mime_type: "image/svg+xml".into(),
+                data_base64: "AAAA".into(),
+            }),
+            // Oversized (> 16 KiB) -> dropped
+            Some(ItemThumbnail {
+                mime_type: "image/png".into(),
+                data_base64: oversized_20k,
+            }),
+        ];
+        // Add 12 valid 12 KiB thumbnails -> only first 10 fit in 128 KiB batch budget (120 KiB <= 128 KiB).
+        for _ in 0..12 {
+            slots.push(Some(ItemThumbnail {
+                mime_type: "image/jpeg".into(),
+                data_base64: valid_12k.clone(),
+            }));
+        }
+
+        sanitize_batch_thumbnails(slots.iter_mut());
+        assert!(slots[0].is_none());
+        assert!(slots[1].is_none());
+        let kept = slots[2..].iter().filter(|s| s.is_some()).count();
+        assert_eq!(kept, 10);
     }
 }

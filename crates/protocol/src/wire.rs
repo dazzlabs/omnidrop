@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use omnidrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode, ItemKind};
+use omnidrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode, ItemKind, ItemThumbnail};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -224,6 +224,17 @@ pub struct WireOfferItem {
     pub inline_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<ItemThumbnail>,
+}
+
+/// Verified partial-staging resume state reported by a receiver for a single item
+/// during an `omnidrop` short-TTL resume handshake.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireItemResumeState {
+    pub item_id: String,
+    pub verified_offset: u64,
+    pub prefix_sha256: String,
 }
 
 /// Encrypted `OFFER` payload declaring the transfer manifest.
@@ -234,12 +245,24 @@ pub struct OfferPayload {
     pub total_bytes: u64,
     #[serde(default)]
     pub is_clipboard_snapshot: bool,
+    /// Optional short-TTL resume token from an interrupted transfer to the same peer/channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_token: Option<String>,
 }
 
 /// Encrypted `OFFER_ACCEPT` payload sent by the receiver.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OfferAcceptPayload {
     pub transfer_id: String,
+    /// Optional subset of accepted `item_id`s (`None` means accept all items).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_item_ids: Option<Vec<String>>,
+    /// Short-TTL resume token issued by the receiver for this transfer session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_token: Option<String>,
+    /// Verified partial staging offsets available to resume when sender supplied a matching `resume_token`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resume_items: Vec<WireItemResumeState>,
 }
 
 /// Encrypted `OFFER_REJECT` payload sent by the receiver.
@@ -785,9 +808,11 @@ mod tests {
                 mime_type: Some("image/jpeg".into()),
                 inline_text: None,
                 sha256: Some("abc".into()),
+                thumbnail: None,
             }],
             total_bytes: 1024,
             is_clipboard_snapshot: false,
+            resume_token: None,
         };
         let offer_frame = encode_encrypted_frame(
             &mut init_ch,
@@ -815,6 +840,9 @@ mod tests {
         // Responder replies with OfferAccept
         let accept = OfferAcceptPayload {
             transfer_id: "tr-99".into(),
+            accepted_item_ids: None,
+            resume_token: None,
+            resume_items: Vec::new(),
         };
         let accept_frame = encode_encrypted_frame(
             &mut resp_ch,

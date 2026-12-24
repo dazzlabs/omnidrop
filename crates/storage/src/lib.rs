@@ -24,7 +24,8 @@ pub use paths::{
 };
 pub use sqlite::{SqliteStateStore, CURRENT_SCHEMA_VERSION};
 pub use staging::{
-    commit_atomic, commit_atomic_with_resolution, CommittedFile, StagingPaths, STAGING_DIR_NAME,
+    commit_atomic, commit_atomic_with_resolution, CommittedFile, StagingPaths,
+    DEFAULT_RESUME_TTL_MS, STAGING_DIR_NAME,
 };
 pub use store::{
     validate_trust_record, validate_trust_record_scope, MemoryStateStore, RecoveryReport,
@@ -126,6 +127,7 @@ mod tests {
             final_path: final_path.map(str::to_string),
             conflict_resolution: final_path.map(|_| ConflictResolution::None),
             is_clipboard_snapshot: false,
+            thumbnail: None,
         }
     }
 
@@ -628,6 +630,7 @@ mod tests {
                 created_at: 100,
                 updated_at: 100,
                 last_verified_at: Some(100),
+                last_lan_endpoints: Vec::new(),
             };
 
             // Reject non-omnidrop protocols.
@@ -760,6 +763,7 @@ mod tests {
             created_at: 1_700_000_002_000,
             updated_at: 1_700_000_002_500,
             last_verified_at: Some(1_700_000_002_500),
+            last_lan_endpoints: vec!["192.168.1.42:49200".into()],
         };
         let blocked = TrustRecord {
             device_id: "dev-peer-blocked".into(),
@@ -773,6 +777,7 @@ mod tests {
             created_at: 1_700_000_003_000,
             updated_at: 1_700_000_003_000,
             last_verified_at: None,
+            last_lan_endpoints: Vec::new(),
         };
 
         let tr_completed = sample_transfer("tr-1", TransferState::Completed, 1000);

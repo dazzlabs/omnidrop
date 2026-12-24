@@ -464,6 +464,12 @@ impl Sha256Hasher {
     pub fn finalize_hex(self) -> String {
         hex::encode(self.finalize_bytes())
     }
+
+    /// Returns the 64-character lowercase hex digest of bytes hashed so far
+    /// without consuming the running hasher state.
+    pub fn clone_digest_hex(&self) -> String {
+        self.clone().finalize_hex()
+    }
 }
 
 /// Computes the 64-character lowercase SHA-256 hex digest of `data`.
