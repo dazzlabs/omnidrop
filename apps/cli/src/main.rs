@@ -578,6 +578,20 @@ async fn handle_status<WOut: Write, WErr: Write>(
         .await;
     }
 
+    if let Some(ref transfer_id) = args.retry {
+        return handle_status_retry(
+            cli,
+            transfer_id,
+            args.include_completed,
+            layout,
+            explicit_ipc,
+            is_tty,
+            stdout,
+            stderr,
+        )
+        .await;
+    }
+
     if args.clear {
         return handle_status_clear(
             cli,
@@ -863,6 +877,59 @@ async fn handle_status_cancel<WOut: Write, WErr: Write>(
                     "{}\t{}",
                     val["transfer_id"].as_str().unwrap_or(transfer_id),
                     val["state"].as_str().unwrap_or("cancelled")
+                );
+                CliExitCode::Success
+            }
+        }
+        Err(err) => emit_core_error(cli, &err, stderr),
+    };
+
+    let _ = runtime.finish().await;
+    exit_code
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_status_retry<WOut: Write, WErr: Write>(
+    cli: &Cli,
+    transfer_id: &str,
+    include_completed: bool,
+    layout: &DataDirLayout,
+    explicit_ipc: Option<&Path>,
+    _is_tty: bool,
+    stdout: &mut WOut,
+    stderr: &mut WErr,
+) -> CliExitCode {
+    let json_out = match cli.parse_json_output(TRANSFER_JSON_FIELDS) {
+        Err(err) => {
+            let _ = writeln!(stderr, "{err}");
+            return CliExitCode::UsageError;
+        }
+        Ok(j) => j,
+    };
+
+    let runtime = match CliRuntime::connect_attach_first(layout, explicit_ipc, false).await {
+        Ok(rt) => rt,
+        Err(err) => return emit_core_error(cli, &err, stderr),
+    };
+
+    let params = json!({
+        "transfer_id": transfer_id.trim(),
+        "include_completed": include_completed,
+    });
+    let exit_code = match runtime
+        .call(ControlMethod::TransferRetry, Some(params))
+        .await
+    {
+        Ok(val) => {
+            if let Some(ref json_out) = json_out {
+                write_json_object(&val, json_out, stdout, stderr)
+            } else {
+                let new_id = val["transfer_id"].as_str().unwrap_or(transfer_id);
+                let state = val["state"].as_str().unwrap_or("offering");
+                let count = val["item_count"].as_u64().unwrap_or(0);
+                let _ = writeln!(
+                    stdout,
+                    "Retried transfer {transfer_id} -> {new_id} ({state}, {count} item(s))"
                 );
                 CliExitCode::Success
             }
@@ -1176,6 +1243,14 @@ async fn fetch_config_entries(runtime: &CliRuntime) -> CoreResult<Vec<(String, V
             "keep_history_limit".into(),
             Value::Number(settings.keep_history_limit.into()),
         ),
+        (
+            "auto_save_media_to_gallery".into(),
+            Value::Bool(settings.auto_save_media_to_gallery),
+        ),
+        (
+            "auto_copy_trusted_clipboard_snapshot".into(),
+            Value::Bool(settings.auto_copy_trusted_clipboard_snapshot),
+        ),
     ];
 
     for cfg in &settings.protocol_configs {
@@ -1336,6 +1411,37 @@ async fn execute_config_set(
                 )
                 .await?;
             Ok(("discoverable".into(), updated["discoverable"].clone()))
+        }
+        "auto_save_media_to_gallery" => {
+            reject_unset(args)?;
+            let b = parse_bool_arg("auto_save_media_to_gallery", require_config_value(args)?)?;
+            let updated = runtime
+                .call(
+                    ControlMethod::SettingsUpdate,
+                    Some(json!({ "auto_save_media_to_gallery": b })),
+                )
+                .await?;
+            Ok((
+                "auto_save_media_to_gallery".into(),
+                updated["auto_save_media_to_gallery"].clone(),
+            ))
+        }
+        "auto_copy_trusted_clipboard_snapshot" => {
+            reject_unset(args)?;
+            let b = parse_bool_arg(
+                "auto_copy_trusted_clipboard_snapshot",
+                require_config_value(args)?,
+            )?;
+            let updated = runtime
+                .call(
+                    ControlMethod::SettingsUpdate,
+                    Some(json!({ "auto_copy_trusted_clipboard_snapshot": b })),
+                )
+                .await?;
+            Ok((
+                "auto_copy_trusted_clipboard_snapshot".into(),
+                updated["auto_copy_trusted_clipboard_snapshot"].clone(),
+            ))
         }
         "allow_encrypted_relay" => {
             reject_unset(args)?;

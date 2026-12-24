@@ -161,14 +161,15 @@ LEARN MORE
 | `-d, --to <device>` | 目标设备的 `device_id` 或在线展示名称；在交互式 TTY 下省略时弹出方向键设备选择列表，非交互模式下省略或名称歧义返回退出码 `2`。 |
 | `-p, --protocol <kind>` | 单次协议覆写（`omnidrop \| localsend \| quick_share \| airdrop`）；默认取目标 `Device.preferred_protocol`（存在 `omnidrop` 端点时恒优先）。 |
 | `--text <content>` | 发送纯文本或链接内容（映射为 `ItemKind = text \| link`）。 |
-| `--clipboard` | 显式抓取一次本机系统剪贴板快照发送（标记 `is_clipboard_snapshot = true`）。 |
+| `--clipboard` | 显式抓取一次本机系统剪贴板快照发送（支持文本、链接及 PNG 位图截图；标记 `is_clipboard_snapshot = true`，临时 PNG 在传输终态或取消后自动清理）。 |
+| `--name <filename>` | 为标准输入（`stdin`）管道流指定接收文件名，并以 `ItemKind = file` 流式发送（同时支持非 UTF-8 二进制管道流）。 |
 | `--pin <pin>` | 向启用了 PIN 保护的目标接收端（如 `localsend`）提供接收 PIN；交互式 TTY 遇到 `ADAPTER_PIN_REQUIRED` / `ADAPTER_PIN_INVALID` 时可自动触发遮蔽输入提示，避免明文 PIN 暴露于进程参数列表。 |
 | `--detach` | 后台移交模式（`detach_on_disconnect = true`）；仅附着于 `desktop \| daemon` 时允许，在 `cli_ephemeral` 下立即返回 `RUNTIME_DETACH_UNSUPPORTED`（退出码 `2`）。 |
 | `--json` | 向 `stdout` 输出结构化 JSON（前台持续跟踪时逐行输出 NDJSON 事件与最终终态摘要）。 |
 
 - **绑定控制 API 与事件**：（独立模式先 `discovery.start`）`discovery.list_devices`、`transfer.create_and_send`（需交互选目标或 PIN 重试时经 `transfer.create_draft` + `transfer.update_draft` + `transfer.submit_draft`）、`events.subscribe` / `events.unsubscribe`（`transfer.state_changed`、`transfer.progress`、`transfer.completed`、`trust.key_mismatch`）、`transfer.cancel`。
 - **关键行为约束**：
-  - **载荷与 `stdin` 自动读取**：当未传入 `[path...]`、`--text`、`--clipboard` 且 `stdin` 为非交互管道/重定向时自动读取 `stdin`（亦支持显式传入 `-` 位置参数）；所有 `stdin` 载荷须完整读至 EOF 并校验为合法 UTF-8 后再提交（非 UTF-8 二进制流返回 `INVALID_ARGUMENT` / 退出码 `2` 并提示改传文件路径）。
+  - **载荷与 `stdin` 自动读取**：当未传入 `[path...]`、`--text`、`--clipboard` 且 `stdin` 为非交互管道/重定向时自动读取 `stdin`（亦支持显式传入 `-` 位置参数）；未指定 `--name` 且内容为合法 UTF-8 时默认按 `ItemKind = text` 发送；若传入 `--name <filename>` 或输入为非 UTF-8 二进制流，则流式暂存为临时文件并以 `ItemKind = file` 发送（前台模式传输结束后自动清理临时文件）。
   - **路径规范化与能力预检**：全部 `[path...]` 相对路径先按 CLI 当前工作目录解析为规范绝对路径并校验可读；提交前由运行时严格执行 `ProtocolAdapterCapabilities` 预检（如向不支持目录的协议发目录返回 `ADAPTER_CAPABILITY_UNSUPPORTED` / 退出码 `2`），**严禁**从失败的 `omnidrop` 静默降级至第三方协议。
   - **核验码与 PIN 重试**：收到 `ADAPTER_PIN_REQUIRED` / `ADAPTER_PIN_INVALID` 时，TTY 在 `stderr` 提示遮蔽输入 PIN 并基于同一 `draft` 重试提交，非交互模式退出码 `3`；进入 `waiting_acceptance` 若事件携带 `Transfer.verification_code`（如 `quick_share`），在 `stderr` 醒目打印供双端比对。
   - **前台取消与后台移交**：默认前台（`detach_on_disconnect = false`）将进度输出至 `stderr`，`Ctrl+C` 调用 `transfer.cancel` 并以退出码 `4` 退出；`--detach` 须在 `stdin` 缓冲完成且确认传输进入 `offering`（或自动接受进入 `transferring`）后输出 `transfer_id` 摘要并 `runtime.detach` 返回 `0`。
@@ -219,6 +220,7 @@ LEARN MORE
 | `--history` | 展示近期历史传输记录（支持通过 `-L, --limit <n>` 控制返回条数，正整数）。 |
 | `-L, --limit <n>` | 与 `--history` 配合限制单次输出的历史传输条数。 |
 | `--cancel <id>` | 取消指定未终结传输（`transfer.cancel`，含桌面端或先前 `--detach` 发起的活跃传输）；对已 `cancelled` 幂等返回 `0`，对已 `completed` 返回 `INVALID_STATE_TRANSITION`（退出码 `2`）。 |
+| `--retry <id>` | 对 `failed` / `cancelled` / `expired` 的出站传输调用 `transfer.retry`，默认仅重试未完成条目并生成新的 `transfer_id`（可配合隐藏标志 `--include-completed` 重发全部条目）。 |
 | `--clear` | 清理已终结传输历史记录（`transfer.clear_history` / 单条 `transfer.delete_history`），明确告知**不会删除磁盘上已保存的文件**；TTY 下要求二次确认，非交互模式须配合 `-f/--force`（否则退出码 `2`）。 |
 | `-f, --force` | 与 `--clear` 配合跳过交互确认。 |
 | `-w, --watch` | 持续订阅 `events.subscribe` 实时刷新运行时、适配器与传输状态变化（配合 `--json` 按行输出 NDJSON；仅只读观测，`Ctrl+C` 停止观察并返回 `4`，**不取消**被观察传输）。 |

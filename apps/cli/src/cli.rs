@@ -320,6 +320,10 @@ pub struct SendArgs {
     #[arg(long)]
     pub clipboard: bool,
 
+    /// Filename to assign when piping binary or text data from stdin.
+    #[arg(long, value_name = "filename")]
+    pub name: Option<String>,
+
     /// Receiver PIN (prompts if required).
     #[arg(long, value_name = "string", conflicts_with = "pin_stdin")]
     pub pin: Option<String>,
@@ -425,6 +429,10 @@ pub struct ReceiveArgs {
     /// Hidden: maximum seconds to wait for an offer before timing out.
     #[arg(long, hide = true, value_name = "seconds")]
     pub timeout: Option<u64>,
+
+    /// Hidden: accept only the specified comma-separated item IDs (`omnidrop` only).
+    #[arg(long, hide = true, value_delimiter = ',', value_name = "item-ids")]
+    pub select: Option<Vec<String>>,
 }
 
 /// `omnidrop device [subcommand]` (omitting subcommand defaults to `list`).
@@ -782,9 +790,21 @@ pub struct StatusArgs {
     #[arg(
         long,
         value_name = "string",
-        conflicts_with_all = ["history", "clear", "watch"]
+        conflicts_with_all = ["history", "clear", "watch", "retry"]
     )]
     pub cancel: Option<String>,
+
+    /// Retry unfinished items of a failed, cancelled, or expired outgoing transfer by ID.
+    #[arg(
+        long,
+        value_name = "string",
+        conflicts_with_all = ["history", "cancel", "clear", "watch"]
+    )]
+    pub retry: Option<String>,
+
+    /// Hidden: include already-completed items when retrying with `--retry`.
+    #[arg(long, hide = true)]
+    pub include_completed: bool,
 
     /// Clear completed transfer history (keeps saved files).
     #[arg(long, conflicts_with_all = ["history", "cancel", "watch"])]

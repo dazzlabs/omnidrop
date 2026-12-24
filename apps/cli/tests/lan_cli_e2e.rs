@@ -513,14 +513,23 @@ fn two_daemon_lan_probe_pair_file_dir_stdin_and_cancel_e2e() {
         "hello omnidrop auto stdin\n"
     );
 
-    // Verify non-UTF-8 binary stdin is rejected before IPC with exit 2 (`INVALID_ARGUMENT`).
-    let bad_stdin = run_cli_with_stdin(
+    // Verify non-UTF-8 binary stdin with `--name` streams as a file item and arrives intact (Issue #12).
+    let bin_payload: &[u8] = &[0xff, 0xfe, 0x00, 0x80, 0x42, 0x99];
+    let bin_stdin = run_cli_with_stdin(
         &alice_dir,
-        &["send", "-d", &bob_id],
-        &[0xff, 0xfe, 0x00, 0x80],
+        &["send", "-d", &bob_id, "--name", "streamed.bin", "--json"],
+        bin_payload,
     );
-    assert_eq!(bad_stdin.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&bad_stdin.stderr).contains("INVALID_ARGUMENT"));
+    assert_eq!(
+        bin_stdin.status.code(),
+        Some(0),
+        "binary stdin send failed: {}",
+        String::from_utf8_lossy(&bin_stdin.stderr)
+    );
+    assert_eq!(
+        fs::read(bob_default_recv.join("streamed.bin")).unwrap(),
+        bin_payload
+    );
 
     // 7. Verify `--detach` + direct `<host>:<port>` auto-probe targeting on attached daemon.
     let detach_out = parse_json(

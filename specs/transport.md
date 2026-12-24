@@ -102,7 +102,8 @@ OmniDrop 使用统一的传输通道枚举 `ChannelKind` 抽象五类异构通�
 
 在企业网络或公共 Wi-Fi 开启客户端隔离/屏蔽组播（mDNS 不可用）时，OmniDrop 协议（`omnidrop`）提供不依赖广播的直连路径：
 
-- **手动目标探测**：用户输入对端局域网地址与端口（`host:port`），通过 `discovery.probe_endpoint` 建立 `omnidrop` 加密握手并获取经签名验证的 `Device` 信息（若对端服务不兼容 `omnidrop` 协议则返回 `ADAPTER_PROTOCOL_INCOMPATIBLE`）。
+- **手动目标探测与 `#<last-octet>` 速连**：用户输入对端局域网地址与端口（`host:port`），或同网段 IPv4 尾段简写（`#<last-octet>` / `#<last-octet>:<port>`，自动拼接本机当前活跃 IPv4 网段前缀与默认端口），通过 `discovery.probe_endpoint` 建立 `omnidrop` 加密握手并获取经签名验证的 `Device` 信息（若对端服务不兼容 `omnidrop` 协议则返回 `ADAPTER_PROTOCOL_INCOMPATIBLE`）。
+- **已信任设备历史地址自动单播探活**：对已信任的 `omnidrop` 对端，`TrustRecord.last_lan_endpoints` 本地记忆最近可达的最多 3 条局域网 `ip:port` 地址；执行 `discovery.start` 或 `discovery.refresh` 时，对未出现在 mDNS 发现列表中的已信任设备自动发起短超时并发单播探活，校验钉扎公钥通过后恢复为局域网直连在线设备（公钥变更仍强制触发 `TRUST_KEY_MISMATCH` 阻断）。
 - **二维码直连提示（`lan_hints`）**：配对二维码与临时会话载荷可携带本机候选局域网地址列表（IPv4/IPv6 + 端口），扫码端跳过广播等待，直接对候选地址发起直连探测。
 - 无论通过广播、手动输入还是二维码提示发现的 `omnidrop` 对端，都必须走完整的身份公钥校验与信任检查流程，不存在“免验证白名单通道”。
 
@@ -291,5 +292,5 @@ flowchart TD
 
 ## 8. 待决问题（Open Questions）
 
-- `web_local` 在非公网域名下的浏览器安全上下文（HTTPS 要求）实现策略：在需要调用受限浏览器 API（如剪贴板或 Web 加密接口）时，是采用本地自签名证书配合二维码指纹引导，还是统一通过本地直连 DNS 映射或降级至应用层校验，待安全评审后收敛。
+- `web_local` 局域网零证书告警方案已收敛：纯局域网直连入口采用本地 HTTP 端点配合严格位于浏览器 URL Fragment 中的高熵会话密钥证明（`#k=<session_secret>`，加载后立即从地址栏剥离，不随请求发送）并支持 Private Network Access 预检响应头，确保 iOS Safari、Android Chrome 与桌面浏览器均零证书告警即扫即用。
 - 公共中继 `omnidrop.dazzlabs.io` 的默认单房间速率上限、并发连接配额与单次会话最大持续时长具体数值，需结合上线前基准容量评估确定。

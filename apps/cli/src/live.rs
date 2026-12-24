@@ -1,8 +1,10 @@
 //! Live event-driven CLI workflows for `device`, `send`, `receive`, and `web`.
 
 use std::collections::{HashSet, VecDeque};
+use std::fs;
 use std::io::{self, BufRead, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use omnidrop_core::{
@@ -503,6 +505,39 @@ fn validate_probe_endpoint(
             ));
         }
         return Ok(Some(protocol.unwrap_or(ProtocolKind::Localsend)));
+    }
+
+    if let Some(rest) = trimmed.strip_prefix('#') {
+        if let Some(proto) = protocol {
+            if proto != ProtocolKind::Omnidrop {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("{proto} probe does not support `#<last-octet>` shorthand"),
+                ));
+            }
+        }
+        let octet_str = rest.split_once(':').map(|(o, _)| o).unwrap_or(rest).trim();
+        if octet_str.parse::<u8>().is_err() {
+            return Err(CoreError::new(
+                ErrorCode::InvalidArgument,
+                format!("invalid IPv4 last octet `{raw}` (expected `#0`..`#255`)"),
+            ));
+        }
+        if let Some((_, p)) = rest.split_once(':') {
+            let parsed_port = p.trim().parse::<u16>().map_err(|_| {
+                CoreError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("invalid port in shorthand endpoint `{raw}`"),
+                )
+            })?;
+            if parsed_port == 0 {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidArgument,
+                    "endpoint port must be in 1..=65535",
+                ));
+            }
+        }
+        return Ok(Some(ProtocolKind::Omnidrop));
     }
 
     parse_host_port(trimmed)?;
@@ -1244,13 +1279,17 @@ pub(crate) async fn handle_send<WOut: Write, WErr: Write>(
         );
     }
 
-    let items = match build_send_items(args, stdin_is_tty) {
-        Ok(items) => items,
+    let (items, mut temp_guard) = match build_send_items(args, stdin_is_tty) {
+        Ok(res) => res,
         Err(err) => {
             let _ = runtime.finish().await;
             return emit_core_error(cli, &err, stderr);
         }
     };
+    if args.detach {
+        // Detached transfer continues in daemon/desktop after CLI exits, so keep staged temp files.
+        temp_guard.disarm();
+    }
 
     let pin = if args.pin_stdin {
         match read_pin_from_stdin() {
@@ -1750,8 +1789,38 @@ async fn resolve_send_target_device(
     Ok((trimmed.to_string(), protocol_override))
 }
 
-fn build_send_items(args: &SendArgs, stdin_is_tty: bool) -> CoreResult<Vec<Value>> {
+struct TempSendFilesGuard {
+    paths: Vec<PathBuf>,
+}
+
+impl TempSendFilesGuard {
+    fn new() -> Self {
+        Self { paths: Vec::new() }
+    }
+
+    fn push(&mut self, path: PathBuf) {
+        self.paths.push(path);
+    }
+
+    fn disarm(&mut self) {
+        self.paths.clear();
+    }
+}
+
+impl Drop for TempSendFilesGuard {
+    fn drop(&mut self) {
+        for path in &self.paths {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+fn build_send_items(
+    args: &SendArgs,
+    stdin_is_tty: bool,
+) -> CoreResult<(Vec<Value>, TempSendFilesGuard)> {
     let mut items = Vec::new();
+    let mut temp_guard = TempSendFilesGuard::new();
     let mut stdin_consumed = false;
 
     for raw_path in &args.paths {
@@ -1763,11 +1832,11 @@ fn build_send_items(args: &SendArgs, stdin_is_tty: bool) -> CoreResult<Vec<Value
                 ));
             }
             stdin_consumed = true;
-            let content = read_utf8_payload_from_stdin()?;
-            items.push(json!({
-                "kind": ItemKind::Text,
-                "inline_text": content,
-            }));
+            let (item, temp_path) = read_payload_from_stdin(args.name.as_deref())?;
+            if let Some(p) = temp_path {
+                temp_guard.push(p);
+            }
+            items.push(item);
         } else {
             let (canon, is_dir) = canonicalize_source_path_no_symlink(raw_path)?;
             let kind = if is_dir {
@@ -1820,15 +1889,15 @@ fn build_send_items(args: &SendArgs, stdin_is_tty: bool) -> CoreResult<Vec<Value
     }
 
     if args.clipboard {
-        let clip_text = read_clipboard_text()?;
-        items.push(json!({
-            "kind": ItemKind::Text,
-            "inline_text": clip_text,
-        }));
+        let (clip_item, temp_path) = read_clipboard_payload()?;
+        if let Some(p) = temp_path {
+            temp_guard.push(p);
+        }
+        items.push(clip_item);
     }
 
-    // Automatically read piped UTF-8 stdin when stdin is not a TTY and no
-    // explicit path / `--text` / `--clipboard` payload was given.
+    // Automatically read piped stdin (UTF-8 text or binary stream) when stdin is not a TTY
+    // and no explicit path / `--text` / `--clipboard` payload was given.
     if items.is_empty() && !stdin_is_tty {
         if args.pin_stdin {
             return Err(CoreError::new(
@@ -1836,53 +1905,146 @@ fn build_send_items(args: &SendArgs, stdin_is_tty: bool) -> CoreResult<Vec<Value
                 "`--pin-stdin` cannot be combined with reading payload from stdin",
             ));
         }
-        let content = read_utf8_payload_from_stdin()?;
-        items.push(json!({
-            "kind": ItemKind::Text,
-            "inline_text": content,
-        }));
+        let (item, temp_path) = read_payload_from_stdin(args.name.as_deref())?;
+        if let Some(p) = temp_path {
+            temp_guard.push(p);
+        }
+        items.push(item);
     }
 
     if items.is_empty() {
         return Err(CoreError::new(
             ErrorCode::InvalidArgument,
-            "no payload items specified (pass file/folder paths, `--text`, `--clipboard`, or pipe UTF-8 text to stdin)",
+            "no payload items specified (pass file/folder paths, `--text`, `--clipboard`, or pipe data to stdin)",
         ));
     }
 
-    Ok(items)
+    Ok((items, temp_guard))
 }
 
-fn read_clipboard_text() -> CoreResult<String> {
+fn write_temp_staged_file(prefix: &str, file_name: &str, bytes: &[u8]) -> CoreResult<PathBuf> {
+    let safe_name = omnidrop_core::sanitize_relative_path(file_name).map_err(|_| {
+        CoreError::new(
+            ErrorCode::InvalidArgument,
+            format!("invalid filename `{file_name}`"),
+        )
+    })?;
+    if safe_name.contains('/') {
+        return Err(CoreError::new(
+            ErrorCode::InvalidArgument,
+            format!("filename `{file_name}` must be a single path segment without `/`"),
+        ));
+    }
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "omnidrop-{prefix}-{}-{nanos}-{seq}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).map_err(|err| {
+        CoreError::new(
+            ErrorCode::StorageIoError,
+            format!("failed creating temporary staging dir: {err}"),
+        )
+    })?;
+    let path = dir.join(&safe_name);
+    fs::write(&path, bytes).map_err(|err| {
+        CoreError::new(
+            ErrorCode::StorageIoError,
+            format!("failed writing temporary staged file: {err}"),
+        )
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(path)
+}
+
+fn read_clipboard_payload() -> CoreResult<(Value, Option<PathBuf>)> {
     #[cfg(target_os = "macos")]
     {
-        let output = std::process::Command::new("pbpaste")
-            .output()
-            .map_err(|err| {
-                CoreError::new(
-                    ErrorCode::AdapterCapabilityUnsupported,
-                    format!("failed to read clipboard via pbpaste: {err}"),
-                )
-            })?;
-        if !output.status.success() {
-            return Err(CoreError::new(
-                ErrorCode::AdapterCapabilityUnsupported,
-                "failed to read clipboard content",
-            ));
+        // 1. Check for UTF-8 text on the pasteboard first.
+        if let Ok(output) = std::process::Command::new("pbpaste").output() {
+            if output.status.success() && !output.stdout.is_empty() {
+                if let Ok(text) = String::from_utf8(output.stdout) {
+                    if !text.is_empty() {
+                        let kind = if text.starts_with("http://") || text.starts_with("https://") {
+                            ItemKind::Link
+                        } else {
+                            ItemKind::Text
+                        };
+                        return Ok((
+                            json!({
+                                "kind": kind,
+                                "inline_text": text,
+                                "is_clipboard_snapshot": true,
+                            }),
+                            None,
+                        ));
+                    }
+                }
+            }
         }
-        let text = String::from_utf8(output.stdout).map_err(|_| {
-            CoreError::new(
-                ErrorCode::InvalidArgument,
-                "clipboard content must be valid UTF-8 text",
-            )
-        })?;
-        if text.is_empty() {
-            return Err(CoreError::new(
-                ErrorCode::InvalidArgument,
-                "clipboard is empty",
-            ));
+
+        // 2. Otherwise capture PNG bitmap image from macOS pasteboard (e.g. Cmd+Ctrl+Shift+4).
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let file_name = format!("clipboard-{now_secs}.png");
+        let temp_path = write_temp_staged_file("clip", &file_name, &[])?;
+        let script = format!(
+            "try\n\
+             set imgData to the clipboard as «class PNGf»\n\
+             set fRef to open for access POSIX file \"{}\" with write permission\n\
+             set eof fRef to 0\n\
+             write imgData to fRef\n\
+             close access fRef\n\
+             on error errMsg\n\
+             try\n\
+             close access POSIX file \"{}\"\n\
+             end try\n\
+             error errMsg\n\
+             end try",
+            temp_path.display(),
+            temp_path.display()
+        );
+        let status = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg(&script)
+            .output();
+        if let Ok(out) = status {
+            if out.status.success() {
+                if let Ok(meta) = fs::metadata(&temp_path) {
+                    if meta.len() > 0 {
+                        let canon = temp_path
+                            .canonicalize()
+                            .unwrap_or_else(|_| temp_path.clone());
+                        return Ok((
+                            json!({
+                                "kind": ItemKind::File,
+                                "name": file_name,
+                                "source_path": canon.display().to_string(),
+                                "mime_type": "image/png",
+                                "is_clipboard_snapshot": true,
+                            }),
+                            Some(temp_path),
+                        ));
+                    }
+                }
+            }
         }
-        Ok(text)
+        let _ = fs::remove_file(&temp_path);
+        Err(CoreError::new(
+            ErrorCode::InvalidArgument,
+            "clipboard does not contain sendable text, link, or PNG image",
+        ))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1890,6 +2052,70 @@ fn read_clipboard_text() -> CoreResult<String> {
             ErrorCode::AdapterCapabilityUnsupported,
             "`--clipboard` snapshot capture is not available in headless CLI mode on this platform",
         ))
+    }
+}
+
+fn read_payload_from_stdin(explicit_name: Option<&str>) -> CoreResult<(Value, Option<PathBuf>)> {
+    let mut buf = Vec::new();
+    io::stdin().read_to_end(&mut buf).map_err(|err| {
+        CoreError::new(
+            ErrorCode::StorageIoError,
+            format!("failed to read payload from stdin: {err}"),
+        )
+    })?;
+    if buf.is_empty() {
+        return Err(CoreError::new(
+            ErrorCode::InvalidArgument,
+            "stdin payload must not be empty",
+        ));
+    }
+
+    if let Some(name) = explicit_name {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::new(
+                ErrorCode::InvalidArgument,
+                "`--name` must not be empty",
+            ));
+        }
+        let path = write_temp_staged_file("stdin", trimmed, &buf)?;
+        let canon = path.canonicalize().unwrap_or_else(|_| path.clone());
+        return Ok((
+            json!({
+                "kind": ItemKind::File,
+                "name": trimmed,
+                "source_path": canon.display().to_string(),
+            }),
+            Some(path),
+        ));
+    }
+
+    match String::from_utf8(buf) {
+        Ok(text) => Ok((
+            json!({
+                "kind": ItemKind::Text,
+                "inline_text": text,
+            }),
+            None,
+        )),
+        Err(err) => {
+            let bytes = err.into_bytes();
+            let now_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let default_name = format!("stdin-{now_secs}.bin");
+            let path = write_temp_staged_file("stdin", &default_name, &bytes)?;
+            let canon = path.canonicalize().unwrap_or_else(|_| path.clone());
+            Ok((
+                json!({
+                    "kind": ItemKind::File,
+                    "name": default_name,
+                    "source_path": canon.display().to_string(),
+                }),
+                Some(path),
+            ))
+        }
     }
 }
 
@@ -2216,6 +2442,9 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
             }
             if args.verify_code.is_some() || verification_code.is_some() {
                 accept_params["verification_code_confirmed"] = json!(true);
+            }
+            if let Some(ref selected_ids) = args.select {
+                accept_params["accepted_item_ids"] = json!(selected_ids);
             }
 
             if let Err(err) = runtime

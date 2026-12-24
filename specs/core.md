@@ -272,6 +272,7 @@ erDiagram
 | `created_at` | Timestamp | 是 | 记录创建时间。 |
 | `updated_at` | Timestamp | 是 | 信任级别或钉扎状态最近变更时间。 |
 | `last_verified_at` | Timestamp | 否 | 最近一次完成指纹或配对核验的时间。 |
+| `last_lan_endpoints` | List\<String\> | 否 | 最多 3 条最近可达的局域网 `ip:port` 本地元数据，供组播受限网络下自动单播探活（严格本地留存、仅限 `omnidrop`）。 |
 
 #### `ReceiveSettings`（本机接收与策略配置，单例）
 
@@ -288,6 +289,8 @@ erDiagram
 | `offer_timeout_seconds` | Integer | 是 | 默认 `60`；传输邀约等待确认的默认超时秒数（正整数）。 |
 | `max_auto_accept_bytes` | Integer | 否 | `trusted_only` 模式下可选的自动接收总字节阈值（仅作用于 `omnidrop`）；超限时降级为人工确认，为空表示不设阈值。 |
 | `keep_history_limit` | Integer | 是 | 默认 `200`；本地保留的最大历史终态 `Transfer` 条数。 |
+| `auto_save_media_to_gallery` | Boolean | 是 | 默认 `false`；移动端接收标准图片/视频完成完整性校验与原子提交后，是否自动无损归档至系统相册。 |
+| `auto_copy_trusted_clipboard_snapshot` | Boolean | 是 | 默认 `false`；仅当同时满足 `protocol == omnidrop`、`trust_level == trusted`、`key_mismatch == false`、`auto_accepted == true`、`ItemKind in (text, link)` 且 `is_clipboard_snapshot == true` 时，自动写入本地系统剪贴板。 |
 | `updated_at` | Timestamp | 是 | 配置最近修改时间。 |
 
 #### `Transfer`（传输会话）
