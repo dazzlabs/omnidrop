@@ -379,28 +379,47 @@ fn parse_discovered_peer(info: &ServiceInfo) -> Option<DiscoveredLanPeer> {
     })
 }
 
-fn sort_lan_addresses(addresses: &mut [IpAddr]) {
+/// Sorts discovered peer IP addresses so physical RFC 1918 LAN IPv4 addresses
+/// come ahead of VPN/CGNAT overlays (`100.64.0.0/10`), link-local, loopback,
+/// fake-IP TUNs (`198.18.0.0/15`), and IPv6 addresses.
+pub fn sort_lan_addresses(addresses: &mut [IpAddr]) {
     addresses.sort_by_key(|ip| {
         let family_rank = match ip {
             IpAddr::V4(_) => 0u8,
             IpAddr::V6(_) => 1u8,
         };
-        let scope_rank = if ip.is_loopback() {
-            2u8
-        } else if is_link_local(ip) {
-            1u8
-        } else {
-            0u8
+        let scope_rank = match ip {
+            IpAddr::V4(v4) => {
+                let o = v4.octets();
+                if o[0] == 198 && (18..=19).contains(&o[1]) {
+                    5u8 // RFC 2544 benchmark / fake-IP proxy TUN
+                } else if v4.is_loopback() {
+                    4u8
+                } else if v4.is_link_local() {
+                    3u8
+                } else if o[0] == 100 && (64..=127).contains(&o[1]) {
+                    2u8 // CGNAT / Tailscale / WireGuard overlay
+                } else if o[0] == 10
+                    || (o[0] == 172 && (16..=31).contains(&o[1]))
+                    || (o[0] == 192 && o[1] == 168)
+                {
+                    0u8 // RFC 1918 physical LAN
+                } else {
+                    1u8
+                }
+            }
+            IpAddr::V6(v6) => {
+                if v6.is_loopback() {
+                    4u8
+                } else if (v6.segments()[0] & 0xffc0) == 0xfe80 {
+                    3u8
+                } else {
+                    0u8
+                }
+            }
         };
         (family_rank, scope_rank, *ip)
     });
-}
-
-fn is_link_local(ip: &IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => v4.is_link_local(),
-        IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
-    }
 }
 
 fn build_instance_name(device_id: &str) -> String {
@@ -466,16 +485,20 @@ mod tests {
     }
 
     #[test]
-    fn address_sorting_prefers_non_loopback_ipv4() {
+    fn address_sorting_prefers_rfc1918_lan_over_cgnat_and_fake_ip_tun() {
         let mut addrs = vec![
             IpAddr::V6(Ipv6Addr::LOCALHOST),
             IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1)),
             IpAddr::V4(Ipv4Addr::LOCALHOST),
-            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 42)),
+            IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(100, 96, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 3, 195)),
         ];
         sort_lan_addresses(&mut addrs);
-        assert_eq!(addrs[0], IpAddr::V4(Ipv4Addr::new(192, 168, 1, 42)));
-        assert_eq!(addrs[1], IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_eq!(addrs[0], IpAddr::V4(Ipv4Addr::new(192, 168, 3, 195)));
+        assert_eq!(addrs[1], IpAddr::V4(Ipv4Addr::new(100, 96, 0, 1)));
+        assert_eq!(addrs[2], IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_eq!(addrs[3], IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1)));
     }
 
     #[test]

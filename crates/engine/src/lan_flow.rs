@@ -207,11 +207,21 @@ pub(crate) fn compute_lan_hint(listen_addr: SocketAddr) -> String {
 }
 
 fn detect_local_lan_ipv4() -> Option<IpAddr> {
+    if let Some(ip) = dazzdrop_transport::detect_preferred_lan_ipv4() {
+        return Some(IpAddr::V4(ip));
+    }
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
-    // Non-routed TEST-NET-1 destination simply selects the OS default outbound interface
-    // without sending any packets.
+    // Non-routed TEST-NET-1 destination selects the OS default outbound interface
+    // when interface enumeration yields no private LAN address.
     socket.connect("192.0.2.1:80").ok()?;
     let ip = socket.local_addr().ok()?.ip();
+    if let IpAddr::V4(v4) = ip {
+        let o = v4.octets();
+        if (o[0] == 198 && (18..=19).contains(&o[1])) || (o[0] == 100 && (64..=127).contains(&o[1]))
+        {
+            return None;
+        }
+    }
     if !ip.is_unspecified() && !ip.is_loopback() {
         Some(ip)
     } else {

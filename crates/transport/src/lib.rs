@@ -21,13 +21,16 @@ pub use ipc::{
 };
 pub use ipc_local::{probe_local_ipc, LocalIpcTransportClient, LocalIpcTransportServer};
 pub use lan::{
-    connect_lan_peer, expand_last_octet_host, probe_lan_peer, receive_incoming_bytes,
-    receive_incoming_file, receive_incoming_file_with_resume, stream_outgoing_bytes,
-    stream_outgoing_file, stream_outgoing_file_from_offset, DazzDropLanServer, EncryptedPeerReader,
-    EncryptedPeerStream, EncryptedPeerWriter, LocalLanPeerInfo, PeerIdentityInfo,
-    TransferProgressTick, DEFAULT_DAZZDROP_LAN_PORT, DEFAULT_LAN_HANDSHAKE_TIMEOUT,
+    connect_lan_peer, detect_preferred_lan_ipv4, expand_last_octet_host, probe_lan_peer,
+    receive_incoming_bytes, receive_incoming_file, receive_incoming_file_with_resume,
+    stream_outgoing_bytes, stream_outgoing_file, stream_outgoing_file_from_offset,
+    DazzDropLanServer, EncryptedPeerReader, EncryptedPeerStream, EncryptedPeerWriter,
+    LocalLanPeerInfo, PeerIdentityInfo, TransferProgressTick, DEFAULT_DAZZDROP_LAN_PORT,
+    DEFAULT_LAN_HANDSHAKE_TIMEOUT,
 };
-pub use mdns::{DiscoveredLanPeer, LanAdvertiseInfo, MdnsDiscoveryEvent, MdnsLanDiscovery};
+pub use mdns::{
+    sort_lan_addresses, DiscoveredLanPeer, LanAdvertiseInfo, MdnsDiscoveryEvent, MdnsLanDiscovery,
+};
 pub use web::{
     compute_web_guest_proof, resolve_web_session_channel, verify_web_guest_proof, WebSessionHost,
     WEB_GUEST_PROOF_DOMAIN,

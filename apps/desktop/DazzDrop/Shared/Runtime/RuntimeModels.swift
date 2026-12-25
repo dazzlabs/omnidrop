@@ -1075,8 +1075,17 @@ struct WebSessionUpdatedPayload: Decodable {
   let pendingPeer: PendingWebPeer?
 
   enum CodingKeys: String, CodingKey {
+    case webSession = "web_session"
     case session
     case pendingPeer = "pending_peer"
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.session =
+      try container.decodeIfPresent(WebSession.self, forKey: .webSession)
+      ?? container.decodeIfPresent(WebSession.self, forKey: .session)
+    self.pendingPeer = try container.decodeIfPresent(PendingWebPeer.self, forKey: .pendingPeer)
   }
 }
 

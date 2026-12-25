@@ -186,7 +186,40 @@ pub fn deduplicate_devices(
     let mut devices = Vec::with_capacity(group_order.len());
     for key in group_order {
         if let Some(group) = groups.remove(&key) {
-            devices.push(build_aggregated_device(&group, adapters));
+            // Never collapse two distinct DazzDrop device identities sharing a
+            // host IP (e.g. Simulator + Desktop/CLI, multi-user host, or NAT).
+            let mut distinct_dazzdrop_ids: Vec<&str> = Vec::new();
+            for obs in &group {
+                if obs.endpoint.protocol == ProtocolKind::Dazzdrop {
+                    let id = obs.endpoint.protocol_peer_id.as_str();
+                    if !distinct_dazzdrop_ids.contains(&id) {
+                        distinct_dazzdrop_ids.push(id);
+                    }
+                }
+            }
+
+            if distinct_dazzdrop_ids.len() > 1 {
+                // Split ambiguous shared-signal bucket: each distinct DazzDrop
+                // peer gets its own card, and third-party endpoints stay standalone
+                // so they are never attached to an ambiguous DazzDrop identity.
+                let mut split_order: Vec<(ProtocolKind, String)> = Vec::new();
+                let mut split_groups: HashMap<(ProtocolKind, String), Vec<&DiscoveredEndpoint>> =
+                    HashMap::new();
+                for obs in group {
+                    let sub_key = (obs.endpoint.protocol, obs.endpoint.protocol_peer_id.clone());
+                    if !split_groups.contains_key(&sub_key) {
+                        split_order.push(sub_key.clone());
+                    }
+                    split_groups.entry(sub_key).or_default().push(obs);
+                }
+                for sub_key in split_order {
+                    if let Some(sub_group) = split_groups.remove(&sub_key) {
+                        devices.push(build_aggregated_device(&sub_group, adapters));
+                    }
+                }
+            } else {
+                devices.push(build_aggregated_device(&group, adapters));
+            }
         }
     }
     devices

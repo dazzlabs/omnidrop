@@ -1645,13 +1645,16 @@ fn is_virtual_iface_name(name: &str) -> bool {
         || lower.contains("tailscale")
 }
 
-fn active_local_ipv4_prefix() -> Option<[u8; 3]> {
-    // Enumerate OS interfaces directly so active VPN/TUN default routes (e.g. 198.18.0.0/15)
-    // never shadow the host's real physical RFC 1918 LAN subnet.
+/// Selects the host's preferred non-TUN local IPv4 address for LAN advertisements,
+/// QR pairing hints, and local WebSession URLs.
+///
+/// Enumerates OS interfaces directly so active VPN/TUN default routes (e.g. `198.18.0.0/15`
+/// fake-IP TUNs or `100.64.0.0/10` CGNAT overlays) never shadow the host's physical LAN address.
+pub fn detect_preferred_lan_ipv4() -> Option<std::net::Ipv4Addr> {
     if let Ok(ifaces) = if_addrs::get_if_addrs() {
-        let mut rfc1918_physical: Option<[u8; 3]> = None;
-        let mut rfc1918_any: Option<[u8; 3]> = None;
-        let mut other_non_tun: Option<[u8; 3]> = None;
+        let mut rfc1918_physical: Option<std::net::Ipv4Addr> = None;
+        let mut rfc1918_any: Option<std::net::Ipv4Addr> = None;
+        let mut other_non_tun: Option<std::net::Ipv4Addr> = None;
 
         for iface in ifaces {
             if let std::net::IpAddr::V4(ip) = iface.ip() {
@@ -1665,22 +1668,29 @@ fn active_local_ipv4_prefix() -> Option<[u8; 3]> {
                 {
                     continue;
                 }
-                let prefix = [o[0], o[1], o[2]];
                 if is_rfc1918_lan(ip) {
                     if !is_virtual_iface_name(&iface.name) && rfc1918_physical.is_none() {
-                        rfc1918_physical = Some(prefix);
+                        rfc1918_physical = Some(ip);
                     } else if rfc1918_any.is_none() {
-                        rfc1918_any = Some(prefix);
+                        rfc1918_any = Some(ip);
                     }
                 } else if !is_virtual_iface_name(&iface.name) && other_non_tun.is_none() {
-                    other_non_tun = Some(prefix);
+                    other_non_tun = Some(ip);
                 }
             }
         }
 
-        if let Some(p) = rfc1918_physical.or(rfc1918_any).or(other_non_tun) {
-            return Some(p);
+        if let Some(ip) = rfc1918_physical.or(rfc1918_any).or(other_non_tun) {
+            return Some(ip);
         }
+    }
+    None
+}
+
+fn active_local_ipv4_prefix() -> Option<[u8; 3]> {
+    if let Some(ip) = detect_preferred_lan_ipv4() {
+        let o = ip.octets();
+        return Some([o[0], o[1], o[2]]);
     }
     Some([127, 0, 0])
 }

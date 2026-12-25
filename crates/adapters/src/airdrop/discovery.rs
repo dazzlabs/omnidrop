@@ -338,7 +338,7 @@ pub(crate) fn parse_service_info(info: &ServiceInfo) -> Option<AirDropPeer> {
     if addresses.is_empty() {
         return None;
     }
-    sort_lan_addresses(&mut addresses);
+    dazzdrop_transport::sort_lan_addresses(&mut addresses);
 
     let flags = info
         .get_property_val_str("flags")
@@ -398,30 +398,6 @@ fn extract_instance_label(fullname: &str) -> Option<&str> {
         return Some(&fullname[..fullname.len() - suffix.len()]);
     }
     fullname.split('.').next().filter(|s| !s.is_empty())
-}
-
-fn sort_lan_addresses(addresses: &mut [IpAddr]) {
-    addresses.sort_by_key(|ip| {
-        let family_rank = match ip {
-            IpAddr::V4(_) => 0u8,
-            IpAddr::V6(_) => 1u8,
-        };
-        let scope_rank = if ip.is_loopback() {
-            2u8
-        } else if is_link_local(ip) {
-            1u8
-        } else {
-            0u8
-        };
-        (family_rank, scope_rank, *ip)
-    });
-}
-
-fn is_link_local(ip: &IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => v4.is_link_local(),
-        IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
-    }
 }
 
 #[cfg(test)]

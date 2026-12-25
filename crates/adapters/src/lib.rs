@@ -257,4 +257,81 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn distinct_dazzdrop_peers_sharing_local_ip_never_merge() {
+        let registry = AdapterRegistry::new();
+        let states = registry.list_states();
+        let mobile_obs = DiscoveredEndpoint {
+            display_name: "DazzDrop Device".into(),
+            device_kind: DeviceKind::Mobile,
+            endpoint: DeviceEndpoint {
+                protocol: ProtocolKind::Dazzdrop,
+                protocol_peer_id: "dev-mobile-sim".into(),
+                available_channels: vec![ChannelKind::LanDirect],
+                address_hint: Some("192.168.3.195:54540".into()),
+                verification_hint: Some("1111-2222".into()),
+                last_seen_at: 100,
+            },
+            correlation: Some(CorrelationSignal::LocalUnicastIp("192.168.3.195".into())),
+            public_key: None,
+            key_fingerprint: Some("1111-2222".into()),
+            trust_level: TrustLevel::Untrusted,
+            key_mismatch: false,
+        };
+        let cli_obs = DiscoveredEndpoint {
+            display_name: "DazzDrop Device".into(),
+            device_kind: DeviceKind::Desktop,
+            endpoint: DeviceEndpoint {
+                protocol: ProtocolKind::Dazzdrop,
+                protocol_peer_id: "dev-cli-peer".into(),
+                available_channels: vec![ChannelKind::LanDirect],
+                address_hint: Some("192.168.3.195:54545".into()),
+                verification_hint: Some("3333-4444".into()),
+                last_seen_at: 200,
+            },
+            correlation: Some(CorrelationSignal::LocalUnicastIp("192.168.3.195".into())),
+            public_key: None,
+            key_fingerprint: Some("3333-4444".into()),
+            trust_level: TrustLevel::Untrusted,
+            key_mismatch: false,
+        };
+        let ls_obs = DiscoveredEndpoint {
+            display_name: "LocalSend".into(),
+            device_kind: DeviceKind::Desktop,
+            endpoint: DeviceEndpoint {
+                protocol: ProtocolKind::Localsend,
+                protocol_peer_id: "ls-fp-1".into(),
+                available_channels: vec![ChannelKind::LanDirect],
+                address_hint: Some("https://192.168.3.195:53317".into()),
+                verification_hint: Some("TLS-LS".into()),
+                last_seen_at: 150,
+            },
+            correlation: Some(CorrelationSignal::LocalUnicastIp("192.168.3.195".into())),
+            public_key: None,
+            key_fingerprint: None,
+            trust_level: TrustLevel::Untrusted,
+            key_mismatch: false,
+        };
+
+        let devices = deduplicate_devices(&[mobile_obs, cli_obs, ls_obs], &states);
+        assert_eq!(devices.len(), 3);
+        let mobile = devices
+            .iter()
+            .find(|d| d.device_id == "dev-mobile-sim")
+            .expect("mobile card");
+        let cli = devices
+            .iter()
+            .find(|d| d.device_id == "dev-cli-peer")
+            .expect("cli card");
+        assert_eq!(
+            mobile.endpoints[0].address_hint.as_deref(),
+            Some("192.168.3.195:54540")
+        );
+        assert_eq!(
+            cli.endpoints[0].address_hint.as_deref(),
+            Some("192.168.3.195:54545")
+        );
+        assert!(devices.iter().any(|d| d.device_id == "localsend:ls-fp-1"));
+    }
 }

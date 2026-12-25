@@ -145,6 +145,22 @@ struct DazzDropApp: App {
   @StateObject private var themePrefs = DesktopThemePreferences.shared
   @ObservedObject private var appLocale = AppLocale.shared
 
+  init() {
+    #if os(macOS) && canImport(AppKit)
+      // Pre-warm UIFoundation's NSParagraphArbitrator before SwiftUI's MetricsCache acquires
+      // its non-recursive lock, preventing recursive lock abort when NSUserDefaults notifies
+      // system typography observers on first text layout on macOS 26+.
+      let warmString = NSAttributedString(
+        string: "DazzDrop desktop typography prewarm line break",
+        attributes: [.font: NSFont.systemFont(ofSize: 13)]
+      )
+      _ = warmString.boundingRect(
+        with: NSSize(width: 24, height: 200),
+        options: [.usesLineFragmentOrigin, .usesFontLeading]
+      )
+    #endif
+  }
+
   var body: some Scene {
     WindowGroup(LocaleKeys.app.name.tr(), id: "main") {
       MainWindowHostView(
