@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use omnidrop_core::{
+use dazzdrop_core::{
     AutoAcceptPolicy, ChannelKind, ConflictPolicy, ConflictResolution, CoreError, CoreResult,
     DeviceKind, ErrorCode, ItemKind, LocalIdentity, ProtocolAdapterConfig, ProtocolKind,
     ReceiveSettings, TimestampMs, Transfer, TransferDirection, TransferItem, TransferState,
@@ -595,10 +595,10 @@ impl StateStore for SqliteStateStore {
 
     async fn save_settings(&self, settings: &ReceiveSettings) -> CoreResult<()> {
         for cfg in &settings.protocol_configs {
-            if cfg.protocol == ProtocolKind::Omnidrop && !cfg.enabled {
+            if cfg.protocol == ProtocolKind::Dazzdrop && !cfg.enabled {
                 return Err(CoreError::new(
                     ErrorCode::InvalidArgument,
-                    "native omnidrop protocol cannot be disabled",
+                    "native dazzdrop protocol cannot be disabled",
                 ));
             }
         }
@@ -1584,7 +1584,7 @@ fn i64_to_u32(value: i64, field: &str) -> CoreResult<u32> {
 
 fn protocol_sort_order(protocol: ProtocolKind) -> usize {
     match protocol {
-        ProtocolKind::Omnidrop => 0,
+        ProtocolKind::Dazzdrop => 0,
         ProtocolKind::QuickShare => 1,
         ProtocolKind::Airdrop => 2,
         ProtocolKind::Localsend => 3,
@@ -1605,7 +1605,7 @@ fn parse_device_kind(raw: &str) -> CoreResult<DeviceKind> {
 
 fn parse_protocol_kind(raw: &str) -> CoreResult<ProtocolKind> {
     match raw {
-        "omnidrop" => Ok(ProtocolKind::Omnidrop),
+        "dazzdrop" => Ok(ProtocolKind::Dazzdrop),
         "quick_share" => Ok(ProtocolKind::QuickShare),
         "airdrop" => Ok(ProtocolKind::Airdrop),
         "localsend" => Ok(ProtocolKind::Localsend),

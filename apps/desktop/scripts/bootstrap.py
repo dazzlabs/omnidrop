@@ -1,51 +1,125 @@
 #!/usr/bin/env python3
-"""Prepare pinned cross-platform build dependencies for OmniDrop desktop."""
+"""Prepare pinned SwiftPM dependencies for DazzDrop desktop under apps/desktop/.deps."""
 
 from __future__ import annotations
 
 import argparse
 import os
-from pathlib import Path
+import shutil
 import subprocess
+from dataclasses import dataclass
+from pathlib import Path
 
 DESKTOP = Path(__file__).resolve().parents[1]
+DEPS = DESKTOP / ".deps"
 
+DAZZUI_REVISION = "1dc96c9c3ab9d8856d428e64dc29a481b8b713b3"
+NATIVEAPI_REVISION = "2ec8a60abdf1ddc8e8594831ff87a934a6425947"
 CROSS_SWIFTUI_REVISION = "76a98c379561db2811c971ffdd14410764617451"
-CROSS_SWIFTUI_URL = "https://github.com/libnativeapi/crossswift.git"
 
 
-def run(*args: str | Path, env: dict[str, str] | None = None) -> None:
-    subprocess.run([str(arg) for arg in args], cwd=DESKTOP, check=True, env=env)
+@dataclass(frozen=True)
+class DependencySpec:
+    name: str
+    rel_dest: str
+    url: str
+    revision: str
+    env_override: str
+    sibling_fallback: Path
+    submodule: str | None = None
 
 
-def checkout(name: str, url: str, revision: str) -> Path:
-    path = DESKTOP / ".deps" / name
-    if not (path / ".git").is_dir():
-        path.mkdir(parents=True, exist_ok=True)
-        run("git", "init", path)
-        run("git", "-C", path, "remote", "add", "origin", url)
+DAZZUI_SPEC = DependencySpec(
+    name="dazzui",
+    rel_dest="dazzlabs/dazzui",
+    url="https://github.com/dazzlabs/dazzui.git",
+    revision=DAZZUI_REVISION,
+    env_override="DAZZDROP_DAZZUI_PATH",
+    sibling_fallback=DESKTOP.parents[2] / "dazzui",
+)
+
+NATIVEAPI_SPEC = DependencySpec(
+    name="nativeapi",
+    rel_dest="libnativeapi/nativeapi",
+    url="https://github.com/libnativeapi/nativeapi.git",
+    revision=NATIVEAPI_REVISION,
+    env_override="NATIVEAPI_SWIFT_PATH",
+    sibling_fallback=DESKTOP.parents[3] / "libnativeapi" / "nativeapi",
+    submodule="core",
+)
+
+CROSS_SWIFTUI_SPEC = DependencySpec(
+    name="crossswift",
+    rel_dest="libnativeapi/crossswift",
+    url="https://github.com/libnativeapi/crossswift.git",
+    revision=CROSS_SWIFTUI_REVISION,
+    env_override="CROSS_SWIFTUI_PATH",
+    sibling_fallback=DESKTOP.parents[3] / "libnativeapi" / "crossswift",
+)
+
+
+def run(*args: str | Path, cwd: Path = DESKTOP, env: dict[str, str] | None = None) -> None:
+    subprocess.run([str(arg) for arg in args], cwd=cwd, check=True, env=env)
+
+
+def ensure_link(link_path: Path, target_path: Path) -> Path:
+    link_path.parent.mkdir(parents=True, exist_ok=True)
+    resolved_target = target_path.resolve()
+    if link_path.is_symlink() or link_path.exists():
+        try:
+            if link_path.resolve() == resolved_target:
+                return link_path
+        except OSError:
+            pass
+        if link_path.is_symlink() or link_path.is_file():
+            link_path.unlink()
+        else:
+            shutil.rmtree(link_path)
+
+    if os.name == "nt":
+        run("cmd", "/c", "mklink", "/J", link_path, resolved_target)
     else:
-        run("git", "-C", path, "remote", "set-url", "origin", url)
+        link_path.symlink_to(resolved_target, target_is_directory=True)
+    return link_path
+
+
+def ensure_dependency(spec: DependencySpec) -> Path:
+    dest = DEPS / spec.rel_dest
+
+    if external := os.environ.get(spec.env_override):
+        target = Path(external).expanduser().resolve()
+        if spec.name == "nativeapi" and target.name == "swift":
+            target = target.parents[1]
+        if not target.exists():
+            raise FileNotFoundError(f"{spec.env_override} points to missing path: {target}")
+        return ensure_link(dest, target)
+
+    if (spec.sibling_fallback / ".git").exists():
+        return ensure_link(dest, spec.sibling_fallback)
+
+    if dest.is_symlink():
+        dest.unlink()
+
+    if not (dest / ".git").is_dir():
+        dest.mkdir(parents=True, exist_ok=True)
+        run("git", "init", dest)
+        run("git", "-C", dest, "remote", "add", "origin", spec.url)
+    else:
+        run("git", "-C", dest, "remote", "set-url", "origin", spec.url)
 
     current = subprocess.run(
-        ["git", "-C", str(path), "rev-parse", "--verify", "HEAD"],
+        ["git", "-C", str(dest), "rev-parse", "--verify", "HEAD"],
         text=True,
         capture_output=True,
     )
-    if current.stdout.strip() != revision:
-        run("git", "-C", path, "fetch", "--depth", "1", "origin", revision)
-        run("git", "-C", path, "checkout", "--force", "--detach", revision)
-    return path
+    if current.stdout.strip() != spec.revision:
+        run("git", "-C", dest, "fetch", "--depth", "1", "origin", spec.revision)
+        run("git", "-C", dest, "checkout", "--force", "--detach", spec.revision)
 
+    if spec.submodule and (dest / ".gitmodules").is_file():
+        run("git", "-C", dest, "submodule", "update", "--init", "--recursive", spec.submodule)
 
-def prepare_crossswift() -> Path:
-    if external := os.environ.get("CROSS_SWIFTUI_PATH"):
-        crossswift = Path(external).resolve()
-    else:
-        crossswift = checkout("crossswift", CROSS_SWIFTUI_URL, CROSS_SWIFTUI_REVISION)
-    if not (crossswift / "Package.swift").is_file():
-        raise FileNotFoundError(f"SwiftPM dependency has no Package.swift: {crossswift}")
-    return crossswift
+    return dest
 
 
 def main() -> None:
@@ -62,9 +136,14 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if args.skip_crossswift and not args.crossswift_only:
+    if args.crossswift_only:
+        ensure_dependency(CROSS_SWIFTUI_SPEC)
         return
-    prepare_crossswift()
+
+    ensure_dependency(NATIVEAPI_SPEC)
+    ensure_dependency(DAZZUI_SPEC)
+    if not args.skip_crossswift:
+        ensure_dependency(CROSS_SWIFTUI_SPEC)
 
 
 if __name__ == "__main__":

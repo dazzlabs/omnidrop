@@ -1,4 +1,4 @@
-//! UniFFI runtime bridge for OmniDrop.
+//! UniFFI runtime bridge for DazzDrop.
 
 #![allow(clippy::large_const_arrays)]
 
@@ -9,15 +9,15 @@ mod ffi_bridge {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use omnidrop_core::{
+    use dazzdrop_core::{
         ClientKind, CoreError, DeviceKind, ErrorCode, RuntimeInstanceInfo, RuntimeOwnerKind,
     };
-    use omnidrop_engine::{connect_hosted_ipc, HostedRuntime, HostedRuntimeOptions};
-    use omnidrop_protocol::{
+    use dazzdrop_engine::{connect_hosted_ipc, HostedRuntime, HostedRuntimeOptions};
+    use dazzdrop_protocol::{
         ControlErrorBody, ControlMethod, ControlRequest, ControlResponse, EventEnvelope,
     };
-    use omnidrop_storage::DataDirLayout;
-    use omnidrop_transport::LocalIpcTransportClient;
+    use dazzdrop_storage::DataDirLayout;
+    use dazzdrop_transport::LocalIpcTransportClient;
     use serde_json::Value;
     use tokio::sync::{mpsc, Mutex as AsyncMutex};
 
@@ -37,7 +37,7 @@ mod ffi_bridge {
         InvalidArgument { message: String },
     }
 
-    /// Startup summary returned by [`OmniDropRuntimeHandle::start_info`].
+    /// Startup summary returned by [`DazzDropRuntimeHandle::start_info`].
     #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
     pub struct RuntimeStartInfo {
         /// `"hosted"` or `"attached"`.
@@ -63,9 +63,9 @@ mod ffi_bridge {
         },
     }
 
-    /// Live handle to an in-process hosted or IPC-attached OmniDrop runtime.
+    /// Live handle to an in-process hosted or IPC-attached DazzDrop runtime.
     #[derive(uniffi::Object)]
-    pub struct OmniDropRuntimeHandle {
+    pub struct DazzDropRuntimeHandle {
         backend: RuntimeBackend,
         start_info: RuntimeStartInfo,
         next_request_id: AtomicU64,
@@ -73,7 +73,7 @@ mod ffi_bridge {
         shutdown_lock: AsyncMutex<bool>,
     }
 
-    impl OmniDropRuntimeHandle {
+    impl DazzDropRuntimeHandle {
         fn from_hosted(
             host: HostedRuntime,
             session_id: String,
@@ -133,17 +133,17 @@ mod ffi_bridge {
 
     #[uniffi::export]
     pub fn runtime_version() -> String {
-        omnidrop_engine::version().to_string()
+        dazzdrop_engine::version().to_string()
     }
 
     #[uniffi::export]
     pub fn ping() -> String {
-        omnidrop_engine::ping()
+        dazzdrop_engine::ping()
     }
 
     #[uniffi::export]
     pub fn greet(name: String) -> String {
-        omnidrop_engine::greet(&name)
+        dazzdrop_engine::greet(&name)
     }
 
     /// Starts or attaches a desktop runtime using Attach-First semantics:
@@ -154,7 +154,7 @@ mod ffi_bridge {
         data_dir: Option<String>,
         explicit_ipc: Option<String>,
         default_receive_dir: Option<String>,
-    ) -> Result<Arc<OmniDropRuntimeHandle>, RuntimeFfiError> {
+    ) -> Result<Arc<DazzDropRuntimeHandle>, RuntimeFfiError> {
         let explicit_data_dir = data_dir
             .as_deref()
             .map(str::trim)
@@ -177,7 +177,7 @@ mod ffi_bridge {
 
         // Attach-First: prefer attaching to an existing live runtime host.
         match connect_hosted_ipc(&layout, explicit_ipc_path, ClientKind::Desktop, true).await {
-            Ok(client) => return Ok(Arc::new(OmniDropRuntimeHandle::from_attached(client))),
+            Ok(client) => return Ok(Arc::new(DazzDropRuntimeHandle::from_attached(client))),
             Err(err) => {
                 if explicit_ipc_path.is_some() {
                     return Err(if err.code == ErrorCode::InvalidArgument {
@@ -210,7 +210,7 @@ mod ffi_bridge {
                     .attach_local_session(ClientKind::Desktop, true)
                     .await
                     .map_err(core_error_to_control)?;
-                Ok(Arc::new(OmniDropRuntimeHandle::from_hosted(
+                Ok(Arc::new(DazzDropRuntimeHandle::from_hosted(
                     host, session_id, info, events_rx,
                 )))
             }
@@ -220,7 +220,7 @@ mod ffi_bridge {
                 if let Ok(client) =
                     connect_hosted_ipc(&layout, None, ClientKind::Desktop, true).await
                 {
-                    return Ok(Arc::new(OmniDropRuntimeHandle::from_attached(client)));
+                    return Ok(Arc::new(DazzDropRuntimeHandle::from_attached(client)));
                 }
                 Err(core_error_to_control(err))
             }
@@ -233,7 +233,7 @@ mod ffi_bridge {
     pub async fn start_mobile(
         data_dir: String,
         default_receive_dir: String,
-    ) -> Result<Arc<OmniDropRuntimeHandle>, RuntimeFfiError> {
+    ) -> Result<Arc<DazzDropRuntimeHandle>, RuntimeFfiError> {
         let trimmed_data_dir = data_dir.trim();
         if trimmed_data_dir.is_empty() {
             return Err(RuntimeFfiError::InvalidArgument {
@@ -263,13 +263,13 @@ mod ffi_bridge {
             .await
             .map_err(core_error_to_control)?;
 
-        Ok(Arc::new(OmniDropRuntimeHandle::from_hosted(
+        Ok(Arc::new(DazzDropRuntimeHandle::from_hosted(
             host, session_id, info, events_rx,
         )))
     }
 
     #[uniffi::export]
-    impl OmniDropRuntimeHandle {
+    impl DazzDropRuntimeHandle {
         /// Returns startup and identity metadata for this runtime handle.
         pub fn start_info(&self) -> RuntimeStartInfo {
             let mut info = self.start_info.clone();
@@ -281,7 +281,7 @@ mod ffi_bridge {
     }
 
     #[uniffi::export(async_runtime = "tokio")]
-    impl OmniDropRuntimeHandle {
+    impl DazzDropRuntimeHandle {
         /// Invokes any canonical Control API method with JSON-encoded params and
         /// returns the serialized JSON result payload.
         pub async fn call(
@@ -459,10 +459,10 @@ mod tests {
     use std::sync::Once;
     use std::time::Duration;
 
-    use omnidrop_core::{ClientKind, RuntimeOwnerKind};
-    use omnidrop_engine::{connect_hosted_ipc, HostedRuntime};
-    use omnidrop_protocol::{ControlMethod, ControlRequest};
-    use omnidrop_storage::DataDirLayout;
+    use dazzdrop_core::{ClientKind, RuntimeOwnerKind};
+    use dazzdrop_engine::{connect_hosted_ipc, HostedRuntime};
+    use dazzdrop_protocol::{ControlMethod, ControlRequest};
+    use dazzdrop_storage::DataDirLayout;
     use serde_json::Value;
     use tempfile::tempdir;
 
@@ -471,21 +471,21 @@ mod tests {
     fn init_test_env() {
         static INIT: Once = Once::new();
         INIT.call_once(|| {
-            std::env::set_var("OMNIDROP_DISABLE_MDNS", "1");
-            std::env::set_var("OMNIDROP_LAN_BIND", "127.0.0.1:0");
+            std::env::set_var("DAZZDROP_DISABLE_MDNS", "1");
+            std::env::set_var("DAZZDROP_LAN_BIND", "127.0.0.1:0");
         });
     }
 
     #[test]
     fn exports_delegate_to_engine_and_core() {
-        assert_eq!(runtime_version(), omnidrop_engine::version());
-        assert_eq!(runtime_version(), omnidrop_core::version());
+        assert_eq!(runtime_version(), dazzdrop_engine::version());
+        assert_eq!(runtime_version(), dazzdrop_core::version());
         assert_eq!(ping(), "pong");
         assert_eq!(
-            greet("OmniDrop".to_string()),
+            greet("DazzDrop".to_string()),
             format!(
-                "Hello, OmniDrop! OmniDrop {} is ready.",
-                omnidrop_engine::version()
+                "Hello, DazzDrop! DazzDrop {} is ready.",
+                dazzdrop_engine::version()
             )
         );
     }
@@ -570,14 +570,14 @@ mod tests {
             RuntimeFfiError::InvalidArgument { .. }
         ));
 
-        let disable_omnidrop_err = handle
+        let disable_dazzdrop_err = handle
             .call(
                 "adapter.set_enabled".to_string(),
-                r#"{"protocol":"omnidrop","enabled":false}"#.to_string(),
+                r#"{"protocol":"dazzdrop","enabled":false}"#.to_string(),
             )
             .await
             .unwrap_err();
-        match disable_omnidrop_err {
+        match disable_dazzdrop_err {
             RuntimeFfiError::Control { code, .. } => assert_eq!(code, "INVALID_ARGUMENT"),
             other => panic!("expected Control error, got {other:?}"),
         }

@@ -6,14 +6,14 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use omnidrop_core::{CoreError, CoreResult, ErrorCode};
+use dazzdrop_core::{CoreError, CoreResult, ErrorCode};
 use rand::rngs::OsRng;
 use rand::RngCore;
 
 use crate::store::DB_FILE_NAME;
 
-/// Environment variable overriding the default per-user OmniDrop data directory.
-pub const OMNIDROP_DATA_DIR_ENV: &str = "OMNIDROP_DATA_DIR";
+/// Environment variable overriding the default per-user DazzDrop data directory.
+pub const DAZZDROP_DATA_DIR_ENV: &str = "DAZZDROP_DATA_DIR";
 
 /// Exclusive single-instance advisory lock file name.
 pub const RUNTIME_LOCK_FILE_NAME: &str = "runtime.lock";
@@ -22,7 +22,7 @@ pub const RUNTIME_LOCK_FILE_NAME: &str = "runtime.lock";
 pub const IPC_SOCKET_FILE_NAME: &str = "runtime.sock";
 
 /// Windows named pipe path for local-only Control API IPC.
-pub const IPC_WINDOWS_PIPE_NAME: &str = r"\\.\pipe\omnidrop-ipc";
+pub const IPC_WINDOWS_PIPE_NAME: &str = r"\\.\pipe\dazzdrop-ipc";
 
 /// Per-epoch cryptographic bearer token file name (`0600`).
 pub const IPC_TOKEN_FILE_NAME: &str = "ipc.token";
@@ -222,16 +222,16 @@ impl DataDirLayout {
 
     /// Resolves `data_dir` in priority order:
     /// 1. `explicit` path if provided,
-    /// 2. `OMNIDROP_DATA_DIR` environment variable if set and non-empty,
+    /// 2. `DAZZDROP_DATA_DIR` environment variable if set and non-empty,
     /// 3. OS per-user application data directory:
-    ///    - macOS / iOS: `~/Library/Application Support/io.dazzlabs.omnidrop`
-    ///    - Linux / other Unix: `~/.local/share/omnidrop`
-    ///    - Windows: `%LOCALAPPDATA%\OmniDrop`
+    ///    - macOS / iOS: `~/Library/Application Support/io.dazzlabs.dazzdrop`
+    ///    - Linux / other Unix: `~/.local/share/dazzdrop`
+    ///    - Windows: `%LOCALAPPDATA%\DazzDrop`
     pub fn resolve(explicit: Option<&Path>) -> CoreResult<Self> {
         if let Some(path) = explicit {
             return Self::from_user_path(path);
         }
-        if let Ok(env_val) = std::env::var(OMNIDROP_DATA_DIR_ENV) {
+        if let Ok(env_val) = std::env::var(DAZZDROP_DATA_DIR_ENV) {
             let trimmed = env_val.trim();
             if !trimmed.is_empty() {
                 return Self::from_user_path(Path::new(trimmed));
@@ -278,7 +278,7 @@ impl DataDirLayout {
     }
 
     /// Returns the local-only IPC socket/pipe path (`<data_dir>/runtime.sock`
-    /// on Unix, `\\.\pipe\omnidrop-ipc-<hash>` scoped per `data_dir` on Windows).
+    /// on Unix, `\\.\pipe\dazzdrop-ipc-<hash>` scoped per `data_dir` on Windows).
     pub fn ipc_socket_path(&self) -> PathBuf {
         #[cfg(windows)]
         {
@@ -334,7 +334,7 @@ fn default_os_data_dir() -> CoreResult<PathBuf> {
         if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
             let trimmed = local_app_data.trim();
             if !trimmed.is_empty() {
-                return Ok(PathBuf::from(trimmed).join("OmniDrop"));
+                return Ok(PathBuf::from(trimmed).join("DazzDrop"));
             }
         }
         if let Ok(user_profile) = std::env::var("USERPROFILE") {
@@ -343,7 +343,7 @@ fn default_os_data_dir() -> CoreResult<PathBuf> {
                 return Ok(PathBuf::from(trimmed)
                     .join("AppData")
                     .join("Local")
-                    .join("OmniDrop"));
+                    .join("DazzDrop"));
             }
         }
         Err(CoreError::new(
@@ -370,7 +370,7 @@ fn default_os_data_dir() -> CoreResult<PathBuf> {
         Ok(PathBuf::from(trimmed)
             .join("Library")
             .join("Application Support")
-            .join("io.dazzlabs.omnidrop"))
+            .join("io.dazzlabs.dazzdrop"))
     }
 
     #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
@@ -380,7 +380,7 @@ fn default_os_data_dir() -> CoreResult<PathBuf> {
             if !trimmed.is_empty() {
                 let xdg_path = PathBuf::from(trimmed);
                 if xdg_path.is_absolute() {
-                    return Ok(xdg_path.join("omnidrop"));
+                    return Ok(xdg_path.join("dazzdrop"));
                 }
             }
         }
@@ -400,6 +400,6 @@ fn default_os_data_dir() -> CoreResult<PathBuf> {
         Ok(PathBuf::from(trimmed)
             .join(".local")
             .join("share")
-            .join("omnidrop"))
+            .join("dazzdrop"))
     }
 }

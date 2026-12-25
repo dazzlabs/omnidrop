@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use omnidrop_adapters::quick_share::{
+use dazzdrop_adapters::quick_share::{
     decode_endpoint_info, decode_endpoint_name, decode_txt_endpoint_info, encode_endpoint_info,
     encode_endpoint_name, encode_proto, encode_txt_endpoint_info, generate_endpoint_id,
     read_length_prefixed, ukey2_handshake_initiator, ukey2_handshake_responder,
@@ -16,8 +16,8 @@ use omnidrop_adapters::quick_share::{
     QUICK_SHARE_MDNS_SERVICE, QUICK_SHARE_SERVICE_ID, UKEY2_NEXT_PROTOCOL_AES_256_CBC_HMAC_SHA256,
     UKEY2_VERSION,
 };
-use omnidrop_adapters::CorrelationSignal;
-use omnidrop_core::{
+use dazzdrop_adapters::CorrelationSignal;
+use dazzdrop_core::{
     ChannelKind, CoreError, CoreResult, DeviceKind, ErrorCode, ItemKind, ProtocolKind, TrustLevel,
 };
 use sha2::{Digest, Sha512};
@@ -181,7 +181,7 @@ fn quick_share_mdns_endpoint_name_and_txt_n_roundtrip() {
     assert_eq!(dec_mobile_name, mobile_name);
     assert_eq!(dec_mobile_kind, DeviceKind::Mobile);
 
-    // Canonical DeviceEndpoint / DiscoveredEndpoint conversion enforces zero OmniDrop trust state.
+    // Canonical DeviceEndpoint / DiscoveredEndpoint conversion enforces zero DazzDrop trust state.
     let peer = QuickSharePeer {
         endpoint_id: "QS99".to_string(),
         display_name: mobile_name.to_string(),
@@ -407,7 +407,7 @@ async fn e2e_multi_file_text_and_url_transfer_verifies_pin_and_bytes() {
         .unwrap();
 
     let utf8_text = "你好 Quick Share 🎉\nMulti-line UTF-8 note!";
-    let link_url = "https://omnidrop.dazzlabs.io/drop/abc123?mode=lan";
+    let link_url = "https://dazzdrop.dazzlabs.io/drop/abc123?mode=lan";
 
     let items = vec![
         QuickShareOutgoingItem::file_from_path(
@@ -425,7 +425,7 @@ async fn e2e_multi_file_text_and_url_transfer_verifies_pin_and_bytes() {
             empty_file_path,
         ),
         QuickShareOutgoingItem::text("item-text", "Clipboard Note", utf8_text),
-        QuickShareOutgoingItem::link("item-url", "OmniDrop Link", link_url),
+        QuickShareOutgoingItem::link("item-url", "DazzDrop Link", link_url),
     ];
 
     let client = QuickShareClient::new();

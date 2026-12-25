@@ -11,9 +11,9 @@ from _common import REPO_ROOT, cargo_target_dir, ensure_toolchain_path
 
 PKG_DIR = REPO_ROOT / "packages/runtime"
 RUST_DIR = PKG_DIR / "rust"
-SPM_DIR = PKG_DIR / "swift/omnidrop_runtime/Sources"
-SPM_SWIFT_OUT = SPM_DIR / "omnidrop_runtime/Generated"
-SPM_FFI_OUT = SPM_DIR / "omnidrop_runtimeFFI/include"
+SPM_DIR = PKG_DIR / "swift/dazzdrop_runtime/Sources"
+SPM_SWIFT_OUT = SPM_DIR / "dazzdrop_runtime/Generated"
+SPM_FFI_OUT = SPM_DIR / "dazzdrop_runtimeFFI/include"
 
 
 def main() -> int:
@@ -83,11 +83,11 @@ def cargo_manifest() -> Path:
 def host_cdylib(target_dir: Path) -> Path | None:
     system = platform.system()
     if system == "Darwin":
-        return target_dir / "release/libomnidrop_runtime.dylib"
+        return target_dir / "release/libdazzdrop_runtime.dylib"
     if system == "Linux":
-        return target_dir / "release/libomnidrop_runtime.so"
+        return target_dir / "release/libdazzdrop_runtime.so"
     if system == "Windows" or system.startswith(("MSYS", "MINGW", "CYGWIN")):
-        return target_dir / "release/omnidrop_runtime.dll"
+        return target_dir / "release/dazzdrop_runtime.dll"
     return None
 
 
@@ -123,11 +123,11 @@ def deploy_ffi_artifacts() -> None:
     print(f"==> Deploying FFI artifacts -> {SPM_FFI_OUT}", flush=True)
     SPM_FFI_OUT.mkdir(parents=True, exist_ok=True)
 
-    h_src = SPM_SWIFT_OUT / "omnidrop_runtimeFFI.h"
+    h_src = SPM_SWIFT_OUT / "dazzdrop_runtimeFFI.h"
     if h_src.exists():
-        shutil.move(str(h_src), SPM_FFI_OUT / "omnidrop_runtimeFFI.h")
+        shutil.move(str(h_src), SPM_FFI_OUT / "dazzdrop_runtimeFFI.h")
 
-    mmap_src = SPM_SWIFT_OUT / "omnidrop_runtimeFFI.modulemap"
+    mmap_src = SPM_SWIFT_OUT / "dazzdrop_runtimeFFI.modulemap"
     if mmap_src.exists():
         # Strip Apple Clang-specific `use ...` directives so non-Apple Swift
         # toolchains (Windows, Linux, Android, HarmonyOS) can compile the module.

@@ -1,4 +1,4 @@
-//! `omnidrop` command-line client entrypoint.
+//! `dazzdrop` command-line client entrypoint.
 
 mod cli;
 mod exit_code;
@@ -12,14 +12,14 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::error::ErrorKind;
-use omnidrop_core::{
+use dazzdrop_core::{
     AutoAcceptPolicy, ConflictPolicy, CoreError, CoreResult, ErrorCode, ProtocolAdapterState,
     ProtocolKind, ReceiveSettings, RuntimeInstanceInfo, RuntimeOwnerKind, Transfer, TrustRecord,
 };
-use omnidrop_engine::HostedRuntime;
-use omnidrop_protocol::{ControlMethod, ControlRequest, EventKind};
-use omnidrop_storage::DataDirLayout;
-use omnidrop_transport::probe_local_ipc;
+use dazzdrop_engine::HostedRuntime;
+use dazzdrop_protocol::{ControlMethod, ControlRequest, EventKind};
+use dazzdrop_storage::DataDirLayout;
+use dazzdrop_transport::probe_local_ipc;
 use serde_json::{json, Map, Value};
 
 use crate::cli::{
@@ -322,7 +322,7 @@ fn is_non_interactive(cli: &Cli, is_tty: bool) -> bool {
     if cli.global.non_interactive || !is_tty {
         return true;
     }
-    std::env::var("OMNIDROP_PROMPT_DISABLED")
+    std::env::var("DAZZDROP_PROMPT_DISABLED")
         .ok()
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }
@@ -394,7 +394,7 @@ async fn handle_daemon<WOut: Write, WErr: Write>(
             } else if is_tty {
                 let _ = writeln!(
                     stdout,
-                    "OmniDrop daemon ready (pid {}, epoch {}, ipc {})",
+                    "DazzDrop daemon ready (pid {}, epoch {}, ipc {})",
                     info.pid, info.epoch, info.ipc_endpoint
                 );
             } else {
@@ -445,7 +445,7 @@ async fn handle_daemon<WOut: Write, WErr: Write>(
             }
 
             if is_tty {
-                let _ = writeln!(stdout, "OmniDrop Runtime Active");
+                let _ = writeln!(stdout, "DazzDrop Runtime Active");
                 let _ = writeln!(stdout, "  Owner:    {}", info.owner_kind);
                 let _ = writeln!(stdout, "  PID:      {}", info.pid);
                 let _ = writeln!(stdout, "  Epoch:    {}", info.epoch);
@@ -514,7 +514,7 @@ async fn handle_daemon<WOut: Write, WErr: Write>(
                     } else if is_tty {
                         let _ = writeln!(
                             stdout,
-                            "OmniDrop daemon stopped (pid {}, epoch {})",
+                            "DazzDrop daemon stopped (pid {}, epoch {})",
                             info.pid, info.epoch
                         );
                         CliExitCode::Success
@@ -723,7 +723,7 @@ async fn handle_status<WOut: Write, WErr: Write>(
     };
 
     if is_tty {
-        let _ = writeln!(stdout, "OmniDrop Status");
+        let _ = writeln!(stdout, "DazzDrop Status");
         let _ = writeln!(
             stdout,
             "  Runtime:   {mode} ({}, pid {}, epoch {})",
@@ -1061,12 +1061,12 @@ async fn handle_status_watch<WOut: Write, WErr: Write>(
                             let _ = stdout.flush();
                         }
                         if is_shutdown {
-                            let _ = writeln!(stderr, "Local OmniDrop runtime host is shutting down.");
+                            let _ = writeln!(stderr, "Local DazzDrop runtime host is shutting down.");
                             break CliExitCode::RuntimeError;
                         }
                     }
                     None => {
-                        let _ = writeln!(stderr, "Local OmniDrop runtime IPC stream closed.");
+                        let _ = writeln!(stderr, "Local DazzDrop runtime IPC stream closed.");
                         break CliExitCode::RuntimeError;
                     }
                 }
@@ -1296,7 +1296,7 @@ fn normalize_config_key(raw: &str) -> String {
 
 pub(crate) fn parse_protocol_key(raw: &str) -> Option<ProtocolKind> {
     match raw {
-        "omnidrop" => Some(ProtocolKind::Omnidrop),
+        "dazzdrop" => Some(ProtocolKind::Dazzdrop),
         "localsend" => Some(ProtocolKind::Localsend),
         "quick_share" | "quick-share" => Some(ProtocolKind::QuickShare),
         "airdrop" => Some(ProtocolKind::Airdrop),
@@ -1712,7 +1712,7 @@ pub(crate) fn read_pin_from_stdin() -> CoreResult<String> {
 }
 
 // -----------------------------------------------------------------------------
-// Device Trust helper (`omnidrop device trust [device-id]`)
+// Device Trust helper (`dazzdrop device trust [device-id]`)
 // -----------------------------------------------------------------------------
 
 #[allow(clippy::too_many_arguments)]
@@ -1742,7 +1742,7 @@ pub(crate) async fn handle_device_trust<WOut: Write, WErr: Write>(
         // List all trust records.
         let mut params = Map::new();
         if let Some(level) = args.level {
-            let lvl: omnidrop_core::TrustLevel = level.into();
+            let lvl: dazzdrop_core::TrustLevel = level.into();
             params.insert("trust_level".into(), json!(lvl));
         }
         return match runtime
@@ -1833,11 +1833,11 @@ pub(crate) async fn handle_device_trust<WOut: Write, WErr: Write>(
     }
 
     let target_level = if args.block {
-        omnidrop_core::TrustLevel::Blocked
+        dazzdrop_core::TrustLevel::Blocked
     } else if args.untrust {
-        omnidrop_core::TrustLevel::Untrusted
+        dazzdrop_core::TrustLevel::Untrusted
     } else {
-        omnidrop_core::TrustLevel::Trusted
+        dazzdrop_core::TrustLevel::Trusted
     };
 
     let mut params = json!({
@@ -2059,13 +2059,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn config_set_protocol_enabled_disables_localsend_and_rejects_omnidrop() {
+    async fn config_set_protocol_enabled_disables_localsend_and_rejects_dazzdrop() {
         let tmp = tempdir().unwrap();
         let data_dir = tmp.path().join("data");
 
         let (code, out, err) = exec_in(
             &data_dir,
-            &["omnidrop", "config", "set", "localsend.enabled", "false"],
+            &["dazzdrop", "config", "set", "localsend.enabled", "false"],
             false,
         )
         .await;
@@ -2074,7 +2074,7 @@ mod tests {
 
         let (code, out, err) = exec_in(
             &data_dir,
-            &["omnidrop", "config", "get", "localsend.enabled"],
+            &["dazzdrop", "config", "get", "localsend.enabled"],
             false,
         )
         .await;
@@ -2083,7 +2083,7 @@ mod tests {
 
         let (code, out, err) = exec_in(
             &data_dir,
-            &["omnidrop", "config", "set", "omnidrop.enabled", "false"],
+            &["dazzdrop", "config", "set", "dazzdrop.enabled", "false"],
             false,
         )
         .await;
@@ -2097,15 +2097,15 @@ mod tests {
         let tmp = tempdir().unwrap();
         let data_dir = tmp.path().join("data");
 
-        let (code, out, err) = exec_in(&data_dir, &["omnidrop", "status"], true).await;
+        let (code, out, err) = exec_in(&data_dir, &["dazzdrop", "status"], true).await;
         assert_eq!(code, CliExitCode::Success);
         assert!(err.is_empty());
         assert!(out.contains("cli_ephemeral"));
-        assert!(out.contains("omnidrop"));
+        assert!(out.contains("dazzdrop"));
         assert!(!out.contains("private_key_ref"));
 
         // Plain `--json` returns full JSON object without requiring field list!
-        let (code, out, err) = exec_in(&data_dir, &["omnidrop", "status", "--json"], false).await;
+        let (code, out, err) = exec_in(&data_dir, &["dazzdrop", "status", "--json"], false).await;
         assert_eq!(code, CliExitCode::Success, "stderr={err}");
         let full: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(full["mode"], "standalone");
@@ -2116,7 +2116,7 @@ mod tests {
         // Optional `--json=a,b` projects only requested fields.
         let (code, out, err) = exec_in(
             &data_dir,
-            &["omnidrop", "status", "--json=mode,owner_kind,epoch"],
+            &["dazzdrop", "status", "--json=mode,owner_kind,epoch"],
             false,
         )
         .await;
@@ -2134,12 +2134,12 @@ mod tests {
         let data_dir = tmp.path().join("data");
 
         let (code, out, err) =
-            exec_in(&data_dir, &["omnidrop", "send", "-", "--pin-stdin"], false).await;
+            exec_in(&data_dir, &["dazzdrop", "send", "-", "--pin-stdin"], false).await;
         assert_eq!(code, CliExitCode::UsageError);
         assert!(out.is_empty());
         assert!(err.contains("--pin-stdin"));
 
-        let (code, out, err) = exec_in(&data_dir, &["omnidrop", "status", "-L", "5"], false).await;
+        let (code, out, err) = exec_in(&data_dir, &["dazzdrop", "status", "-L", "5"], false).await;
         assert_eq!(code, CliExitCode::UsageError);
         assert!(out.is_empty());
         assert!(err.contains("--history"));
@@ -2152,7 +2152,7 @@ mod tests {
 
         let (code, out, err) = exec_in(
             &data_dir,
-            &["omnidrop", "send", "./a.txt", "--detach"],
+            &["dazzdrop", "send", "./a.txt", "--detach"],
             false,
         )
         .await;
@@ -2168,7 +2168,7 @@ mod tests {
 
         let (code, out, err) = exec_in(
             &data_dir,
-            &["omnidrop", "--ipc", "tcp://127.0.0.1:9000", "status"],
+            &["dazzdrop", "--ipc", "tcp://127.0.0.1:9000", "status"],
             false,
         )
         .await;
@@ -2182,7 +2182,7 @@ mod tests {
         let tmp = tempdir().unwrap();
         let data_dir = tmp.path().join("data");
         #[cfg(windows)]
-        let bogus_sock = format!(r"\\.\pipe\omnidrop-ipc-nonexistent-{}", std::process::id());
+        let bogus_sock = format!(r"\\.\pipe\dazzdrop-ipc-nonexistent-{}", std::process::id());
         #[cfg(not(windows))]
         let bogus_sock = tmp
             .path()
@@ -2192,7 +2192,7 @@ mod tests {
 
         let (code, out, err) = exec_in(
             &data_dir,
-            &["omnidrop", "--ipc", bogus_sock.as_str(), "status"],
+            &["dazzdrop", "--ipc", bogus_sock.as_str(), "status"],
             false,
         )
         .await;
@@ -2211,7 +2211,7 @@ mod tests {
 
         let (code, out, err) = exec_in(
             &data_dir,
-            &["omnidrop", "config", "set", "localsend.pin", "948271"],
+            &["dazzdrop", "config", "set", "localsend.pin", "948271"],
             false,
         )
         .await;
@@ -2222,7 +2222,7 @@ mod tests {
 
         let (code, out, err) = exec_in(
             &data_dir,
-            &["omnidrop", "config", "set", "localsend.require_pin", "true"],
+            &["dazzdrop", "config", "set", "localsend.require_pin", "true"],
             false,
         )
         .await;
@@ -2231,7 +2231,7 @@ mod tests {
 
         let (code, _out, err) = exec_in(
             &data_dir,
-            &["omnidrop", "config", "get", "localsend.pin"],
+            &["dazzdrop", "config", "get", "localsend.pin"],
             false,
         )
         .await;
@@ -2240,14 +2240,14 @@ mod tests {
 
         let (code, out, err) = exec_in(
             &data_dir,
-            &["omnidrop", "config", "get", "localsend.pin_configured"],
+            &["dazzdrop", "config", "get", "localsend.pin_configured"],
             false,
         )
         .await;
         assert_eq!(code, CliExitCode::Success, "stderr={err}");
         assert_eq!(out.trim(), "true");
 
-        let (code, out, err) = exec_in(&data_dir, &["omnidrop", "config", "list"], false).await;
+        let (code, out, err) = exec_in(&data_dir, &["dazzdrop", "config", "list"], false).await;
         assert_eq!(code, CliExitCode::Success, "stderr={err}");
         assert!(!out.contains("948271"));
         assert!(out.contains("localsend.pin_configured\ttrue"));
@@ -2255,7 +2255,7 @@ mod tests {
         let (code, out, err) = exec_in(
             &data_dir,
             &[
-                "omnidrop",
+                "dazzdrop",
                 "config",
                 "set",
                 "receive_directory",

@@ -9,17 +9,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use omnidrop_core::{
+use dazzdrop_core::{
     can_auto_accept_incoming, sanitize_relative_path, ChannelKind, ConflictPolicy,
     ConflictResolution, CoreError, CoreResult, Device, DeviceEndpoint, DeviceKind, ErrorCode,
     ItemKind, ProtocolKind, RuntimeOwnerKind, TimestampMs, Transfer, TransferDirection,
     TransferItem, TransferState, TrustLevel, WebSession, WebSessionMode, WebSessionState,
 };
-use omnidrop_protocol::{sha256_hex, EventKind};
-use omnidrop_storage::{
+use dazzdrop_protocol::{sha256_hex, EventKind};
+use dazzdrop_storage::{
     generate_random_token_hex, StagingPaths, StateStore, WebSessionAuditRecord,
 };
-use omnidrop_transport::{
+use dazzdrop_transport::{
     constant_time_eq, resolve_web_session_channel, verify_web_guest_proof, WebDownloadSource,
     WebGuestDownloadPayload, WebGuestEvent, WebGuestJoinRequest, WebGuestJoinResponse,
     WebGuestOfferRequest, WebGuestSessionMeta, WebGuestTransferItemView, WebGuestTransferSummary,
@@ -124,11 +124,11 @@ pub(crate) struct WebIncomingUploadState {
 // -----------------------------------------------------------------------------
 
 pub(crate) fn resolve_web_bind_addr() -> CoreResult<SocketAddr> {
-    match std::env::var("OMNIDROP_WEB_BIND") {
+    match std::env::var("DAZZDROP_WEB_BIND") {
         Ok(raw) if !raw.trim().is_empty() => raw.trim().parse::<SocketAddr>().map_err(|err| {
             CoreError::new(
                 ErrorCode::InvalidArgument,
-                format!("invalid OMNIDROP_WEB_BIND '{}': {err}", raw.trim()),
+                format!("invalid DAZZDROP_WEB_BIND '{}': {err}", raw.trim()),
             )
         }),
         _ => Ok(SocketAddr::from(([0, 0, 0, 0], 0))),
@@ -339,11 +339,11 @@ pub(crate) async fn create_web_session(
             ));
         }
         if let Some(target_proto) = transfer.target_protocol {
-            if target_proto != ProtocolKind::Omnidrop {
+            if target_proto != ProtocolKind::Dazzdrop {
                 return Err(CoreError::new(
                     ErrorCode::AdapterCapabilityUnsupported,
                     format!(
-                        "web session preset transfer requires protocol omnidrop (got '{target_proto}')"
+                        "web session preset transfer requires protocol dazzdrop (got '{target_proto}')"
                     ),
                 ));
             }
@@ -374,7 +374,7 @@ pub(crate) async fn create_web_session(
             direction: TransferDirection::Outgoing,
             state: TransferState::Draft,
             protocol: None,
-            target_protocol: Some(ProtocolKind::Omnidrop),
+            target_protocol: Some(ProtocolKind::Dazzdrop),
             peer_device_id: None,
             peer_display_name: None,
             channel: None,
@@ -575,7 +575,7 @@ pub(crate) async fn approve_web_session_peer(
                 if let Ok(expanded) = expand_and_validate_outgoing_items(&tid, &raw_items) {
                     let total_bytes: u64 = expanded.iter().map(|i| i.size_bytes).sum();
                     let prev_state = transfer.state;
-                    transfer.protocol = Some(ProtocolKind::Omnidrop);
+                    transfer.protocol = Some(ProtocolKind::Dazzdrop);
                     transfer.channel = Some(updated_session.channel);
                     transfer.peer_device_id = Some(guest_id);
                     transfer.peer_display_name = Some(guest_label);
@@ -885,10 +885,10 @@ pub(crate) async fn start_outgoing_web_transfer(
     detach_on_disconnect: bool,
 ) -> CoreResult<(Transfer, Vec<TransferItem>)> {
     if let Some(proto) = explicit_protocol {
-        if proto != ProtocolKind::Omnidrop {
+        if proto != ProtocolKind::Dazzdrop {
             return Err(CoreError::new(
                 ErrorCode::AdapterCapabilityUnsupported,
-                "web session targets require protocol omnidrop",
+                "web session targets require protocol dazzdrop",
             ));
         }
     }
@@ -953,7 +953,7 @@ pub(crate) async fn start_outgoing_web_transfer(
 
     let now = current_timestamp_ms();
     let prev_state = transfer.state;
-    transfer.protocol = Some(ProtocolKind::Omnidrop);
+    transfer.protocol = Some(ProtocolKind::Dazzdrop);
     transfer.channel = Some(session_channel);
     transfer.peer_device_id = guest_id;
     transfer.peer_display_name = guest_label;
@@ -1421,7 +1421,7 @@ impl WebLocalHandler for EngineWebLocalHandler {
                 ));
             }
             let auto_accept = can_auto_accept_incoming(
-                ProtocolKind::Omnidrop,
+                ProtocolKind::Dazzdrop,
                 state.settings.auto_accept_policy,
                 DeviceKind::WebGuest,
                 TrustLevel::Untrusted,
@@ -1466,7 +1466,7 @@ impl WebLocalHandler for EngineWebLocalHandler {
             transfer_id: transfer_id.clone(),
             direction: TransferDirection::Incoming,
             state: TransferState::WaitingAcceptance,
-            protocol: Some(ProtocolKind::Omnidrop),
+            protocol: Some(ProtocolKind::Dazzdrop),
             target_protocol: None,
             peer_device_id: Some(guest_id.clone()),
             peer_display_name: Some(guest_label.clone()),
@@ -1528,7 +1528,7 @@ impl WebLocalHandler for EngineWebLocalHandler {
                 EventKind::TransferOfferReceived,
                 json!({
                     "transfer": transfer_val,
-                    "protocol": ProtocolKind::Omnidrop,
+                    "protocol": ProtocolKind::Dazzdrop,
                     "peer_device": peer_device,
                     "channel": ChannelKind::WebLocal,
                     "auto_accepted": false,
@@ -2206,7 +2206,7 @@ impl WebLocalHandler for EngineWebLocalHandler {
 
         let short_id: String = transfer_id.chars().take(8).collect();
         Ok(WebGuestZipDownloadPayload {
-            archive_name: format!("omnidrop-{short_id}.zip"),
+            archive_name: format!("dazzdrop-{short_id}.zip"),
             entries,
         })
     }
@@ -2571,15 +2571,15 @@ fn build_transient_web_guest_device(guest_id: &str, guest_label: &str, now: Time
         display_name: guest_label.to_string(),
         device_kind: DeviceKind::WebGuest,
         endpoints: vec![DeviceEndpoint {
-            protocol: ProtocolKind::Omnidrop,
+            protocol: ProtocolKind::Dazzdrop,
             protocol_peer_id: guest_id.to_string(),
             available_channels: vec![ChannelKind::WebLocal],
             address_hint: None,
             verification_hint: None,
             last_seen_at: now,
         }],
-        preferred_protocol: ProtocolKind::Omnidrop,
-        supported_protocols: vec![ProtocolKind::Omnidrop],
+        preferred_protocol: ProtocolKind::Dazzdrop,
+        supported_protocols: vec![ProtocolKind::Dazzdrop],
         public_key: None,
         key_fingerprint: None,
         trust_level: TrustLevel::Untrusted,

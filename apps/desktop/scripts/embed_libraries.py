@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Embed native dylibs inside the Xcode-built OmniDrop macOS app bundle."""
+"""Embed native dylibs inside the Xcode-built DazzDrop macOS app bundle."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 DESKTOP = Path(__file__).resolve().parents[1]
-RUNTIME_DYLIB = "libomnidrop_desktop_runtime.dylib"
+RUNTIME_DYLIB = "libdazzdrop_desktop_runtime.dylib"
 
 
 def run(*args: str | Path) -> None:

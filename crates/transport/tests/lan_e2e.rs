@@ -2,18 +2,18 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use omnidrop_core::{DeviceKind, ErrorCode, ItemKind};
-use omnidrop_protocol::{
+use dazzdrop_core::{DeviceKind, ErrorCode, ItemKind};
+use dazzdrop_protocol::{
     encode_chunk_body, encode_json_payload, encode_plain_frame, sha256_hex, EphemeralKeypair,
     HandshakePurpose, HelloAckPayload, HelloPayload, IdentityKeypair, ItemDonePayload,
     OfferAcceptPayload, OfferPayload, PairConfirmPayload, TransferFinishAckPayload,
     TransferFinishPayload, WireFrameKind, WireOfferItem, DEFAULT_CHUNK_SIZE,
     ENCRYPTED_FRAME_HEADER_LEN, MAX_WIRE_FRAME_BYTES, PROTOCOL_VERSION,
 };
-use omnidrop_transport::{
+use dazzdrop_transport::{
     connect_lan_peer, probe_lan_peer, receive_incoming_bytes, receive_incoming_file,
-    stream_outgoing_bytes, stream_outgoing_file, EncryptedPeerStream, LanAdvertiseInfo,
-    LocalLanPeerInfo, MdnsLanDiscovery, OmniDropLanServer, TransferProgressTick,
+    stream_outgoing_bytes, stream_outgoing_file, DazzDropLanServer, EncryptedPeerStream,
+    LanAdvertiseInfo, LocalLanPeerInfo, MdnsLanDiscovery, TransferProgressTick,
 };
 use tempfile::tempdir;
 use tokio::fs::File;
@@ -34,7 +34,7 @@ async fn mutual_authenticated_handshake_identical_sas_probe_and_display_name_upd
         device_kind: DeviceKind::Desktop,
     }));
 
-    let (server, mut incoming_rx) = OmniDropLanServer::bind(
+    let (server, mut incoming_rx) = DazzDropLanServer::bind(
         loopback_any(),
         Arc::clone(&server_info),
         Arc::clone(&server_kp),
@@ -122,7 +122,7 @@ async fn rejects_wrong_protocol_version_tampered_frames_oversized_frames_and_tim
     }));
 
     let (server, mut incoming_rx) =
-        OmniDropLanServer::bind(loopback_any(), server_info, Arc::clone(&server_kp))
+        DazzDropLanServer::bind(loopback_any(), server_info, Arc::clone(&server_kp))
             .await
             .unwrap();
     let server_addr = server.local_addr();
@@ -150,12 +150,12 @@ async fn rejects_wrong_protocol_version_tampered_frames_oversized_frames_and_tim
 
         let mut hdr = [0u8; 5];
         raw.read_exact(&mut hdr).await.unwrap();
-        let (kind, len) = omnidrop_protocol::decode_plain_frame_header(&hdr).unwrap();
+        let (kind, len) = dazzdrop_protocol::decode_plain_frame_header(&hdr).unwrap();
         assert_eq!(kind, WireFrameKind::Error);
         let mut body = vec![0u8; len];
         raw.read_exact(&mut body).await.unwrap();
-        let err_payload: omnidrop_protocol::WireErrorPayload =
-            omnidrop_protocol::decode_json_payload(&body).unwrap();
+        let err_payload: dazzdrop_protocol::WireErrorPayload =
+            dazzdrop_protocol::decode_json_payload(&body).unwrap();
         assert_eq!(err_payload.code, ErrorCode::ProtocolVersionUnsupported);
     }
 
@@ -167,7 +167,7 @@ async fn rejects_wrong_protocol_version_tampered_frames_oversized_frames_and_tim
             let (mut sock, _) = rogue_listener.accept().await.unwrap();
             let mut hdr = [0u8; 5];
             sock.read_exact(&mut hdr).await.unwrap();
-            let (_, len) = omnidrop_protocol::decode_plain_frame_header(&hdr).unwrap();
+            let (_, len) = dazzdrop_protocol::decode_plain_frame_header(&hdr).unwrap();
             let mut buf = vec![0u8; len];
             sock.read_exact(&mut buf).await.unwrap();
 
@@ -267,11 +267,11 @@ async fn rejects_wrong_protocol_version_tampered_frames_oversized_frames_and_tim
             let (mut sock, _) = bad_sig_listener.accept().await.unwrap();
             let mut hdr = [0u8; 5];
             sock.read_exact(&mut hdr).await.unwrap();
-            let (_, len) = omnidrop_protocol::decode_plain_frame_header(&hdr).unwrap();
+            let (_, len) = dazzdrop_protocol::decode_plain_frame_header(&hdr).unwrap();
             let mut init_bytes = vec![0u8; len];
             sock.read_exact(&mut init_bytes).await.unwrap();
             let init_hello: HelloPayload =
-                omnidrop_protocol::decode_json_payload(&init_bytes).unwrap();
+                dazzdrop_protocol::decode_json_payload(&init_bytes).unwrap();
 
             let claimed_id = IdentityKeypair::generate();
             let wrong_signer = IdentityKeypair::generate();
@@ -292,34 +292,34 @@ async fn rejects_wrong_protocol_version_tampered_frames_oversized_frames_and_tim
             sock.flush().await.unwrap();
 
             let transcript =
-                omnidrop_protocol::compute_handshake_transcript_hash(&init_bytes, &resp_bytes);
+                dazzdrop_protocol::compute_handshake_transcript_hash(&init_bytes, &resp_bytes);
             let init_eph_pub =
-                omnidrop_protocol::decode_public_key_b64(&init_hello.ephemeral_public_key).unwrap();
+                dazzdrop_protocol::decode_public_key_b64(&init_hello.ephemeral_public_key).unwrap();
             let shared = resp_eph.diffie_hellman(init_eph_pub);
-            let keys = omnidrop_protocol::derive_session_keys(
+            let keys = dazzdrop_protocol::derive_session_keys(
                 &shared,
                 &transcript,
-                omnidrop_protocol::HandshakeRole::Responder,
+                dazzdrop_protocol::HandshakeRole::Responder,
             )
             .unwrap();
-            let mut ch = omnidrop_protocol::AeadChannel::new(&keys);
+            let mut ch = dazzdrop_protocol::AeadChannel::new(&keys);
 
             // Read client HelloAck.
             let mut ehdr = [0u8; ENCRYPTED_FRAME_HEADER_LEN];
             sock.read_exact(&mut ehdr).await.unwrap();
-            let (_, _, ct_len) = omnidrop_protocol::decode_encrypted_frame_header(&ehdr).unwrap();
+            let (_, _, ct_len) = dazzdrop_protocol::decode_encrypted_frame_header(&ehdr).unwrap();
             let mut full = vec![0u8; ENCRYPTED_FRAME_HEADER_LEN + ct_len];
             full[..ENCRYPTED_FRAME_HEADER_LEN].copy_from_slice(&ehdr);
             sock.read_exact(&mut full[ENCRYPTED_FRAME_HEADER_LEN..])
                 .await
                 .unwrap();
-            let _ = omnidrop_protocol::decode_encrypted_frame(&mut ch, &full).unwrap();
+            let _ = dazzdrop_protocol::decode_encrypted_frame(&mut ch, &full).unwrap();
 
             // Sign transcript with WRONG identity key!
             let forged_ack = HelloAckPayload {
                 signature: wrong_signer.sign_b64(&transcript),
             };
-            let forged_frame = omnidrop_protocol::encode_encrypted_frame(
+            let forged_frame = dazzdrop_protocol::encode_encrypted_frame(
                 &mut ch,
                 WireFrameKind::HelloAck,
                 &encode_json_payload(&forged_ack).unwrap(),
@@ -354,7 +354,7 @@ async fn rejects_wrong_protocol_version_tampered_frames_oversized_frames_and_tim
             let (mut sock, _) = oversized_listener.accept().await.unwrap();
             let mut hdr = [0u8; 5];
             sock.read_exact(&mut hdr).await.unwrap();
-            let (_, len) = omnidrop_protocol::decode_plain_frame_header(&hdr).unwrap();
+            let (_, len) = dazzdrop_protocol::decode_plain_frame_header(&hdr).unwrap();
             let mut buf = vec![0u8; len];
             sock.read_exact(&mut buf).await.unwrap();
 
@@ -425,7 +425,7 @@ async fn end_to_end_encrypted_multifile_and_text_transfer_with_sha256_and_progre
     let big_expected_sha = sha256_hex(&big_bytes);
 
     let small_path = dir.path().join("note.txt");
-    let small_bytes = b"Hello OmniDrop LAN encrypted transport!".to_vec();
+    let small_bytes = b"Hello DazzDrop LAN encrypted transport!".to_vec();
     tokio::fs::write(&small_path, &small_bytes).await.unwrap();
     let small_expected_sha = sha256_hex(&small_bytes);
 
@@ -433,14 +433,14 @@ async fn end_to_end_encrypted_multifile_and_text_transfer_with_sha256_and_progre
     tokio::fs::write(&empty_path, b"").await.unwrap();
     let empty_expected_sha = sha256_hex(b"");
 
-    let text_payload = "Clipboard snapshot: https://omnidrop.dazzlabs.io ✨".to_string();
+    let text_payload = "Clipboard snapshot: https://dazzdrop.dazzlabs.io ✨".to_string();
     let text_bytes = text_payload.as_bytes().to_vec();
     let text_expected_sha = sha256_hex(&text_bytes);
 
     let total_bytes = (big_bytes.len() + small_bytes.len() + text_bytes.len()) as u64;
 
     let server_kp = Arc::new(IdentityKeypair::generate());
-    let (server, mut incoming_rx) = OmniDropLanServer::bind(
+    let (server, mut incoming_rx) = DazzDropLanServer::bind(
         loopback_any(),
         Arc::new(RwLock::new(LocalLanPeerInfo {
             device_id: "dev-recv".into(),
@@ -736,7 +736,7 @@ async fn end_to_end_encrypted_multifile_and_text_transfer_with_sha256_and_progre
 #[tokio::test]
 async fn detects_hash_mismatch_size_mismatch_and_midstream_cancel() {
     let server_kp = Arc::new(IdentityKeypair::generate());
-    let (server, mut incoming_rx) = OmniDropLanServer::bind(
+    let (server, mut incoming_rx) = DazzDropLanServer::bind(
         loopback_any(),
         Arc::new(RwLock::new(LocalLanPeerInfo {
             device_id: "dev-integ-server".into(),
@@ -941,7 +941,7 @@ async fn detects_hash_mismatch_size_mismatch_and_midstream_cancel() {
 #[tokio::test]
 async fn pairing_handshake_pair_confirm_and_into_split_duplex() {
     let server_kp = Arc::new(IdentityKeypair::generate());
-    let (server, mut incoming_rx) = OmniDropLanServer::bind(
+    let (server, mut incoming_rx) = DazzDropLanServer::bind(
         loopback_any(),
         Arc::new(RwLock::new(LocalLanPeerInfo {
             device_id: "dev-pair-b".into(),
@@ -1004,12 +1004,12 @@ async fn pairing_handshake_pair_confirm_and_into_split_duplex() {
 
     let (k_a, p_a) = recv_a.unwrap();
     assert_eq!(k_a, WireFrameKind::PairConfirm);
-    let decoded_b: PairConfirmPayload = omnidrop_protocol::decode_json_payload(&p_a).unwrap();
+    let decoded_b: PairConfirmPayload = dazzdrop_protocol::decode_json_payload(&p_a).unwrap();
     assert_eq!(decoded_b, confirm_b);
 
     let (k_b, p_b) = recv_b.unwrap();
     assert_eq!(k_b, WireFrameKind::PairConfirm);
-    let decoded_a: PairConfirmPayload = omnidrop_protocol::decode_json_payload(&p_b).unwrap();
+    let decoded_a: PairConfirmPayload = dazzdrop_protocol::decode_json_payload(&p_b).unwrap();
     assert_eq!(decoded_a, confirm_a);
 
     c_writer.shutdown().await.unwrap();
@@ -1046,10 +1046,10 @@ async fn mdns_lan_discovery_start_advertise_unadvertise_shutdown_smoke() {
             let _ = tokio::time::timeout(Duration::from_millis(200), async {
                 while let Some(ev) = event_rx.recv().await {
                     match ev {
-                        omnidrop_transport::MdnsDiscoveryEvent::PeerDiscovered(p) => {
+                        dazzdrop_transport::MdnsDiscoveryEvent::PeerDiscovered(p) => {
                             assert_ne!(p.device_id, "dev-mdns-smoke-1");
                         }
-                        omnidrop_transport::MdnsDiscoveryEvent::PeerLost { device_id } => {
+                        dazzdrop_transport::MdnsDiscoveryEvent::PeerLost { device_id } => {
                             assert_ne!(device_id, "dev-mdns-smoke-1");
                         }
                     }
@@ -1119,7 +1119,7 @@ async fn encrypted_stream_direct_handshake_helper_works_over_connected_pair() {
 async fn forward_plain_frame(src: &mut TcpStream, dst: &mut TcpStream) {
     let mut hdr = [0u8; 5];
     src.read_exact(&mut hdr).await.unwrap();
-    let (_, len) = omnidrop_protocol::decode_plain_frame_header(&hdr).unwrap();
+    let (_, len) = dazzdrop_protocol::decode_plain_frame_header(&hdr).unwrap();
     let mut body = vec![0u8; len];
     src.read_exact(&mut body).await.unwrap();
     dst.write_all(&hdr).await.unwrap();
@@ -1130,7 +1130,7 @@ async fn forward_plain_frame(src: &mut TcpStream, dst: &mut TcpStream) {
 async fn forward_encrypted_frame(src: &mut TcpStream, dst: &mut TcpStream, tamper: bool) {
     let mut hdr = [0u8; ENCRYPTED_FRAME_HEADER_LEN];
     src.read_exact(&mut hdr).await.unwrap();
-    let (_, _, ct_len) = omnidrop_protocol::decode_encrypted_frame_header(&hdr).unwrap();
+    let (_, _, ct_len) = dazzdrop_protocol::decode_encrypted_frame_header(&hdr).unwrap();
     let mut ct = vec![0u8; ct_len];
     src.read_exact(&mut ct).await.unwrap();
     if tamper && !ct.is_empty() {
@@ -1143,8 +1143,8 @@ async fn forward_encrypted_frame(src: &mut TcpStream, dst: &mut TcpStream, tampe
 
 #[tokio::test]
 async fn resumes_file_from_verified_offset_and_falls_back_on_prefix_mismatch() {
-    use omnidrop_protocol::Sha256Hasher;
-    use omnidrop_transport::{receive_incoming_file_with_resume, stream_outgoing_file_from_offset};
+    use dazzdrop_protocol::Sha256Hasher;
+    use dazzdrop_transport::{receive_incoming_file_with_resume, stream_outgoing_file_from_offset};
     use tokio::io::AsyncSeekExt;
 
     let tmp = tempdir().unwrap();

@@ -1,4 +1,4 @@
-//! Single-instance local runtime engine for OmniDrop (`docs/architecture.md` §6.1).
+//! Single-instance local runtime engine for DazzDrop (`docs/architecture.md` §6.1).
 //!
 //! Orchestrates `LocalIdentity`, `ReceiveSettings`, `AdapterRegistry`,
 //! `RuntimeInstanceInfo`, strictly monotonic `(epoch, seq)` event cursors,
@@ -22,30 +22,30 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use omnidrop_adapters::AdapterRegistry;
-use omnidrop_core::{
+use dazzdrop_adapters::AdapterRegistry;
+use dazzdrop_core::{
     ClientKind, CoreError, CoreResult, DeviceKind, ErrorCode, LocalIdentity, ProtocolAdapterState,
     ProtocolKind, ReceiveSettings, RuntimeInstanceInfo, RuntimeOwnerKind, TimestampMs,
 };
-use omnidrop_protocol::EventCursor;
-use omnidrop_storage::CREDENTIAL_NAMESPACE;
-use omnidrop_transport::validate_local_ipc_endpoint;
+use dazzdrop_protocol::EventCursor;
+use dazzdrop_storage::CREDENTIAL_NAMESPACE;
+use dazzdrop_transport::validate_local_ipc_endpoint;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Returns the OmniDrop engine semantic version string.
+/// Returns the DazzDrop engine semantic version string.
 pub fn version() -> &'static str {
-    omnidrop_core::version()
+    dazzdrop_core::version()
 }
 
 /// Returns a static health-check response.
 pub fn ping() -> String {
-    omnidrop_core::ping()
+    dazzdrop_core::ping()
 }
 
-/// Builds a greeting message including the current OmniDrop version.
+/// Builds a greeting message including the current DazzDrop version.
 pub fn greet(name: &str) -> String {
-    omnidrop_core::greet(name)
+    dazzdrop_core::greet(name)
 }
 
 /// Active client surface session attached to the local runtime over local IPC
@@ -65,7 +65,7 @@ pub struct AttachResult {
     pub runtime: RuntimeInstanceInfo,
 }
 
-/// Single-instance local OmniDrop runtime engine.
+/// Single-instance local DazzDrop runtime engine.
 #[derive(Debug)]
 pub struct RuntimeEngine {
     identity: LocalIdentity,
@@ -149,7 +149,7 @@ impl RuntimeEngine {
         self
     }
 
-    /// Returns the OmniDrop semantic version string.
+    /// Returns the DazzDrop semantic version string.
     pub fn version(&self) -> &'static str {
         version()
     }
@@ -159,7 +159,7 @@ impl RuntimeEngine {
         ping()
     }
 
-    /// Builds a greeting message including the current OmniDrop version.
+    /// Builds a greeting message including the current DazzDrop version.
     pub fn greet(&self, name: &str) -> String {
         greet(name)
     }
@@ -265,7 +265,7 @@ impl RuntimeEngine {
     }
 
     /// Enables or disables a protocol adapter (`adapter.set_enabled`), rejecting
-    /// disabling `ProtocolKind::Omnidrop` with [`ErrorCode::InvalidArgument`]
+    /// disabling `ProtocolKind::Dazzdrop` with [`ErrorCode::InvalidArgument`]
     /// and synchronizing `ReceiveSettings.protocol_configs`.
     pub fn adapter_set_enabled(
         &mut self,
@@ -314,7 +314,7 @@ pub(crate) fn current_timestamp_ms() -> TimestampMs {
 }
 
 pub(crate) fn default_display_name() -> String {
-    "OmniDrop Device".to_string()
+    "DazzDrop Device".to_string()
 }
 
 pub(crate) const fn default_device_kind() -> DeviceKind {
@@ -327,14 +327,14 @@ pub(crate) const fn default_device_kind() -> DeviceKind {
 
 fn default_ipc_endpoint() -> String {
     if cfg!(windows) {
-        r"\\.\pipe\omnidrop-local".to_string()
+        r"\\.\pipe\dazzdrop-local".to_string()
     } else {
-        "/tmp/omnidrop-ipc.sock".to_string()
+        "/tmp/dazzdrop-ipc.sock".to_string()
     }
 }
 
 /// Legacy default receive directory used before user-Downloads resolution.
-pub(crate) const LEGACY_DEFAULT_RECEIVE_DIRECTORY: &str = "/tmp/omnidrop-downloads";
+pub(crate) const LEGACY_DEFAULT_RECEIVE_DIRECTORY: &str = "/tmp/dazzdrop-downloads";
 
 pub(crate) fn default_receive_directory() -> String {
     default_receive_directory_for(None)
@@ -349,7 +349,7 @@ pub(crate) fn default_receive_directory_for(data_dir: Option<&Path>) -> String {
             if home_path.is_absolute() {
                 return home_path
                     .join("Downloads")
-                    .join("OmniDrop")
+                    .join("DazzDrop")
                     .display()
                     .to_string();
             }
@@ -363,26 +363,26 @@ pub(crate) fn default_receive_directory_for(data_dir: Option<&Path>) -> String {
     }
 
     std::env::temp_dir()
-        .join("omnidrop-downloads")
+        .join("dazzdrop-downloads")
         .display()
         .to_string()
 }
 
 #[cfg(test)]
 mod tests {
-    use omnidrop_adapters::{AirDropAdapter, LocalSendAdapter, OmnidropAdapter, QuickShareAdapter};
-    use omnidrop_core::{AdapterDirectionSupport, AdapterStatus};
+    use dazzdrop_adapters::{AirDropAdapter, DazzdropAdapter, LocalSendAdapter, QuickShareAdapter};
+    use dazzdrop_core::{AdapterDirectionSupport, AdapterStatus};
 
     use super::*;
 
     #[test]
     fn health_and_greeting_helpers_match_core() {
         let engine = RuntimeEngine::default();
-        assert_eq!(engine.version(), omnidrop_core::version());
+        assert_eq!(engine.version(), dazzdrop_core::version());
         assert_eq!(engine.ping(), "pong");
         assert_eq!(
-            engine.greet("OmniDrop"),
-            format!("Hello, OmniDrop! OmniDrop {} is ready.", version())
+            engine.greet("DazzDrop"),
+            format!("Hello, DazzDrop! DazzDrop {} is ready.", version())
         );
     }
 
@@ -425,9 +425,9 @@ mod tests {
     }
 
     #[test]
-    fn adapter_list_and_non_disableable_omnidrop_guard() {
+    fn adapter_list_and_non_disableable_dazzdrop_guard() {
         let registry = AdapterRegistry::with_adapters(
-            OmnidropAdapter::new(),
+            DazzdropAdapter::new(),
             QuickShareAdapter::new(true),
             AirDropAdapter::with_host_capabilities(
                 false,
@@ -442,11 +442,11 @@ mod tests {
 
         let list = engine.adapter_list();
         assert_eq!(list.len(), 4);
-        assert_eq!(list[0].protocol, ProtocolKind::Omnidrop);
+        assert_eq!(list[0].protocol, ProtocolKind::Dazzdrop);
 
-        // Disabling core omnidrop protocol is always rejected with INVALID_ARGUMENT.
+        // Disabling core dazzdrop protocol is always rejected with INVALID_ARGUMENT.
         let err = engine
-            .adapter_set_enabled(ProtocolKind::Omnidrop, false)
+            .adapter_set_enabled(ProtocolKind::Dazzdrop, false)
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidArgument);
 
@@ -468,14 +468,14 @@ mod tests {
     #[test]
     fn event_cursor_is_strictly_monotonic_within_epoch() {
         let endpoint = if cfg!(windows) {
-            r"\\.\pipe\omnidrop-test"
+            r"\\.\pipe\dazzdrop-test"
         } else {
-            "/tmp/omnidrop-test.sock"
+            "/tmp/dazzdrop-test.sock"
         };
         let dir = if cfg!(windows) {
-            r"C:\Temp\omnidrop"
+            r"C:\Temp\dazzdrop"
         } else {
-            "/tmp/omnidrop"
+            "/tmp/dazzdrop"
         };
         let engine = RuntimeEngine::new(RuntimeOwnerKind::Daemon, 7, endpoint, dir).unwrap();
         assert_eq!(engine.epoch(), 7);

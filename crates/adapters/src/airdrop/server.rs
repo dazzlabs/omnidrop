@@ -12,8 +12,8 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use omnidrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode, ItemKind};
-use omnidrop_protocol::sha256_hex;
+use dazzdrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode, ItemKind};
+use dazzdrop_protocol::sha256_hex;
 use rcgen::{CertificateParams, DnType, KeyPair, PKCS_ECDSA_P256_SHA256};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{ring, verify_tls12_signature, verify_tls13_signature, CryptoProvider};
@@ -46,10 +46,10 @@ pub const DEFAULT_AIRDROP_PENDING_SESSION_TTL: Duration = Duration::from_secs(30
 const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
 const MAX_HTTP_HEADERS: usize = 128;
 
-pub(crate) const HEADER_ERROR_CODE: &str = "X-OmniDrop-Error-Code";
-pub(crate) const HEADER_PEER_ID: &str = "X-OmniDrop-Peer-Id";
-pub(crate) const HEADER_FLAGS: &str = "X-OmniDrop-Flags";
-pub(crate) const HEADER_DEVICE_KIND: &str = "X-OmniDrop-Device-Kind";
+pub(crate) const HEADER_ERROR_CODE: &str = "X-DazzDrop-Error-Code";
+pub(crate) const HEADER_PEER_ID: &str = "X-DazzDrop-Peer-Id";
+pub(crate) const HEADER_FLAGS: &str = "X-DazzDrop-Flags";
+pub(crate) const HEADER_DEVICE_KIND: &str = "X-DazzDrop-Device-Kind";
 
 #[allow(deprecated)]
 fn ring_provider() -> CryptoProvider {
@@ -93,7 +93,7 @@ impl AirDropTlsIdentity {
         })?;
         params
             .distinguished_name
-            .push(DnType::CommonName, "OmniDrop AirDrop");
+            .push(DnType::CommonName, "DazzDrop AirDrop");
 
         let key_pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).map_err(|e| {
             CoreError::new(
@@ -986,7 +986,7 @@ async fn handle_connection<S>(
     }
 }
 
-/// Maps a canonical OmniDrop [`ErrorCode`] to the corresponding AirDrop HTTP status code.
+/// Maps a canonical DazzDrop [`ErrorCode`] to the corresponding AirDrop HTTP status code.
 pub fn map_error_code_to_http_status(code: ErrorCode) -> u16 {
     match code {
         ErrorCode::TransferRejectedByUser => 401,

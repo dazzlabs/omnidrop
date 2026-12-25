@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use omnidrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode, ItemKind};
+use dazzdrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode, ItemKind};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use tokio::fs::File;

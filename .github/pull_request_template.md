@@ -14,6 +14,6 @@
 
 <!-- Apply labels even on draft PRs. If you lack permission, list suggested labels here for a maintainer. -->
 
-- [ ] The type, `area:*`, and `platform:*` labels match the [label guidelines](https://github.com/dazzlabs/omnidrop/blob/main/AGENTS.md#github-issue--pr-labels) and the scope of this PR. I carried over at most one relevant `priority:*` label from linked issues.
+- [ ] The type, `area:*`, and `platform:*` labels match the [label guidelines](https://github.com/dazzlabs/dazzdrop/blob/main/AGENTS.md#github-issue--pr-labels) and the scope of this PR. I carried over at most one relevant `priority:*` label from linked issues.
 - [ ] I added `spec`, `security`, and `accessibility` where applicable and updated `specs/` for any behavior or protocol changes.
 - [ ] The changes, screenshots, and logs contain no keys, PINs, pairing links, or other sensitive data.

@@ -6,9 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use flate2::write::GzEncoder;
-use flate2::Compression;
-use omnidrop_adapters::airdrop::{
+use dazzdrop_adapters::airdrop::{
     decode_bplist, encode_bplist, extract_cpio_gzip_stream, generate_airdrop_peer_id,
     write_odc_entry, AirDropAskDecision, AirDropAskFileEntry, AirDropAskItemEntry,
     AirDropAskRequest, AirDropAskResponse, AirDropClient, AirDropDiscoverRequest,
@@ -16,7 +14,9 @@ use omnidrop_adapters::airdrop::{
     AirDropOutgoingItem, AirDropProgress, AirDropServer, AirDropServerHandler, AirDropUploadSink,
     CpioArchiveWriter, CpioExtractLimits, AIRDROP_DEFAULT_FLAGS,
 };
-use omnidrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode, ItemKind};
+use dazzdrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode, ItemKind};
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use tokio::sync::{watch, Mutex, Notify};
 
 // -----------------------------------------------------------------------------
@@ -264,7 +264,7 @@ fn bplist_round_trip_and_malformed_input_error() {
         sender_id: "001122334455".into(),
         sender_computer_name: "Bob's iPhone".into(),
         sender_model_name: "iPhone16,2".into(),
-        bundle_id: Some("io.dazzlabs.omnidrop".into()),
+        bundle_id: Some("io.dazzlabs.dazzdrop".into()),
         convert_media_formats: false,
         files: vec![AirDropAskFileEntry {
             file_name: "docs/report.pdf".into(),
@@ -285,7 +285,7 @@ fn bplist_round_trip_and_malformed_input_error() {
                 item_kind: ItemKind::Link,
                 uti: "public.url".into(),
                 name: "Website".into(),
-                inline_text: Some("https://omnidrop.dazzlabs.io".into()),
+                inline_text: Some("https://dazzdrop.dazzlabs.io".into()),
             },
         ],
     };
@@ -572,7 +572,7 @@ async fn run_full_e2e_transfer(use_https: bool) {
         AirDropOutgoingItem::file_from_path("i1", "notes.txt", "text/plain", standalone_path),
         AirDropOutgoingItem::directory_from_path("i2", "trip_bundle", bundle_dir),
         AirDropOutgoingItem::text("i3", "Quick Note", "Hello AirDrop — 跨设备传输!"),
-        AirDropOutgoingItem::link("i4", "OmniDrop Site", "https://omnidrop.dazzlabs.io"),
+        AirDropOutgoingItem::link("i4", "DazzDrop Site", "https://dazzdrop.dazzlabs.io"),
     ];
 
     let (_cancel_tx, cancel_rx) = watch::channel(false);
@@ -626,9 +626,9 @@ async fn run_full_e2e_transfer(use_https: bool) {
                 "Hello AirDrop — 跨设备传输!".to_string(),
             ),
             (
-                "OmniDrop Site".to_string(),
+                "DazzDrop Site".to_string(),
                 ItemKind::Link,
-                "https://omnidrop.dazzlabs.io".to_string(),
+                "https://dazzdrop.dazzlabs.io".to_string(),
             ),
         ]
     );
@@ -863,7 +863,7 @@ async fn e2e_separate_connection_ask_and_upload_correlates_by_peer_ip_fallback()
         .unwrap();
     let addr = server.local_addr();
 
-    // Connection 1: POST /Ask with Connection: close (no X-OmniDrop-Session reused on conn 2)
+    // Connection 1: POST /Ask with Connection: close (no X-DazzDrop-Session reused on conn 2)
     let ask_req = AirDropAskRequest {
         sender_id: "112233445566".into(),
         sender_computer_name: "Apple Peer".into(),
@@ -899,7 +899,7 @@ async fn e2e_separate_connection_ask_and_upload_correlates_by_peer_ip_fallback()
         );
     }
 
-    // Connection 2: POST /Upload without X-OmniDrop-Session header, relying on active peer IP fallback
+    // Connection 2: POST /Upload without X-DazzDrop-Session header, relying on active peer IP fallback
     let mut cpio = CpioArchiveWriter::new(Vec::new());
     cpio.write_file_bytes("hello.txt", b"hello apple").unwrap();
     let gz_body = cpio.finish().unwrap();

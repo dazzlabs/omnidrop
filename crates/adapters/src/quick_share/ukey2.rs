@@ -12,8 +12,8 @@
 //! 4. Both peers compute P-256 ECDH, derive `auth_string` + deterministic 4-digit
 //!    PIN (`"0000".."9999"`), derive `next_secret`, and construct a [`D2DChannel`].
 
+use dazzdrop_core::{CoreError, CoreResult, ErrorCode};
 use hkdf::Hkdf;
-use omnidrop_core::{CoreError, CoreResult, ErrorCode};
 use p256::ecdh::EphemeralSecret;
 use p256::elliptic_curve::sec1::ToEncodedPoint;
 use p256::PublicKey;

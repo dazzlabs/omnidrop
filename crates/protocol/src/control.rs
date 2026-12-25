@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use omnidrop_core::{CoreError, ErrorCode};
+use dazzdrop_core::{CoreError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

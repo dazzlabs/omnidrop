@@ -1,4 +1,4 @@
-//! Live OmniDrop Protocol v1 LAN discovery, pairing, trust key-pinning, and
+//! Live DazzDrop Protocol v1 LAN discovery, pairing, trust key-pinning, and
 //! end-to-end encrypted transfer orchestration for [`EngineCore`]
 //! (`specs/transport.md` §3 & §6, `specs/protocol.md` §2–§6).
 
@@ -10,27 +10,27 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use omnidrop_adapters::{deduplicate_devices, CorrelationSignal, DiscoveredEndpoint};
-use omnidrop_core::{
+use dazzdrop_adapters::{deduplicate_devices, CorrelationSignal, DiscoveredEndpoint};
+use dazzdrop_core::{
     can_auto_accept_incoming, sanitize_batch_thumbnails, sanitize_relative_path,
     validate_outgoing_route, ChannelKind, ConflictPolicy, ConflictResolution, CoreError,
     CoreResult, Device, DeviceEndpoint, ErrorCode, ItemKind, LocalIdentity, ProtocolKind,
     TimestampMs, Transfer, TransferDirection, TransferItem, TransferState, TrustLevel, TrustRecord,
 };
-use omnidrop_protocol::{
+use dazzdrop_protocol::{
     compute_key_fingerprint, decode_json_payload, decode_public_key_b64, decode_qr_payload,
     encode_qr_payload, generate_short_pairing_code, EventKind, HandshakePurpose,
     OfferAcceptPayload, OfferPayload, OfferRejectPayload, PairConfirmPayload, PairingInvitation,
     Sha256Hasher, TransferFinishAckPayload, TransferFinishPayload, WireErrorPayload, WireFrameKind,
     WireItemResumeState, WireOfferItem,
 };
-use omnidrop_storage::{StagingPaths, StateStore, DEFAULT_RESUME_TTL_MS};
-use omnidrop_transport::{
+use dazzdrop_storage::{StagingPaths, StateStore, DEFAULT_RESUME_TTL_MS};
+use dazzdrop_transport::{
     connect_lan_peer, expand_last_octet_host, probe_lan_peer, receive_incoming_bytes,
     receive_incoming_file_with_resume, stream_outgoing_bytes, stream_outgoing_file_from_offset,
     DiscoveredLanPeer, EncryptedPeerReader, EncryptedPeerStream, EncryptedPeerWriter,
     LanAdvertiseInfo, LocalLanPeerInfo, MdnsDiscoveryEvent, PeerIdentityInfo, TransferProgressTick,
-    DEFAULT_LAN_HANDSHAKE_TIMEOUT, DEFAULT_OMNIDROP_LAN_PORT,
+    DEFAULT_DAZZDROP_LAN_PORT, DEFAULT_LAN_HANDSHAKE_TIMEOUT,
 };
 use rand::rngs::OsRng;
 use rand::RngCore;
@@ -107,7 +107,7 @@ pub(crate) enum IncomingOfferDecision {
     },
 }
 
-/// Volatile short-TTL resume metadata tracked by a sender for an `omnidrop` transfer.
+/// Volatile short-TTL resume metadata tracked by a sender for an `dazzdrop` transfer.
 #[derive(Debug, Clone)]
 pub(crate) struct SenderResumeEntry {
     pub(crate) resume_token: String,
@@ -117,7 +117,7 @@ pub(crate) struct SenderResumeEntry {
 }
 
 /// Volatile short-TTL partial staging metadata tracked by a receiver for an
-/// interrupted `omnidrop` transfer.
+/// interrupted `dazzdrop` transfer.
 #[derive(Debug, Clone)]
 pub(crate) struct ReceiverResumeEntry {
     pub(crate) staging_transfer_id: String,
@@ -140,11 +140,11 @@ pub(crate) struct PendingIncomingOffer {
 // -----------------------------------------------------------------------------
 
 pub(crate) fn resolve_lan_bind_addr() -> CoreResult<SocketAddr> {
-    match std::env::var("OMNIDROP_LAN_BIND") {
+    match std::env::var("DAZZDROP_LAN_BIND") {
         Ok(raw) if !raw.trim().is_empty() => raw.trim().parse::<SocketAddr>().map_err(|err| {
             CoreError::new(
                 ErrorCode::InvalidArgument,
-                format!("invalid OMNIDROP_LAN_BIND '{}': {err}", raw.trim()),
+                format!("invalid DAZZDROP_LAN_BIND '{}': {err}", raw.trim()),
             )
         }),
         _ => Ok(SocketAddr::from(([0, 0, 0, 0], 0))),
@@ -152,7 +152,7 @@ pub(crate) fn resolve_lan_bind_addr() -> CoreResult<SocketAddr> {
 }
 
 pub(crate) fn is_mdns_disabled_by_env() -> bool {
-    match std::env::var("OMNIDROP_DISABLE_MDNS") {
+    match std::env::var("DAZZDROP_DISABLE_MDNS") {
         Ok(raw) => {
             let trimmed = raw.trim();
             trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
@@ -270,7 +270,7 @@ async fn handle_mdns_peer_discovered(core: &EngineCore, peer: DiscoveredLanPeer)
 
     let existing_pk = state
         .discovered_observations
-        .get(&(ProtocolKind::Omnidrop, peer.device_id.clone()))
+        .get(&(ProtocolKind::Dazzdrop, peer.device_id.clone()))
         .and_then(|obs| obs.public_key.clone());
 
     let (trust_level, key_mismatch) = evaluate_trust_status(
@@ -287,7 +287,7 @@ async fn handle_mdns_peer_discovered(core: &EngineCore, peer: DiscoveredLanPeer)
         display_name: peer.display_name,
         device_kind: peer.device_kind,
         endpoint: DeviceEndpoint {
-            protocol: ProtocolKind::Omnidrop,
+            protocol: ProtocolKind::Dazzdrop,
             protocol_peer_id: peer.device_id.clone(),
             available_channels: vec![ChannelKind::LanDirect],
             address_hint: addr_hint,
@@ -311,7 +311,7 @@ async fn handle_mdns_peer_discovered(core: &EngineCore, peer: DiscoveredLanPeer)
 
     state
         .discovered_observations
-        .insert((ProtocolKind::Omnidrop, peer.device_id), obs);
+        .insert((ProtocolKind::Dazzdrop, peer.device_id), obs);
     recompute_devices_and_emit(&mut state, now, "goodbye");
 }
 
@@ -323,7 +323,7 @@ async fn handle_mdns_peer_lost(core: &EngineCore, device_id: &str) {
     }
     if state
         .discovered_observations
-        .remove(&(ProtocolKind::Omnidrop, device_id.to_string()))
+        .remove(&(ProtocolKind::Dazzdrop, device_id.to_string()))
         .is_some()
     {
         recompute_devices_and_emit(&mut state, now, "goodbye");
@@ -513,7 +513,7 @@ pub(crate) async fn refresh_live_devices_trust(core: &EngineCore) -> CoreResult<
 
     let mut state = core.state.lock().await;
     for ((proto, peer_id), obs) in state.discovered_observations.iter_mut() {
-        if *proto == ProtocolKind::Omnidrop {
+        if *proto == ProtocolKind::Dazzdrop {
             let (trust_level, key_mismatch) = evaluate_trust_status(
                 trust_by_id.get(peer_id),
                 obs.public_key.as_deref(),
@@ -550,8 +550,8 @@ pub(crate) async fn list_devices_enriched(
                     display_name: rec.display_name_snapshot,
                     device_kind: rec.device_kind,
                     endpoints: Vec::new(),
-                    preferred_protocol: ProtocolKind::Omnidrop,
-                    supported_protocols: vec![ProtocolKind::Omnidrop],
+                    preferred_protocol: ProtocolKind::Dazzdrop,
+                    supported_protocols: vec![ProtocolKind::Dazzdrop],
                     public_key: rec.pinned_public_key,
                     key_fingerprint: rec.key_fingerprint,
                     trust_level: rec.trust_level,
@@ -616,7 +616,7 @@ pub(crate) async fn check_peer_key_pinning(
         let mut state = core.state.lock().await;
         if let Some(obs) = state
             .discovered_observations
-            .get_mut(&(ProtocolKind::Omnidrop, peer.device_id.clone()))
+            .get_mut(&(ProtocolKind::Dazzdrop, peer.device_id.clone()))
         {
             obs.public_key = Some(peer.identity_public_key.clone());
             obs.key_fingerprint = Some(peer.key_fingerprint.clone());
@@ -699,7 +699,7 @@ pub(crate) async fn probe_endpoint(
             display_name: peer.display_name.clone(),
             device_kind: peer.device_kind,
             endpoint: DeviceEndpoint {
-                protocol: ProtocolKind::Omnidrop,
+                protocol: ProtocolKind::Dazzdrop,
                 protocol_peer_id: peer.device_id.clone(),
                 available_channels: vec![ChannelKind::LanDirect],
                 address_hint: Some(canonical_hint),
@@ -714,7 +714,7 @@ pub(crate) async fn probe_endpoint(
         };
         state
             .discovered_observations
-            .insert((ProtocolKind::Omnidrop, peer.device_id.clone()), obs);
+            .insert((ProtocolKind::Dazzdrop, peer.device_id.clone()), obs);
         recompute_devices_and_emit(&mut state, now, "goodbye");
         state.devices.get(&peer.device_id).cloned().ok_or_else(|| {
             CoreError::new(
@@ -728,14 +728,14 @@ pub(crate) async fn probe_endpoint(
     // and returns `TRUST_KEY_MISMATCH` (`specs/protocol.md` §2.3 & §5.4).
     check_peer_key_pinning(core, &peer, trust.as_ref(), ChannelKind::LanDirect).await?;
 
-    // Persist recently reachable LAN endpoint on trusted `omnidrop` peers (`specs/transport.md`, Issue #5).
+    // Persist recently reachable LAN endpoint on trusted `dazzdrop` peers (`specs/transport.md`, Issue #5).
     if let Some(mut rec) = trust {
         if rec.trust_level == TrustLevel::Trusted && !key_mismatch {
             rec.record_lan_endpoint(addr.to_string());
             rec.updated_at = now;
             let _ = core
                 .store
-                .upsert_trust_record(ProtocolKind::Omnidrop, &rec)
+                .upsert_trust_record(ProtocolKind::Dazzdrop, &rec)
                 .await;
         }
     }
@@ -744,7 +744,7 @@ pub(crate) async fn probe_endpoint(
 }
 
 /// Concurrently probes recently reachable LAN endpoints (`last_lan_endpoints`)
-/// of trusted `omnidrop` peers missing from current online discovery results
+/// of trusted `dazzdrop` peers missing from current online discovery results
 /// (e.g. on networks that block mDNS multicast, Issue #5).
 pub(crate) async fn probe_missing_trusted_peers(core: &EngineCore) {
     let trust_records = match core
@@ -815,7 +815,7 @@ pub(crate) async fn probe_missing_trusted_peers(core: &EngineCore) {
                 display_name: peer.display_name.clone(),
                 device_kind: peer.device_kind,
                 endpoint: DeviceEndpoint {
-                    protocol: ProtocolKind::Omnidrop,
+                    protocol: ProtocolKind::Dazzdrop,
                     protocol_peer_id: peer.device_id.clone(),
                     available_channels: vec![ChannelKind::LanDirect],
                     address_hint: Some(addr.to_string()),
@@ -830,7 +830,7 @@ pub(crate) async fn probe_missing_trusted_peers(core: &EngineCore) {
             };
             state
                 .discovered_observations
-                .insert((ProtocolKind::Omnidrop, peer.device_id.clone()), obs);
+                .insert((ProtocolKind::Dazzdrop, peer.device_id.clone()), obs);
             recompute_devices_and_emit(&mut state, now, "goodbye");
         }
         if check_peer_key_pinning(core, &peer, Some(&rec), ChannelKind::LanDirect)
@@ -841,7 +841,7 @@ pub(crate) async fn probe_missing_trusted_peers(core: &EngineCore) {
             rec.updated_at = now;
             let _ = core
                 .store
-                .upsert_trust_record(ProtocolKind::Omnidrop, &rec)
+                .upsert_trust_record(ProtocolKind::Dazzdrop, &rec)
                 .await;
         }
     }
@@ -859,7 +859,7 @@ pub(crate) async fn resolve_probe_socket_addr(
         .filter(|s| s.starts_with('#'))
     {
         if let Some((expanded_host, expanded_port)) =
-            expand_last_octet_host(ep, port.unwrap_or(DEFAULT_OMNIDROP_LAN_PORT))?
+            expand_last_octet_host(ep, port.unwrap_or(DEFAULT_DAZZDROP_LAN_PORT))?
         {
             let sa: SocketAddr =
                 format!("{expanded_host}:{expanded_port}")
@@ -881,7 +881,7 @@ pub(crate) async fn resolve_probe_socket_addr(
         .filter(|s| s.starts_with('#'))
     {
         if let Some((expanded_host, expanded_port)) =
-            expand_last_octet_host(h, port.unwrap_or(DEFAULT_OMNIDROP_LAN_PORT))?
+            expand_last_octet_host(h, port.unwrap_or(DEFAULT_DAZZDROP_LAN_PORT))?
         {
             let sa: SocketAddr =
                 format!("{expanded_host}:{expanded_port}")
@@ -1098,7 +1098,7 @@ pub(crate) async fn pairing_join(
         {
             return Err(CoreError::new(
                 ErrorCode::AdapterCapabilityUnsupported,
-                format!("pairing is strictly scoped to omnidrop (got '{peer_id}')"),
+                format!("pairing is strictly scoped to dazzdrop (got '{peer_id}')"),
             ));
         }
         let device = {
@@ -1108,17 +1108,17 @@ pub(crate) async fn pairing_join(
         let Some(device) = device else {
             return Err(CoreError::new(
                 ErrorCode::PeerNotFound,
-                format!("target omnidrop peer '{peer_id}' is not discovered"),
+                format!("target dazzdrop peer '{peer_id}' is not discovered"),
             ));
         };
         let Some(od_ep) = device
             .endpoints
             .iter()
-            .find(|ep| ep.protocol == ProtocolKind::Omnidrop)
+            .find(|ep| ep.protocol == ProtocolKind::Dazzdrop)
         else {
             return Err(CoreError::new(
                 ErrorCode::AdapterCapabilityUnsupported,
-                format!("peer '{peer_id}' does not expose an omnidrop endpoint"),
+                format!("peer '{peer_id}' does not expose an dazzdrop endpoint"),
             ));
         };
         let hint = od_ep.address_hint.clone().ok_or_else(|| {
@@ -1239,7 +1239,7 @@ pub(crate) async fn pairing_join(
             display_name: peer.display_name.clone(),
             device_kind: peer.device_kind,
             endpoint: DeviceEndpoint {
-                protocol: ProtocolKind::Omnidrop,
+                protocol: ProtocolKind::Dazzdrop,
                 protocol_peer_id: peer.device_id.clone(),
                 available_channels: vec![ChannelKind::LanDirect],
                 address_hint: Some(canonical_hint),
@@ -1254,7 +1254,7 @@ pub(crate) async fn pairing_join(
         };
         state
             .discovered_observations
-            .insert((ProtocolKind::Omnidrop, peer.device_id.clone()), obs);
+            .insert((ProtocolKind::Dazzdrop, peer.device_id.clone()), obs);
         recompute_devices_and_emit(&mut state, now, "goodbye");
         state.devices.get(&peer.device_id).cloned()
     };
@@ -1639,7 +1639,7 @@ async fn try_finalize_pairing(
     };
 
     core.store
-        .upsert_trust_record(ProtocolKind::Omnidrop, &record)
+        .upsert_trust_record(ProtocolKind::Dazzdrop, &record)
         .await?;
 
     {
@@ -1659,7 +1659,7 @@ async fn try_finalize_pairing(
         state.pending_pairings.remove(&session.pairing_id);
         if let Some(obs) = state
             .discovered_observations
-            .get_mut(&(ProtocolKind::Omnidrop, session.peer.device_id.clone()))
+            .get_mut(&(ProtocolKind::Dazzdrop, session.peer.device_id.clone()))
         {
             obs.public_key = Some(session.peer.identity_public_key.clone());
             obs.key_fingerprint = Some(session.peer.key_fingerprint.clone());
@@ -2044,7 +2044,7 @@ pub(crate) async fn start_outgoing_lan_transfer_with_resume(
         )
     };
 
-    // Route LocalSend v2 transfers to `localsend_flow` before OmniDrop-specific checks.
+    // Route LocalSend v2 transfers to `localsend_flow` before DazzDrop-specific checks.
     if protocol == ProtocolKind::Localsend {
         return crate::localsend_flow::start_outgoing_localsend_transfer(
             core,
@@ -2059,7 +2059,7 @@ pub(crate) async fn start_outgoing_lan_transfer_with_resume(
         .await;
     }
 
-    // Route Quick Share transfers to `quick_share_flow` before OmniDrop-specific checks.
+    // Route Quick Share transfers to `quick_share_flow` before DazzDrop-specific checks.
     if protocol == ProtocolKind::QuickShare {
         return crate::quick_share_flow::start_outgoing_quick_share_transfer(
             core,
@@ -2073,7 +2073,7 @@ pub(crate) async fn start_outgoing_lan_transfer_with_resume(
         .await;
     }
 
-    // Route AirDrop transfers to `airdrop_flow` before OmniDrop-specific checks.
+    // Route AirDrop transfers to `airdrop_flow` before DazzDrop-specific checks.
     if protocol == ProtocolKind::Airdrop {
         return crate::airdrop_flow::start_outgoing_airdrop_transfer(
             core,
@@ -2107,7 +2107,7 @@ pub(crate) async fn start_outgoing_lan_transfer_with_resume(
         &raw_items,
     )?;
 
-    if protocol != ProtocolKind::Omnidrop {
+    if protocol != ProtocolKind::Dazzdrop {
         return Err(CoreError::new(
             ErrorCode::ChannelUnavailable,
             format!("outgoing LAN transfer for protocol '{protocol}' is not yet implemented"),
@@ -2130,11 +2130,11 @@ pub(crate) async fn start_outgoing_lan_transfer_with_resume(
     let od_endpoint = device
         .endpoints
         .iter()
-        .find(|ep| ep.protocol == ProtocolKind::Omnidrop)
+        .find(|ep| ep.protocol == ProtocolKind::Dazzdrop)
         .ok_or_else(|| {
             CoreError::new(
                 ErrorCode::AdapterProtocolIncompatible,
-                format!("peer '{peer_device_id}' does not expose an omnidrop endpoint"),
+                format!("peer '{peer_device_id}' does not expose an dazzdrop endpoint"),
             )
         })?;
     let hint = od_endpoint.address_hint.clone().ok_or_else(|| {
@@ -2205,7 +2205,7 @@ pub(crate) async fn start_outgoing_lan_transfer_with_resume(
     let expires_at = now.saturating_add(offer_timeout.as_millis() as u64);
 
     let prev_state = transfer.state;
-    transfer.protocol = Some(ProtocolKind::Omnidrop);
+    transfer.protocol = Some(ProtocolKind::Dazzdrop);
     transfer.channel = Some(ChannelKind::LanDirect);
     transfer.peer_device_id = Some(peer.device_id.clone());
     transfer.peer_display_name = Some(peer.display_name.clone());
@@ -2273,7 +2273,7 @@ async fn run_outgoing_lan_transfer(
 ) {
     let transfer_id = transfer.transfer_id.clone();
 
-    let mut sanitized_thumbs: Vec<Option<omnidrop_core::ItemThumbnail>> =
+    let mut sanitized_thumbs: Vec<Option<dazzdrop_core::ItemThumbnail>> =
         items.iter().map(|it| it.thumbnail.clone()).collect();
     sanitize_batch_thumbnails(sanitized_thumbs.iter_mut());
 
@@ -2795,7 +2795,7 @@ async fn handle_incoming_transfer_stream(core: Arc<EngineCore>, mut stream: Encr
         return;
     }
 
-    // 5. Evaluate AutoAcceptPolicy via omnidrop-core's canonical policy gate.
+    // 5. Evaluate AutoAcceptPolicy via dazzdrop-core's canonical policy gate.
     let settings = {
         let state = core.state.lock().await;
         if state.shutting_down {
@@ -2806,7 +2806,7 @@ async fn handle_incoming_transfer_stream(core: Arc<EngineCore>, mut stream: Encr
     };
 
     let auto_accept = match can_auto_accept_incoming(
-        ProtocolKind::Omnidrop,
+        ProtocolKind::Dazzdrop,
         settings.auto_accept_policy,
         peer.device_kind,
         trust_level,
@@ -2881,7 +2881,7 @@ async fn handle_incoming_transfer_stream(core: Arc<EngineCore>, mut stream: Encr
             transfer_id: offer.transfer_id.clone(),
             direction: TransferDirection::Incoming,
             state: TransferState::Offering,
-            protocol: Some(ProtocolKind::Omnidrop),
+            protocol: Some(ProtocolKind::Dazzdrop),
             target_protocol: None,
             peer_device_id: Some(peer.device_id.clone()),
             peer_display_name: Some(peer.display_name.clone()),
@@ -2932,7 +2932,7 @@ async fn handle_incoming_transfer_stream(core: Arc<EngineCore>, mut stream: Encr
                 EventKind::TransferOfferReceived,
                 json!({
                     "transfer": transfer_val,
-                    "protocol": ProtocolKind::Omnidrop,
+                    "protocol": ProtocolKind::Dazzdrop,
                     "peer_device": peer_device,
                     "channel": ChannelKind::LanDirect,
                     "auto_accepted": true,
@@ -2958,7 +2958,7 @@ async fn handle_incoming_transfer_stream(core: Arc<EngineCore>, mut stream: Encr
             transfer_id: offer.transfer_id.clone(),
             direction: TransferDirection::Incoming,
             state: TransferState::WaitingAcceptance,
-            protocol: Some(ProtocolKind::Omnidrop),
+            protocol: Some(ProtocolKind::Dazzdrop),
             target_protocol: None,
             peer_device_id: Some(peer.device_id.clone()),
             peer_display_name: Some(peer.display_name.clone()),
@@ -3007,7 +3007,7 @@ async fn handle_incoming_transfer_stream(core: Arc<EngineCore>, mut stream: Encr
                 EventKind::TransferOfferReceived,
                 json!({
                     "transfer": transfer_val,
-                    "protocol": ProtocolKind::Omnidrop,
+                    "protocol": ProtocolKind::Dazzdrop,
                     "peer_device": peer_device,
                     "channel": ChannelKind::LanDirect,
                     "auto_accepted": false,
@@ -3556,7 +3556,7 @@ async fn handle_incoming_transfer_stream(core: Arc<EngineCore>, mut stream: Encr
         return;
     }
 
-    // Clean up transfer staging directory so `.omnidrop-staging` remains clean.
+    // Clean up transfer staging directory so `.dazzdrop-staging` remains clean.
     let _ = staging.cleanup_transfer_staging(&transfer_id);
 
     // Send TransferFinishAck and complete.
@@ -3731,10 +3731,10 @@ pub(crate) async fn accept_incoming_transfer(
         ));
     }
 
-    if accepted_item_ids.is_some() && transfer.protocol != Some(ProtocolKind::Omnidrop) {
+    if accepted_item_ids.is_some() && transfer.protocol != Some(ProtocolKind::Dazzdrop) {
         return Err(CoreError::new(
             ErrorCode::AdapterCapabilityUnsupported,
-            "per-item selection (accepted_item_ids) is only supported for the omnidrop protocol",
+            "per-item selection (accepted_item_ids) is only supported for the dazzdrop protocol",
         ));
     }
     if let Some(ref ids) = accepted_item_ids {
@@ -4277,15 +4277,15 @@ fn build_transient_peer_device(
         display_name: peer.display_name.clone(),
         device_kind: peer.device_kind,
         endpoints: vec![DeviceEndpoint {
-            protocol: ProtocolKind::Omnidrop,
+            protocol: ProtocolKind::Dazzdrop,
             protocol_peer_id: peer.device_id.clone(),
             available_channels: vec![ChannelKind::LanDirect],
             address_hint: Some(peer.peer_addr.to_string()),
             verification_hint: Some(peer.key_fingerprint.clone()),
             last_seen_at: now,
         }],
-        preferred_protocol: ProtocolKind::Omnidrop,
-        supported_protocols: vec![ProtocolKind::Omnidrop],
+        preferred_protocol: ProtocolKind::Dazzdrop,
+        supported_protocols: vec![ProtocolKind::Dazzdrop],
         public_key: Some(peer.identity_public_key.clone()),
         key_fingerprint: Some(peer.key_fingerprint.clone()),
         trust_level,
@@ -4323,12 +4323,12 @@ pub(crate) async fn wait_for_flag(rx: &mut watch::Receiver<bool>) {
 mod tests {
     use super::*;
     use crate::events::EventBus;
-    use omnidrop_adapters::AdapterRegistry;
-    use omnidrop_core::{DeviceKind, ReceiveSettings};
+    use dazzdrop_adapters::AdapterRegistry;
+    use dazzdrop_core::{DeviceKind, ReceiveSettings};
 
     fn test_mutable_state() -> (
         EngineMutableState,
-        mpsc::UnboundedReceiver<omnidrop_protocol::EventEnvelope>,
+        mpsc::UnboundedReceiver<dazzdrop_protocol::EventEnvelope>,
     ) {
         let mut events = EventBus::new(1);
         events.register_session("test-sess");
@@ -4350,7 +4350,7 @@ mod tests {
         };
         let state = EngineMutableState {
             identity,
-            settings: ReceiveSettings::with_defaults("/tmp/omnidrop-test", 100),
+            settings: ReceiveSettings::with_defaults("/tmp/dazzdrop-test", 100),
             adapters: AdapterRegistry::new(),
             sessions: HashMap::new(),
             transfer_owners: HashMap::new(),

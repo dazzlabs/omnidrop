@@ -9,7 +9,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use omnidrop_core::{
+use dazzdrop_core::{
     sanitize_relative_path, CoreError, CoreResult, DeviceKind, ErrorCode, ItemKind,
 };
 use tokio::fs::File;
@@ -331,7 +331,7 @@ impl AirDropClient {
             sender_id: local_info.peer_id.clone(),
             sender_computer_name: local_info.display_name.clone(),
             sender_model_name: local_info.model_name.clone(),
-            bundle_id: Some("io.dazzlabs.omnidrop".to_string()),
+            bundle_id: Some("io.dazzlabs.dazzdrop".to_string()),
             convert_media_formats: false,
             files: prepared.ask_files,
             items: prepared.ask_items,

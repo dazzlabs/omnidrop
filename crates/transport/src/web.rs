@@ -1,17 +1,17 @@
 //! Clientless browser `WebSession` endpoint contract (`web_local` / `web_relay`),
-//! strictly scoped to native `omnidrop` (`specs/transport.md` §5.2, `specs/protocol.md` §2.6).
+//! strictly scoped to native `dazzdrop` (`specs/transport.md` §5.2, `specs/protocol.md` §2.6).
 
 use async_trait::async_trait;
-use omnidrop_core::{ChannelKind, CoreError, CoreResult, ErrorCode, WebSession, WebSessionMode};
-use omnidrop_protocol::sha256_hex;
+use dazzdrop_core::{ChannelKind, CoreError, CoreResult, ErrorCode, WebSession, WebSessionMode};
+use dazzdrop_protocol::sha256_hex;
 
 use crate::ipc::constant_time_eq;
 
 /// Domain separation prefix used when computing clientless `WebSession` guest proofs.
-pub const WEB_GUEST_PROOF_DOMAIN: &str = "omnidrop-web-v1";
+pub const WEB_GUEST_PROOF_DOMAIN: &str = "dazzdrop-web-v1";
 
 /// Computes the cryptographic guest proof for a clientless `WebSession` join handshake:
-/// `sha256_hex("omnidrop-web-v1:<session_token>:<guest_nonce>:<session_secret>")`.
+/// `sha256_hex("dazzdrop-web-v1:<session_token>:<guest_nonce>:<session_secret>")`.
 ///
 /// Because the browser reads `session_secret` exclusively from the client-only URL
 /// fragment (`#k=<session_secret>`), the raw secret is never transmitted in URL query
@@ -105,7 +105,7 @@ pub trait WebSessionHost: Send + Sync {
     /// Returns the web channels supported by this host (`web_local` and/or `web_relay`).
     fn supported_channels(&self) -> &'static [ChannelKind];
 
-    /// Opens a new ephemeral `WebSession` bound strictly to native `omnidrop`.
+    /// Opens a new ephemeral `WebSession` bound strictly to native `dazzdrop`.
     async fn open_session(
         &self,
         mode: WebSessionMode,

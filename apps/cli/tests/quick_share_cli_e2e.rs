@@ -1,10 +1,10 @@
 //! Real two-daemon multi-process Quick Share LAN interoperability CLI end-to-end tests:
-//! - `omnidrop device probe <bob_qs_addr> -p quick_share --json`
+//! - `dazzdrop device probe <bob_qs_addr> -p quick_share --json`
 //! - Directory send rejection over `-p quick_share` (`ADAPTER_CAPABILITY_UNSUPPORTED`, exit 2)
-//! - File + UTF-8 text transfer via `omnidrop send -d <bob_qs_addr> -p quick_share` +
-//!   `omnidrop receive -o <recv_dir> -y` with matching 4-digit `verification_code` printed on
+//! - File + UTF-8 text transfer via `dazzdrop send -d <bob_qs_addr> -p quick_share` +
+//!   `dazzdrop receive -o <recv_dir> -y` with matching 4-digit `verification_code` printed on
 //!   both sides' `stderr` and byte-for-byte file integrity
-//! - `omnidrop config set quick_share.enabled false` disabling Quick Share cleanly and
+//! - `dazzdrop config set quick_share.enabled false` disabling Quick Share cleanly and
 //!   persisting across daemon restart, followed by clean `daemon stop` on both daemons.
 
 #![cfg(unix)]
@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tempfile::tempdir;
 
-const BIN: &str = env!("CARGO_BIN_EXE_omnidrop");
+const BIN: &str = env!("CARGO_BIN_EXE_dazzdrop");
 
 struct ChildGuard {
     child: Option<Child>,
@@ -89,17 +89,17 @@ impl Drop for ChildGuard {
 
 fn base_cmd(data_dir: &Path, quick_share_bind: &str) -> Command {
     let mut cmd = Command::new(BIN);
-    cmd.env("OMNIDROP_DATA_DIR", data_dir)
-        .env("OMNIDROP_DISABLE_MDNS", "1")
-        .env("OMNIDROP_LAN_BIND", "127.0.0.1:0")
-        .env("OMNIDROP_LOCALSEND_BIND", "127.0.0.1:0")
-        .env("OMNIDROP_QUICKSHARE_BIND", quick_share_bind)
-        .env("OMNIDROP_WEB_BIND", "127.0.0.1:0")
-        .env_remove("OMNIDROP_IPC")
-        .env_remove("OMNIDROP_DEVICE")
-        .env_remove("OMNIDROP_PROTOCOL")
-        .env_remove("OMNIDROP_RECEIVE_DIR")
-        .env_remove("OMNIDROP_PROMPT_DISABLED");
+    cmd.env("DAZZDROP_DATA_DIR", data_dir)
+        .env("DAZZDROP_DISABLE_MDNS", "1")
+        .env("DAZZDROP_LAN_BIND", "127.0.0.1:0")
+        .env("DAZZDROP_LOCALSEND_BIND", "127.0.0.1:0")
+        .env("DAZZDROP_QUICKSHARE_BIND", quick_share_bind)
+        .env("DAZZDROP_WEB_BIND", "127.0.0.1:0")
+        .env_remove("DAZZDROP_IPC")
+        .env_remove("DAZZDROP_DEVICE")
+        .env_remove("DAZZDROP_PROTOCOL")
+        .env_remove("DAZZDROP_RECEIVE_DIR")
+        .env_remove("DAZZDROP_PROMPT_DISABLED");
     cmd
 }
 
@@ -107,7 +107,7 @@ fn run_cli(data_dir: &Path, args: &[&str]) -> Output {
     base_cmd(data_dir, "127.0.0.1:0")
         .args(args)
         .output()
-        .expect("failed to run omnidrop")
+        .expect("failed to run dazzdrop")
 }
 
 fn spawn_daemon(data_dir: &Path, quick_share_bind: &str) -> ChildGuard {
@@ -116,7 +116,7 @@ fn spawn_daemon(data_dir: &Path, quick_share_bind: &str) -> ChildGuard {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("failed to spawn omnidrop daemon start");
+        .expect("failed to spawn dazzdrop daemon start");
     ChildGuard::new(child)
 }
 
@@ -218,7 +218,7 @@ fn two_daemon_quick_share_probe_capability_transfer_pin_and_disable_cli_e2e() {
         Some(0)
     );
 
-    // 1. `omnidrop device probe <bob_qs_addr> -p quick_share --json` discovers Bob with `quick_share` endpoint!
+    // 1. `dazzdrop device probe <bob_qs_addr> -p quick_share --json` discovers Bob with `quick_share` endpoint!
     let probed = parse_json(
         &run_cli(
             &alice_dir,
@@ -274,8 +274,8 @@ fn two_daemon_quick_share_probe_capability_transfer_pin_and_disable_cli_e2e() {
         String::from_utf8_lossy(&dir_out.stderr)
     );
 
-    // 3. Send a file + UTF-8 text via `omnidrop send -d <bob_qs_addr> -p quick_share`
-    //    while Bob runs `omnidrop receive -o <recv_dir> -y`.
+    // 3. Send a file + UTF-8 text via `dazzdrop send -d <bob_qs_addr> -p quick_share`
+    //    while Bob runs `dazzdrop receive -o <recv_dir> -y`.
     let recv_child = base_cmd(&bob_dir, &bob_qs_addr)
         .args([
             "receive",
@@ -353,16 +353,16 @@ fn two_daemon_quick_share_probe_capability_transfer_pin_and_disable_cli_e2e() {
     );
 
     // Staging directory must be clean.
-    let staging = bob_recv.join(".omnidrop-staging");
+    let staging = bob_recv.join(".dazzdrop-staging");
     if staging.exists() {
         assert_eq!(
             fs::read_dir(&staging).unwrap().count(),
             0,
-            "expected clean .omnidrop-staging directory"
+            "expected clean .dazzdrop-staging directory"
         );
     }
 
-    // 4. `omnidrop config set quick_share.enabled false` persists and disables Quick Share cleanly.
+    // 4. `dazzdrop config set quick_share.enabled false` persists and disables Quick Share cleanly.
     let disable_out = run_cli(&bob_dir, &["config", "set", "quick_share.enabled", "false"]);
     assert_eq!(
         disable_out.status.code(),

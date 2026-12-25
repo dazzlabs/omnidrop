@@ -6,10 +6,10 @@ use std::fmt;
 use std::path::PathBuf;
 
 use async_trait::async_trait;
-use omnidrop_core::{
+use dazzdrop_core::{
     ClientKind, CoreError, CoreResult, ErrorCode, RuntimeInstanceInfo, RuntimeOwnerKind,
 };
-use omnidrop_protocol::{ControlErrorBody, ControlRequest, ControlResponse, EventEnvelope};
+use dazzdrop_protocol::{ControlErrorBody, ControlRequest, ControlResponse, EventEnvelope};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;

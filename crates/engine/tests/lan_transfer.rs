@@ -3,23 +3,23 @@ use std::path::Path;
 use std::sync::{Arc, Once};
 use std::time::Duration;
 
-use omnidrop_core::{
+use dazzdrop_core::{
     ClientKind, ConflictResolution, ErrorCode, RuntimeOwnerKind, TransferState, TrustLevel,
 };
-use omnidrop_engine::{connect_hosted_ipc, HostedRuntime};
-use omnidrop_protocol::{
+use dazzdrop_engine::{connect_hosted_ipc, HostedRuntime};
+use dazzdrop_protocol::{
     sha256_hex, ControlMethod, ControlRequest, EventEnvelope, EventKind, IdentityKeypair,
 };
-use omnidrop_storage::{DataDirLayout, STAGING_DIR_NAME};
-use omnidrop_transport::LocalIpcTransportClient;
+use dazzdrop_storage::{DataDirLayout, STAGING_DIR_NAME};
+use dazzdrop_transport::LocalIpcTransportClient;
 use serde_json::{json, Value};
 use tempfile::{tempdir, TempDir};
 
 fn init_lan_test_env() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
-        std::env::set_var("OMNIDROP_DISABLE_MDNS", "1");
-        std::env::set_var("OMNIDROP_LAN_BIND", "127.0.0.1:0");
+        std::env::set_var("DAZZDROP_DISABLE_MDNS", "1");
+        std::env::set_var("DAZZDROP_LAN_BIND", "127.0.0.1:0");
     });
 }
 
@@ -254,7 +254,7 @@ fn assert_staging_clean(recv_dir: &Path) {
             .collect();
         assert!(
             remaining.is_empty(),
-            "expected clean empty .omnidrop-staging, found {:?}",
+            "expected clean empty .dazzdrop-staging, found {:?}",
             remaining
         );
     }
@@ -284,10 +284,10 @@ async fn test_1_discovery_probe_endpoint_and_list_devices() {
     let dev = probe_resp.result.unwrap();
     assert_eq!(dev["device_id"], bob.device_id);
     assert_eq!(dev["display_name"], "Bob Mac Studio");
-    assert_eq!(dev["preferred_protocol"], "omnidrop");
+    assert_eq!(dev["preferred_protocol"], "dazzdrop");
     assert_eq!(dev["trust_level"], "untrusted");
     assert_eq!(dev["key_mismatch"], false);
-    assert_eq!(dev["endpoints"][0]["protocol"], "omnidrop");
+    assert_eq!(dev["endpoints"][0]["protocol"], "dazzdrop");
     assert_eq!(
         dev["endpoints"][0]["available_channels"],
         json!(["lan_direct"])
@@ -530,7 +530,7 @@ async fn test_3_manual_accept_file_nested_dir_text_and_single_winner_arbitration
     fs::write(dir_root.join("readme.txt"), root_note).unwrap();
     fs::write(nested_dir.join("deep.txt"), deep_note).unwrap();
 
-    let text_msg = "OmniDrop E2E 你好 🚀";
+    let text_msg = "DazzDrop E2E 你好 🚀";
     let expected_text_sha = sha256_hex(text_msg.as_bytes());
 
     // Verify symlink rejection & missing source file rejection.
@@ -713,7 +713,7 @@ async fn test_4_trusted_only_auto_accept_fast_path_and_never_receive() {
 
     let src_tmp = tempdir().unwrap();
     let file_path = src_tmp.path().join("auto_file.txt");
-    let content = b"auto-accepted over E2E encrypted OmniDrop LAN!";
+    let content = b"auto-accepted over E2E encrypted DazzDrop LAN!";
     fs::write(&file_path, content).unwrap();
 
     // Exercise create_draft -> submit_draft flow!

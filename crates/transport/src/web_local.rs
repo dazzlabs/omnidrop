@@ -23,11 +23,11 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use omnidrop_core::{
+use dazzdrop_core::{
     CoreError, CoreResult, ErrorCode, ItemKind, TimestampMs, TransferDirection, TransferState,
     WebSessionMode, WebSessionState,
 };
-use omnidrop_protocol::{ControlErrorBody, Sha256Hasher};
+use dazzdrop_protocol::{ControlErrorBody, Sha256Hasher};
 use serde::{Deserialize, Serialize};
 use tokio::fs::File;
 use tokio::io::{
@@ -385,7 +385,7 @@ pub trait WebLocalHandler: Send + Sync {
     ) -> CoreResult<mpsc::UnboundedReceiver<WebGuestEvent>>;
 }
 
-/// Maps canonical OmniDrop [`ErrorCode`] values to HTTP status codes for `web_local`.
+/// Maps canonical DazzDrop [`ErrorCode`] values to HTTP status codes for `web_local`.
 pub fn map_core_error_to_http_status(code: ErrorCode) -> u16 {
     match code {
         ErrorCode::WebSessionTokenInvalid
@@ -1150,7 +1150,7 @@ async fn dispatch_request(
         }
         Route::OptionsPreflight => {
             let header = "HTTP/1.1 204 No Content\r\n\
-                 Access-Control-Allow-Origin: https://omnidrop.dazzlabs.io\r\n\
+                 Access-Control-Allow-Origin: https://dazzdrop.dazzlabs.io\r\n\
                  Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
                  Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
                  Access-Control-Allow-Private-Network: true\r\n\
@@ -1620,7 +1620,7 @@ async fn write_html_error_response(
     let html = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>OmniDrop</title>\
+         <title>DazzDrop</title>\
          <style>body{{margin:0;min-height:100vh;display:grid;place-items:center;\
          background:#FEFFFF;color:#142E34;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}}\
          .card{{max-width:420px;margin:24px;padding:28px;border-radius:12px;background:#FFFFFF;\
@@ -1632,7 +1632,7 @@ async fn write_html_error_response(
          @media(prefers-color-scheme:dark){{body{{background:#181B1F;color:#ECF4F4;}}\
          .card{{background:#22262C;border-color:rgba(70,78,88,0.6);}}\
          .badge{{background:rgba(0,156,137,0.22);color:#4FD1C5;}}p,details{{color:#9EA8B2;}}}}\
-         </style></head><body><main class=\"card\"><span class=\"badge\">OmniDrop</span>\
+         </style></head><body><main class=\"card\"><span class=\"badge\">DazzDrop</span>\
          <h1>{headline}</h1><p>{detail}</p>\
          <details><summary>Diagnostic code</summary><p><code>{code_str}</code></p></details>\
          </main></body></html>"
@@ -2154,7 +2154,7 @@ const EMBEDDED_WEB_GUEST_HTML: &str = r##"<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>OmniDrop</title>
+  <title>DazzDrop</title>
   <style>
     :root {
       --brand-primary: #009C89;
@@ -2493,7 +2493,7 @@ const EMBEDDED_WEB_GUEST_HTML: &str = r##"<!doctype html>
   <header class="topbar">
     <div class="brand-group">
       <div class="brand-mark" aria-hidden="true">O</div>
-      <div class="host-title" id="hostName">OmniDrop</div>
+      <div class="host-title" id="hostName">DazzDrop</div>
     </div>
     <div class="meta-pills">
       <span class="pill"><span class="dot"></span>Local Network Direct</span>
@@ -2580,7 +2580,7 @@ const EMBEDDED_WEB_GUEST_HTML: &str = r##"<!doctype html>
       var state = {
         mode: "bidirectional",
         sessionState: "active",
-        hostDisplayName: "OmniDrop",
+        hostDisplayName: "DazzDrop",
         expiresAt: 0,
         guestAuthToken: "",
         transfers: [],
@@ -3109,7 +3109,7 @@ const EMBEDDED_WEB_GUEST_HTML: &str = r##"<!doctype html>
           var url = URL.createObjectURL(blob);
           var a = document.createElement("a");
           a.href = url;
-          a.download = "omnidrop-" + transferId.slice(0, 8) + ".zip";
+          a.download = "dazzdrop-" + transferId.slice(0, 8) + ".zip";
           document.body.appendChild(a);
           a.click();
           a.remove();
@@ -3287,14 +3287,14 @@ const EMBEDDED_WEB_GUEST_HTML: &str = r##"<!doctype html>
           var meta = await metaRes.json();
           state.mode = meta.mode;
           state.sessionState = meta.state;
-          state.hostDisplayName = meta.host_display_name || "OmniDrop";
+          state.hostDisplayName = meta.host_display_name || "DazzDrop";
           state.expiresAt = meta.expires_at || 0;
           el.hostName.textContent = state.hostDisplayName;
           el.waitingTitle.textContent = "Waiting for " + state.hostDisplayName;
           startExpiryTicker();
 
           var guestNonce = randomHex(16);
-          var proof = await sha256Hex("omnidrop-web-v1:" + sessionToken + ":" + guestNonce + ":" + sessionSecret);
+          var proof = await sha256Hex("dazzdrop-web-v1:" + sessionToken + ":" + guestNonce + ":" + sessionSecret);
           // Secret is no longer needed once proof is computed
           sessionSecret = "";
 

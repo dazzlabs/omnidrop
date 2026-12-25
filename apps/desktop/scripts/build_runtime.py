@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build libomnidrop_desktop_runtime.dylib for macOS Xcode builds."""
+"""Build libdazzdrop_desktop_runtime.dylib for macOS Xcode builds."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import subprocess
 DESKTOP = Path(__file__).resolve().parents[1]
 ROOT = DESKTOP.parents[1]
 RUST_MANIFEST = ROOT / "packages/runtime/rust/Cargo.toml"
-DYLIB_NAME = "libomnidrop_desktop_runtime.dylib"
+DYLIB_NAME = "libdazzdrop_desktop_runtime.dylib"
 INSTALL_NAME = f"@executable_path/../Frameworks/{DYLIB_NAME}"
 
 
@@ -69,7 +69,7 @@ def build_slice(arch: str, profile: str, env: dict[str, str]) -> Path:
     )
     target_dir = Path(json.loads(metadata)["target_directory"])
     profile_dir = "debug" if profile == "dev" else profile
-    return target_dir / triple / profile_dir / "libomnidrop_runtime.dylib"
+    return target_dir / triple / profile_dir / "libdazzdrop_runtime.dylib"
 
 
 def main() -> None:

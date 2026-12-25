@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build libomnidrop_runtime.a for iOS Xcode builds."""
+"""Build libdazzdrop_runtime.a for iOS Xcode builds."""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ ROOT = MOBILE.parents[1]
 RUST_MANIFEST = ROOT / "packages/runtime/rust/Cargo.toml"
 FFI_HEADER = (
     ROOT
-    / "packages/runtime/swift/omnidrop_runtime/Sources/omnidrop_runtimeFFI/include/omnidrop_runtimeFFI.h"
+    / "packages/runtime/swift/dazzdrop_runtime/Sources/dazzdrop_runtimeFFI/include/dazzdrop_runtimeFFI.h"
 )
 BUILD_DIR = MOBILE / ".build/runtime"
-LIB_NAME = "libomnidrop_runtime.a"
+LIB_NAME = "libdazzdrop_runtime.a"
 
 DEVICE_TARGET = "aarch64-apple-ios"
 SIMULATOR_ARCH_TARGETS = {
@@ -145,7 +145,7 @@ def main() -> None:
     else:
         run("lipo", "-create", *slices, "-output", output, env=env)
 
-    stamp = BUILD_DIR / platform_name / "libomnidrop_runtime.stamp"
+    stamp = BUILD_DIR / platform_name / "libdazzdrop_runtime.stamp"
     stamp.parent.mkdir(parents=True, exist_ok=True)
     stamp.write_text("ok\n", encoding="utf-8")
 

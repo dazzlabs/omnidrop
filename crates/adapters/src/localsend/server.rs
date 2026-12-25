@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use omnidrop_core::{CoreError, CoreResult, ErrorCode};
+use dazzdrop_core::{CoreError, CoreResult, ErrorCode};
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -557,7 +557,7 @@ fn validate_peer_info(info: &LocalSendInfoDto) -> CoreResult<()> {
     Ok(())
 }
 
-/// Maps a canonical OmniDrop [`ErrorCode`] to the corresponding LocalSend v2 HTTP status code.
+/// Maps a canonical DazzDrop [`ErrorCode`] to the corresponding LocalSend v2 HTTP status code.
 pub fn map_error_code_to_http_status(code: ErrorCode) -> u16 {
     match code {
         ErrorCode::AdapterPinRequired | ErrorCode::AdapterPinInvalid => 401,

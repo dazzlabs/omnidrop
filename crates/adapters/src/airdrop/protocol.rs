@@ -1,12 +1,12 @@
 //! AirDrop wire DTOs (Apple Binary Plist `/Discover`, `/Ask`, `/Upload`),
-//! UTI <-> MIME helpers, endpoint parsing, and canonical OmniDrop
+//! UTI <-> MIME helpers, endpoint parsing, and canonical DazzDrop
 //! [`DeviceEndpoint`] / [`DiscoveredEndpoint`] conversion (`specs/adapters.md` §5.3).
 
 use std::fmt;
 use std::net::IpAddr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use omnidrop_core::{
+use dazzdrop_core::{
     sanitize_relative_path, ChannelKind, CoreError, CoreResult, DeviceEndpoint, DeviceKind,
     ErrorCode, ItemKind, ProtocolKind, TimestampMs, TrustLevel,
 };
@@ -34,7 +34,7 @@ pub const AIRDROP_MAX_ARCHIVE_ITEMS: usize = 10_000;
 
 /// Optional HTTP header used to correlate `/Ask` and `/Upload` sessions cleanly
 /// across separate TCP/TLS connections.
-pub const AIRDROP_SESSION_HEADER: &str = "X-OmniDrop-Session";
+pub const AIRDROP_SESSION_HEADER: &str = "X-DazzDrop-Session";
 
 /// Serde helper serializing `Option<Vec<u8>>` as native Apple Plist `<data>`
 /// rather than an integer array, while accepting both `<data>` and `<array>` on decode.
@@ -335,7 +335,7 @@ pub fn extension_to_uti(ext: &str) -> &'static str {
     }
 }
 
-/// Maps an OmniDrop [`ItemKind`] to its canonical default Apple UTI.
+/// Maps an DazzDrop [`ItemKind`] to its canonical default Apple UTI.
 pub fn item_kind_to_uti(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Directory => "public.folder",
@@ -345,7 +345,7 @@ pub fn item_kind_to_uti(kind: ItemKind) -> &'static str {
     }
 }
 
-/// Maps an Apple UTI to the best-matching OmniDrop [`ItemKind`].
+/// Maps an Apple UTI to the best-matching DazzDrop [`ItemKind`].
 pub fn uti_to_item_kind(uti: &str) -> ItemKind {
     match uti.trim().to_ascii_lowercase().as_str() {
         "public.folder" => ItemKind::Directory,
@@ -529,13 +529,13 @@ impl AirDropPeer {
 
     /// Maps this peer into a [`DiscoveredEndpoint`] suitable for
     /// [`crate::deduplicate_devices`], carrying `LocalUnicastIp` correlation and
-    /// strictly zero OmniDrop identity/trust metadata.
+    /// strictly zero DazzDrop identity/trust metadata.
     pub fn to_discovered_endpoint(&self) -> DiscoveredEndpoint {
         to_discovered_endpoint(self)
     }
 }
 
-/// Maps an [`AirDropPeer`] into a canonical [`omnidrop_core::DeviceEndpoint`].
+/// Maps an [`AirDropPeer`] into a canonical [`dazzdrop_core::DeviceEndpoint`].
 pub fn to_device_endpoint(peer: &AirDropPeer) -> DeviceEndpoint {
     DeviceEndpoint {
         protocol: ProtocolKind::Airdrop,
@@ -548,7 +548,7 @@ pub fn to_device_endpoint(peer: &AirDropPeer) -> DeviceEndpoint {
 }
 
 /// Maps an [`AirDropPeer`] into an adapter-level [`DiscoveredEndpoint`] carrying
-/// deterministic `LocalUnicastIp` correlation and zero OmniDrop trust state.
+/// deterministic `LocalUnicastIp` correlation and zero DazzDrop trust state.
 pub fn to_discovered_endpoint(peer: &AirDropPeer) -> DiscoveredEndpoint {
     DiscoveredEndpoint {
         display_name: peer.display_name.clone(),
@@ -563,7 +563,7 @@ pub fn to_discovered_endpoint(peer: &AirDropPeer) -> DiscoveredEndpoint {
 }
 
 /// Validates an inbound [`AirDropAskRequest`] against manifest limits and
-/// OmniDrop's unified relative-path confinement rules (`specs/adapters.md` §6.4).
+/// DazzDrop's unified relative-path confinement rules (`specs/adapters.md` §6.4).
 pub fn validate_ask_request(req: &AirDropAskRequest) -> CoreResult<()> {
     let total_entries = req.files.len().saturating_add(req.items.len());
     if total_entries == 0 {
@@ -615,7 +615,7 @@ pub(crate) fn strip_single_trailing_slash(raw: &str) -> &str {
     }
 }
 
-/// Infers an OmniDrop [`DeviceKind`] from an AirDrop model name string.
+/// Infers an DazzDrop [`DeviceKind`] from an AirDrop model name string.
 pub fn infer_device_kind_from_model(model_name: &str) -> DeviceKind {
     let lower = model_name.to_ascii_lowercase();
     if lower.contains("iphone")
@@ -673,7 +673,7 @@ mod tests {
             sender_id: "a1b2c3d4e5f6".into(),
             sender_computer_name: "Bob's iPhone".into(),
             sender_model_name: "iPhone16,1".into(),
-            bundle_id: Some("io.dazzlabs.omnidrop".into()),
+            bundle_id: Some("io.dazzlabs.dazzdrop".into()),
             convert_media_formats: false,
             files: vec![AirDropAskFileEntry {
                 file_name: "photo.jpg".into(),
@@ -686,8 +686,8 @@ mod tests {
             items: vec![AirDropAskItemEntry {
                 item_kind: ItemKind::Link,
                 uti: "public.url".into(),
-                name: "OmniDrop".into(),
-                inline_text: Some("https://omnidrop.dazzlabs.io".into()),
+                name: "DazzDrop".into(),
+                inline_text: Some("https://dazzdrop.dazzlabs.io".into()),
             }],
         };
         let encoded_ask = encode_bplist(&ask_req).unwrap();

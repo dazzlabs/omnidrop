@@ -10,9 +10,9 @@ use crate::enums::{
 use crate::error::{CoreError, CoreResult, ErrorCode};
 
 /// Canonical default protocol routing priority (`specs/adapters.md` §4.3):
-/// `omnidrop` first, followed by `localsend`, `quick_share`, and `airdrop`.
+/// `dazzdrop` first, followed by `localsend`, `quick_share`, and `airdrop`.
 pub const PROTOCOL_PRIORITY: [ProtocolKind; 4] = [
-    ProtocolKind::Omnidrop,
+    ProtocolKind::Dazzdrop,
     ProtocolKind::Localsend,
     ProtocolKind::QuickShare,
     ProtocolKind::Airdrop,
@@ -21,7 +21,7 @@ pub const PROTOCOL_PRIORITY: [ProtocolKind; 4] = [
 /// Returns the deterministic priority rank for `protocol` (lower is higher priority).
 pub const fn protocol_priority_rank(protocol: ProtocolKind) -> u8 {
     match protocol {
-        ProtocolKind::Omnidrop => 0,
+        ProtocolKind::Dazzdrop => 0,
         ProtocolKind::Localsend => 1,
         ProtocolKind::QuickShare => 2,
         ProtocolKind::Airdrop => 3,
@@ -32,7 +32,7 @@ pub const fn protocol_priority_rank(protocol: ProtocolKind) -> u8 {
 /// (`specs/adapters.md` §3 and `specs/transport.md` §2.2).
 pub const fn protocol_supports_channel(protocol: ProtocolKind, channel: ChannelKind) -> bool {
     match protocol {
-        ProtocolKind::Omnidrop => matches!(
+        ProtocolKind::Dazzdrop => matches!(
             channel,
             ChannelKind::LanDirect
                 | ChannelKind::EncryptedRelay
@@ -97,7 +97,7 @@ pub const fn is_adapter_send_capable(state: &ProtocolAdapterState) -> bool {
 }
 
 /// Deduplicates and sorts the protocols exposed by `endpoints` in canonical
-/// routing priority order (`omnidrop > localsend > quick_share > airdrop`).
+/// routing priority order (`dazzdrop > localsend > quick_share > airdrop`).
 pub fn sort_supported_protocols(endpoints: &[DeviceEndpoint]) -> Vec<ProtocolKind> {
     let mut supported = Vec::new();
     for protocol in PROTOCOL_PRIORITY {
@@ -112,7 +112,7 @@ pub fn sort_supported_protocols(endpoints: &[DeviceEndpoint]) -> Vec<ProtocolKin
 /// given its active `endpoints` and the host's current `adapters` states
 /// (`specs/adapters.md` §4.3).
 ///
-/// Always prefers `omnidrop` when present on the peer and send-capable on the
+/// Always prefers `dazzdrop` when present on the peer and send-capable on the
 /// host, then falls back in stable order: `localsend` > `quick_share` > `airdrop`.
 pub fn select_preferred_protocol(
     endpoints: &[DeviceEndpoint],
@@ -283,10 +283,10 @@ pub fn validate_adapter_config_update(
     pin_provided: bool,
     host_status: AdapterStatus,
 ) -> CoreResult<()> {
-    if protocol == ProtocolKind::Omnidrop && !enabled {
+    if protocol == ProtocolKind::Dazzdrop && !enabled {
         return Err(CoreError::new(
             ErrorCode::InvalidArgument,
-            "core protocol 'omnidrop' cannot be disabled",
+            "core protocol 'dazzdrop' cannot be disabled",
         ));
     }
 

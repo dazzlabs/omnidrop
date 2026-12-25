@@ -18,8 +18,8 @@ mod unix_impl {
     use std::sync::{Arc, Mutex as StdMutex};
     use std::time::Duration;
 
-    use omnidrop_core::{ClientKind, CoreError, CoreResult, ErrorCode, RuntimeInstanceInfo};
-    use omnidrop_protocol::{ControlErrorBody, ControlRequest, ControlResponse, EventEnvelope};
+    use dazzdrop_core::{ClientKind, CoreError, CoreResult, ErrorCode, RuntimeInstanceInfo};
+    use dazzdrop_protocol::{ControlErrorBody, ControlRequest, ControlResponse, EventEnvelope};
     use tokio::net::{UnixListener, UnixStream};
     use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, Notify};
     use tokio::task::{JoinHandle, JoinSet};
@@ -771,8 +771,8 @@ mod windows_impl {
     use std::sync::{Arc, Mutex as StdMutex};
     use std::time::Duration;
 
-    use omnidrop_core::{ClientKind, CoreError, CoreResult, ErrorCode, RuntimeInstanceInfo};
-    use omnidrop_protocol::{ControlErrorBody, ControlRequest, ControlResponse, EventEnvelope};
+    use dazzdrop_core::{ClientKind, CoreError, CoreResult, ErrorCode, RuntimeInstanceInfo};
+    use dazzdrop_protocol::{ControlErrorBody, ControlRequest, ControlResponse, EventEnvelope};
     use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
     use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, Notify};
     use tokio::task::{JoinHandle, JoinSet};
@@ -1474,8 +1474,8 @@ mod fallback_impl {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
-    use omnidrop_core::{ClientKind, CoreError, CoreResult, ErrorCode, RuntimeInstanceInfo};
-    use omnidrop_protocol::{ControlRequest, ControlResponse, EventEnvelope};
+    use dazzdrop_core::{ClientKind, CoreError, CoreResult, ErrorCode, RuntimeInstanceInfo};
+    use dazzdrop_protocol::{ControlRequest, ControlResponse, EventEnvelope};
 
     use crate::ipc::{LocalIpcDescriptor, LocalIpcHandler};
 
@@ -1612,10 +1612,10 @@ mod tests {
     use std::time::Duration;
 
     use async_trait::async_trait;
-    use omnidrop_core::{
+    use dazzdrop_core::{
         ClientKind, CoreError, CoreResult, ErrorCode, RuntimeInstanceInfo, RuntimeOwnerKind,
     };
-    use omnidrop_protocol::{
+    use dazzdrop_protocol::{
         ControlMethod, ControlRequest, ControlResponse, EventCursor, EventEnvelope, EventKind,
     };
     use serde_json::json;

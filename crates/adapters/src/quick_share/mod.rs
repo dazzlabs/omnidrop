@@ -51,7 +51,7 @@ pub use server::{
 };
 pub use ukey2::{derive_pin_code, ukey2_handshake_initiator, ukey2_handshake_responder};
 
-use omnidrop_core::{
+use dazzdrop_core::{
     AdapterDirectionSupport, AdapterStatus, ErrorCode, ProtocolAdapter,
     ProtocolAdapterCapabilities, ProtocolAdapterState, ProtocolKind,
 };

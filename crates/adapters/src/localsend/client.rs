@@ -7,7 +7,7 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::time::Duration;
 
-use omnidrop_core::{CoreError, CoreResult, ErrorCode};
+use dazzdrop_core::{CoreError, CoreResult, ErrorCode};
 use serde::Deserialize;
 use tokio::fs::File;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -137,7 +137,7 @@ impl LocalSendClient {
     /// Initiates a LocalSend v2 transfer offer via `POST /api/localsend/v2/prepare-upload`
     /// with optional `?pin=...`.
     ///
-    /// Maps HTTP status codes to canonical OmniDrop error codes:
+    /// Maps HTTP status codes to canonical DazzDrop error codes:
     /// - `401` -> `AdapterPinRequired` (when `pin.is_none()`) or `AdapterPinInvalid` (when `pin.is_some()`)
     /// - `403` -> `TransferRejectedByUser`
     /// - `409` -> `TransferRejectedByPolicy`

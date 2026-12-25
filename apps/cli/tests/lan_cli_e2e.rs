@@ -1,4 +1,4 @@
-//! Real two-daemon multi-process LAN end-to-end tests for the lean 7-command `omnidrop` CLI:
+//! Real two-daemon multi-process LAN end-to-end tests for the lean 7-command `dazzdrop` CLI:
 //! - `device probe` + `device` (default list) + `device ls`
 //! - `device pair` / `device pair <qr> --no-wait` / `device pair --confirm <id>` + `device trust`
 //! - foreground `send` (file + nested dir with relative CWD paths) + `receive -y -o`
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tempfile::tempdir;
 
-const BIN: &str = env!("CARGO_BIN_EXE_omnidrop");
+const BIN: &str = env!("CARGO_BIN_EXE_dazzdrop");
 
 struct ChildGuard {
     child: Option<Child>,
@@ -94,14 +94,14 @@ impl Drop for ChildGuard {
 
 fn base_cmd(data_dir: &Path) -> Command {
     let mut cmd = Command::new(BIN);
-    cmd.env("OMNIDROP_DATA_DIR", data_dir)
-        .env("OMNIDROP_DISABLE_MDNS", "1")
-        .env("OMNIDROP_LAN_BIND", "127.0.0.1:0")
-        .env_remove("OMNIDROP_IPC")
-        .env_remove("OMNIDROP_DEVICE")
-        .env_remove("OMNIDROP_PROTOCOL")
-        .env_remove("OMNIDROP_RECEIVE_DIR")
-        .env_remove("OMNIDROP_PROMPT_DISABLED");
+    cmd.env("DAZZDROP_DATA_DIR", data_dir)
+        .env("DAZZDROP_DISABLE_MDNS", "1")
+        .env("DAZZDROP_LAN_BIND", "127.0.0.1:0")
+        .env_remove("DAZZDROP_IPC")
+        .env_remove("DAZZDROP_DEVICE")
+        .env_remove("DAZZDROP_PROTOCOL")
+        .env_remove("DAZZDROP_RECEIVE_DIR")
+        .env_remove("DAZZDROP_PROMPT_DISABLED");
     cmd
 }
 
@@ -109,7 +109,7 @@ fn run_cli(data_dir: &Path, args: &[&str]) -> Output {
     base_cmd(data_dir)
         .args(args)
         .output()
-        .expect("failed to run omnidrop")
+        .expect("failed to run dazzdrop")
 }
 
 fn run_cli_in_cwd(data_dir: &Path, cwd: &Path, args: &[&str]) -> Output {
@@ -117,7 +117,7 @@ fn run_cli_in_cwd(data_dir: &Path, cwd: &Path, args: &[&str]) -> Output {
         .current_dir(cwd)
         .args(args)
         .output()
-        .expect("failed to run omnidrop")
+        .expect("failed to run dazzdrop")
 }
 
 fn run_cli_with_stdin(data_dir: &Path, args: &[&str], stdin_bytes: &[u8]) -> Output {
@@ -127,14 +127,14 @@ fn run_cli_with_stdin(data_dir: &Path, args: &[&str], stdin_bytes: &[u8]) -> Out
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("failed to spawn omnidrop with stdin");
+        .expect("failed to spawn dazzdrop with stdin");
     {
         let mut stdin = child.stdin.take().unwrap();
         stdin.write_all(stdin_bytes).unwrap();
     }
     child
         .wait_with_output()
-        .expect("failed waiting on omnidrop with stdin")
+        .expect("failed waiting on dazzdrop with stdin")
 }
 
 fn spawn_daemon(data_dir: &Path) -> ChildGuard {
@@ -143,7 +143,7 @@ fn spawn_daemon(data_dir: &Path) -> ChildGuard {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("failed to spawn omnidrop daemon start");
+        .expect("failed to spawn dazzdrop daemon start");
     ChildGuard::new(child)
 }
 
@@ -217,7 +217,7 @@ fn two_daemon_lan_probe_pair_file_dir_stdin_and_cancel_e2e() {
     fs::create_dir_all(&bob_named_recv).unwrap();
     fs::create_dir_all(&src_cwd).unwrap();
 
-    // 1. Start two real `omnidrop daemon start` processes (Alice & Bob).
+    // 1. Start two real `dazzdrop daemon start` processes (Alice & Bob).
     let mut alice_daemon = spawn_daemon(&alice_dir);
     let mut bob_daemon = spawn_daemon(&bob_dir);
     wait_until_daemon_ready(&alice_dir, Duration::from_secs(5));
@@ -283,12 +283,12 @@ fn two_daemon_lan_probe_pair_file_dir_stdin_and_cancel_e2e() {
     assert_eq!(probed["display_name"], "Bob CLI");
     assert_eq!(
         probed["supported_protocols"],
-        serde_json::json!(["omnidrop"])
+        serde_json::json!(["dazzdrop"])
     );
     assert_eq!(probed["trust_level"], "untrusted");
     assert_eq!(probed["address_hint"], bob_lan_hint);
 
-    // Verify bare `omnidrop device --json` defaults to `list` AND `device ls --json` matches!
+    // Verify bare `dazzdrop device --json` defaults to `list` AND `device ls --json` matches!
     for argv in [&["device", "--json"][..], &["device", "ls", "--json"][..]] {
         let listed = parse_json(&run_cli(&alice_dir, argv), "alice device list");
         let devices_arr = listed.as_array().unwrap();
@@ -304,7 +304,7 @@ fn two_daemon_lan_probe_pair_file_dir_stdin_and_cancel_e2e() {
     );
     let pairing_id = alice_inv["pairing_id"].as_str().unwrap().to_string();
     let alice_qr = alice_inv["qr_payload"].as_str().unwrap().to_string();
-    assert!(alice_qr.starts_with("omnidrop://"));
+    assert!(alice_qr.starts_with("dazzdrop://"));
     assert!(alice_inv["expires_at"].as_u64().unwrap() > 0);
 
     // Verify `device pair <qr> --no-wait` is rejected in ephemeral standalone mode with exit 2.
@@ -365,11 +365,11 @@ fn two_daemon_lan_probe_pair_file_dir_stdin_and_cancel_e2e() {
         String::from_utf8_lossy(&confirm_bob.stderr)
     );
 
-    // Verify both daemons persist `trusted` in `omnidrop device trust`!
+    // Verify both daemons persist `trusted` in `dazzdrop device trust`!
     wait_for_trusted(&alice_dir, &bob_id, Duration::from_secs(5));
     wait_for_trusted(&bob_dir, &alice_id, Duration::from_secs(5));
 
-    // 4. Real multi-chunk file + nested directory transfer via `omnidrop send` + `omnidrop receive -y -o`.
+    // 4. Real multi-chunk file + nested directory transfer via `dazzdrop send` + `dazzdrop receive -y -o`.
     let bin_bytes: Vec<u8> = (0..(300 * 1024)).map(|i| ((i * 31) % 251) as u8).collect();
     fs::write(src_cwd.join("payload.bin"), &bin_bytes).unwrap();
     let bundle_dir = src_cwd.join("bundle");
@@ -380,7 +380,7 @@ fn two_daemon_lan_probe_pair_file_dir_stdin_and_cancel_e2e() {
     fs::write(bundle_dir.join("root.txt"), root_note).unwrap();
     fs::write(nested_dir.join("nested.txt"), deep_note).unwrap();
 
-    // Start Bob's `omnidrop receive -y -o <bob_manual_recv> --json` in background.
+    // Start Bob's `dazzdrop receive -y -o <bob_manual_recv> --json` in background.
     let bob_recv_guard = ChildGuard::new(
         base_cmd(&bob_dir)
             .args([
@@ -489,13 +489,13 @@ fn two_daemon_lan_probe_pair_file_dir_stdin_and_cancel_e2e() {
     let stdin_send_out = run_cli_with_stdin(
         &alice_dir,
         &["send", "-d", &bob_id, "--json"],
-        b"hello omnidrop auto stdin\n",
+        b"hello dazzdrop auto stdin\n",
     );
     let stdin_send_json = parse_json(&stdin_send_out, "alice auto-piped stdin send");
     assert_eq!(stdin_send_json["state"], "completed");
     let stdin_tid = stdin_send_json["transfer_id"].as_str().unwrap().to_string();
 
-    // Verify Bob's `omnidrop status --history --json` shows the completed text transfer with items!
+    // Verify Bob's `dazzdrop status --history --json` shows the completed text transfer with items!
     let bob_history = parse_json(
         &run_cli(&bob_dir, &["status", "--history", "--json"]),
         "bob status --history",
@@ -510,7 +510,7 @@ fn two_daemon_lan_probe_pair_file_dir_stdin_and_cancel_e2e() {
     assert_eq!(found_tr["state"], "completed");
     assert_eq!(
         found_tr["items"][0]["inline_text"],
-        "hello omnidrop auto stdin\n"
+        "hello dazzdrop auto stdin\n"
     );
 
     // Verify non-UTF-8 binary stdin with `--name` streams as a file item and arrives intact (Issue #12).
@@ -619,7 +619,7 @@ fn two_daemon_lan_probe_pair_file_dir_stdin_and_cancel_e2e() {
         std::thread::sleep(Duration::from_millis(25));
     }
 
-    // Send SIGINT to Alice's foreground `omnidrop send` process.
+    // Send SIGINT to Alice's foreground `dazzdrop send` process.
     let sig_status = Command::new("kill")
         .args(["-INT", &cancel_send_guard.pid().to_string()])
         .status()
@@ -641,7 +641,7 @@ fn two_daemon_lan_probe_pair_file_dir_stdin_and_cancel_e2e() {
     );
     assert!(cleared["deleted_count"].as_u64().unwrap_or(0) >= 1);
 
-    // 10. Cleanly stop both daemons via `omnidrop daemon stop`.
+    // 10. Cleanly stop both daemons via `dazzdrop daemon stop`.
     let stop_alice = run_cli(&alice_dir, &["daemon", "stop"]);
     assert_eq!(
         stop_alice.status.code(),

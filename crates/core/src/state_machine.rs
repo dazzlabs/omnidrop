@@ -119,10 +119,10 @@ impl TransferState {
                     "cannot submit draft transfer without locked protocol",
                 )
             })?;
-            if transfer.web_session_id.is_some() && protocol != ProtocolKind::Omnidrop {
+            if transfer.web_session_id.is_some() && protocol != ProtocolKind::Dazzdrop {
                 return Err(CoreError::new(
                     ErrorCode::AdapterCapabilityUnsupported,
-                    "web session transfers require protocol omnidrop",
+                    "web session transfers require protocol dazzdrop",
                 ));
             }
             if transfer.channel.is_none() {
@@ -133,10 +133,10 @@ impl TransferState {
             }
         }
 
-        // Fast-path Offering -> Transferring (auto-accept) is strictly omnidrop-only.
+        // Fast-path Offering -> Transferring (auto-accept) is strictly dazzdrop-only.
         if current == Self::Offering
             && next_state == Self::Transferring
-            && transfer.protocol != Some(ProtocolKind::Omnidrop)
+            && transfer.protocol != Some(ProtocolKind::Dazzdrop)
         {
             return Err(CoreError::new(
                 ErrorCode::InvalidStateTransition,
@@ -187,7 +187,7 @@ impl TransferState {
 /// `specs/core.md` §5.1, `specs/adapters.md` §6.2, and `specs/protocol.md` §4.2.
 ///
 /// Returns:
-/// - `Ok(true)` if the offer qualifies for immediate auto-acceptance (`omnidrop` only).
+/// - `Ok(true)` if the offer qualifies for immediate auto-acceptance (`dazzdrop` only).
 /// - `Ok(false)` if the offer must route to `waiting_acceptance` for manual approval.
 /// - `Err(CoreError)` if the offer must be immediately rejected by policy or trust checks.
 #[allow(clippy::too_many_arguments)]
@@ -201,7 +201,7 @@ pub fn can_auto_accept_incoming(
     max_auto_accept_bytes: Option<u64>,
     approved_web_session: bool,
 ) -> CoreResult<bool> {
-    if protocol == ProtocolKind::Omnidrop {
+    if protocol == ProtocolKind::Dazzdrop {
         if key_mismatch {
             return Err(CoreError::new(
                 ErrorCode::TrustKeyMismatch,
@@ -211,16 +211,16 @@ pub fn can_auto_accept_incoming(
         if peer_trust_level == TrustLevel::Blocked {
             return Err(CoreError::new(
                 ErrorCode::TrustPeerBlocked,
-                "blocked omnidrop peer is not permitted to submit offers",
+                "blocked dazzdrop peer is not permitted to submit offers",
             ));
         }
     }
 
     match policy {
         AutoAcceptPolicy::NeverReceive => {
-            // Host-created & approved omnidrop WebSession bypasses global never_receive
+            // Host-created & approved dazzdrop WebSession bypasses global never_receive
             // but still requires explicit manual acceptance (never auto-accepts).
-            if approved_web_session && protocol == ProtocolKind::Omnidrop {
+            if approved_web_session && protocol == ProtocolKind::Dazzdrop {
                 Ok(false)
             } else {
                 Err(CoreError::new(
@@ -232,7 +232,7 @@ pub fn can_auto_accept_incoming(
         AutoAcceptPolicy::AlwaysAsk => Ok(false),
         AutoAcceptPolicy::TrustedOnly => {
             // Hard security invariant: third-party protocols and web guests NEVER auto-accept.
-            if protocol != ProtocolKind::Omnidrop || peer_device_kind == DeviceKind::WebGuest {
+            if protocol != ProtocolKind::Dazzdrop || peer_device_kind == DeviceKind::WebGuest {
                 return Ok(false);
             }
             if peer_trust_level != TrustLevel::Trusted {

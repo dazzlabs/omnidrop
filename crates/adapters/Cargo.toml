@@ -1,5 +1,5 @@
 [package]
-name = "omnidrop-adapters"
+name = "dazzdrop-adapters"
 version = "0.1.0"
 edition = "2021"
 
@@ -13,9 +13,9 @@ hex = { workspace = true }
 hkdf = { workspace = true }
 hmac = { workspace = true }
 mdns-sd = { workspace = true }
-omnidrop-core = { path = "../core" }
-omnidrop-protocol = { path = "../protocol" }
-omnidrop-transport = { path = "../transport" }
+dazzdrop-core = { path = "../core" }
+dazzdrop-protocol = { path = "../protocol" }
+dazzdrop-transport = { path = "../transport" }
 p256 = { workspace = true }
 plist = { workspace = true }
 prost = { workspace = true }

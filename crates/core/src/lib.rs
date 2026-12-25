@@ -1,4 +1,4 @@
-//! Pure platform-agnostic core library for OmniDrop.
+//! Pure platform-agnostic core library for DazzDrop.
 //!
 //! Contains canonical domain enumerations, the 65-variant error catalog,
 //! domain entities, deterministic state-machine validators, path confinement
@@ -45,13 +45,13 @@ pub fn ping() -> String {
     "pong".to_string()
 }
 
-/// Builds a greeting message including the current OmniDrop core version.
+/// Builds a greeting message including the current DazzDrop core version.
 pub fn greet(name: &str) -> String {
     let trimmed = name.trim();
     if trimmed.is_empty() {
-        format!("Hello! OmniDrop {} is ready.", version())
+        format!("Hello! DazzDrop {} is ready.", version())
     } else {
-        format!("Hello, {trimmed}! OmniDrop {} is ready.", version())
+        format!("Hello, {trimmed}! DazzDrop {} is ready.", version())
     }
 }
 
@@ -81,8 +81,8 @@ mod tests {
     #[test]
     fn greet_formats_trimmed_name() {
         assert_eq!(
-            greet("  OmniDrop  "),
-            format!("Hello, OmniDrop! OmniDrop {} is ready.", version())
+            greet("  DazzDrop  "),
+            format!("Hello, DazzDrop! DazzDrop {} is ready.", version())
         );
     }
 
@@ -90,7 +90,7 @@ mod tests {
     fn greet_handles_blank_name() {
         assert_eq!(
             greet("   "),
-            format!("Hello! OmniDrop {} is ready.", version())
+            format!("Hello! DazzDrop {} is ready.", version())
         );
     }
 
@@ -115,8 +115,8 @@ mod tests {
         assert_eq!(serde_json::to_string(&ClientKind::Cli).unwrap(), "\"cli\"");
 
         assert_eq!(
-            serde_json::to_string(&ProtocolKind::Omnidrop).unwrap(),
-            "\"omnidrop\""
+            serde_json::to_string(&ProtocolKind::Dazzdrop).unwrap(),
+            "\"dazzdrop\""
         );
         assert_eq!(
             serde_json::to_string(&ProtocolKind::QuickShare).unwrap(),
@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn protocol_adapter_capabilities_match_specs_matrix() {
-        let od = ProtocolAdapterCapabilities::for_protocol(ProtocolKind::Omnidrop);
+        let od = ProtocolAdapterCapabilities::for_protocol(ProtocolKind::Dazzdrop);
         assert!(od.supports_files);
         assert!(od.supports_directories);
         assert!(od.supports_text);
@@ -426,7 +426,7 @@ mod tests {
             pid: 4242,
             started_at: 1_700_000_000_000,
             attached_clients: 2,
-            ipc_endpoint: "/tmp/omnidrop.sock".into(),
+            ipc_endpoint: "/tmp/dazzdrop.sock".into(),
         };
         let info_json = serde_json::to_value(&info).unwrap();
         assert_eq!(info_json["owner_kind"], "desktop");
@@ -441,7 +441,7 @@ mod tests {
             device_kind: DeviceKind::Desktop,
             public_key: "ed25519:abc".into(),
             key_fingerprint: "ABCD-1234".into(),
-            private_key_ref: "keychain:omnidrop/identity".into(),
+            private_key_ref: "keychain:dazzdrop/identity".into(),
             runtime_epoch: "ep-1".into(),
             created_at: 100,
             updated_at: 200,
@@ -460,7 +460,7 @@ mod tests {
         assert_eq!(settings.keep_history_limit, 200);
         assert_eq!(
             settings.relay_endpoint.as_deref(),
-            Some("omnidrop.dazzlabs.io")
+            Some("dazzdrop.dazzlabs.io")
         );
         assert_eq!(settings.protocol_configs.len(), 4);
         let settings_json = serde_json::to_value(&settings).unwrap();
@@ -496,15 +496,15 @@ mod tests {
             display_name: "iPhone".into(),
             device_kind: DeviceKind::Mobile,
             endpoints: vec![DeviceEndpoint {
-                protocol: ProtocolKind::Omnidrop,
+                protocol: ProtocolKind::Dazzdrop,
                 protocol_peer_id: "dev-peer".into(),
                 available_channels: vec![ChannelKind::LanDirect, ChannelKind::EncryptedRelay],
                 address_hint: Some("192.168.1.20:43210".into()),
                 verification_hint: Some("9999-AAAA".into()),
                 last_seen_at: 400,
             }],
-            preferred_protocol: ProtocolKind::Omnidrop,
-            supported_protocols: vec![ProtocolKind::Omnidrop],
+            preferred_protocol: ProtocolKind::Dazzdrop,
+            supported_protocols: vec![ProtocolKind::Dazzdrop],
             public_key: Some("ed25519:peer".into()),
             key_fingerprint: Some("9999-AAAA".into()),
             trust_level: TrustLevel::Trusted,
@@ -514,7 +514,7 @@ mod tests {
             last_seen_at: 400,
         };
         let dev_json = serde_json::to_value(&device).unwrap();
-        assert_eq!(dev_json["preferred_protocol"], "omnidrop");
+        assert_eq!(dev_json["preferred_protocol"], "dazzdrop");
         assert_eq!(serde_json::from_value::<Device>(dev_json).unwrap(), device);
     }
 
@@ -527,7 +527,7 @@ mod tests {
             transfer_id: "tr-1".into(),
             direction: TransferDirection::Outgoing,
             state: TransferState::Draft,
-            protocol: Some(ProtocolKind::Omnidrop),
+            protocol: Some(ProtocolKind::Dazzdrop),
             target_protocol: None,
             peer_device_id: Some("dev-peer".into()),
             peer_display_name: Some("Peer".into()),
@@ -663,7 +663,7 @@ mod tests {
         assert_eq!(err.code, ErrorCode::InvalidStateTransition);
         assert_eq!(tr.state, TransferState::Offering);
 
-        // Native omnidrop CAN use fast-path Offering -> Transferring
+        // Native dazzdrop CAN use fast-path Offering -> Transferring
         let mut od = sample_draft_transfer();
         TransferState::transition(&mut od, TransferState::Offering, None).unwrap();
         TransferState::transition(&mut od, TransferState::Transferring, None).unwrap();
@@ -672,9 +672,9 @@ mod tests {
 
     #[test]
     fn auto_accept_policy_enforces_third_party_and_trust_boundaries() {
-        // Native omnidrop trusted peer auto-accepts under trusted_only
+        // Native dazzdrop trusted peer auto-accepts under trusted_only
         assert!(can_auto_accept_incoming(
-            ProtocolKind::Omnidrop,
+            ProtocolKind::Dazzdrop,
             AutoAcceptPolicy::TrustedOnly,
             DeviceKind::Mobile,
             TrustLevel::Trusted,
@@ -687,7 +687,7 @@ mod tests {
 
         // Exceeding max_auto_accept_bytes falls back to manual acceptance
         assert!(!can_auto_accept_incoming(
-            ProtocolKind::Omnidrop,
+            ProtocolKind::Dazzdrop,
             AutoAcceptPolicy::TrustedOnly,
             DeviceKind::Mobile,
             TrustLevel::Trusted,
@@ -719,7 +719,7 @@ mod tests {
 
         // WebGuest never auto-accepts, and approved WebSession overrides never_receive to manual ask
         assert!(!can_auto_accept_incoming(
-            ProtocolKind::Omnidrop,
+            ProtocolKind::Dazzdrop,
             AutoAcceptPolicy::NeverReceive,
             DeviceKind::WebGuest,
             TrustLevel::Untrusted,
@@ -744,9 +744,9 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.code, ErrorCode::TransferRejectedByPolicy);
 
-        // Key mismatch and blocked peer are hard-rejected on omnidrop
+        // Key mismatch and blocked peer are hard-rejected on dazzdrop
         let mismatch = can_auto_accept_incoming(
-            ProtocolKind::Omnidrop,
+            ProtocolKind::Dazzdrop,
             AutoAcceptPolicy::AlwaysAsk,
             DeviceKind::Desktop,
             TrustLevel::Trusted,
@@ -759,7 +759,7 @@ mod tests {
         assert_eq!(mismatch.code, ErrorCode::TrustKeyMismatch);
 
         let blocked = can_auto_accept_incoming(
-            ProtocolKind::Omnidrop,
+            ProtocolKind::Dazzdrop,
             AutoAcceptPolicy::AlwaysAsk,
             DeviceKind::Desktop,
             TrustLevel::Blocked,
@@ -1171,7 +1171,7 @@ mod tests {
     }
 
     #[test]
-    fn select_preferred_protocol_prioritizes_omnidrop_then_send_capable_third_party() {
+    fn select_preferred_protocol_prioritizes_dazzdrop_then_send_capable_third_party() {
         let endpoints = vec![
             DeviceEndpoint {
                 protocol: ProtocolKind::Airdrop,
@@ -1198,7 +1198,7 @@ mod tests {
                 last_seen_at: 100,
             },
             DeviceEndpoint {
-                protocol: ProtocolKind::Omnidrop,
+                protocol: ProtocolKind::Dazzdrop,
                 protocol_peer_id: "od-1".into(),
                 available_channels: vec![ChannelKind::LanDirect],
                 address_hint: None,
@@ -1210,7 +1210,7 @@ mod tests {
         assert_eq!(
             sort_supported_protocols(&endpoints),
             vec![
-                ProtocolKind::Omnidrop,
+                ProtocolKind::Dazzdrop,
                 ProtocolKind::Localsend,
                 ProtocolKind::QuickShare,
                 ProtocolKind::Airdrop,
@@ -1219,7 +1219,7 @@ mod tests {
 
         let all_available = vec![
             adapter_state(
-                ProtocolKind::Omnidrop,
+                ProtocolKind::Dazzdrop,
                 true,
                 AdapterStatus::Available,
                 AdapterDirectionSupport::SendAndReceive,
@@ -1248,13 +1248,13 @@ mod tests {
             ),
         ];
 
-        // Always picks omnidrop when present and send-capable
+        // Always picks dazzdrop when present and send-capable
         assert_eq!(
             select_preferred_protocol(&endpoints, &all_available),
-            Some(ProtocolKind::Omnidrop)
+            Some(ProtocolKind::Dazzdrop)
         );
 
-        // Without omnidrop endpoint, picks localsend > quick_share > airdrop
+        // Without dazzdrop endpoint, picks localsend > quick_share > airdrop
         let third_party_only = &endpoints[..3];
         assert_eq!(
             select_preferred_protocol(third_party_only, &all_available),
@@ -1334,7 +1334,7 @@ mod tests {
 
         // Missing peer endpoint returns ADAPTER_PROTOCOL_INCOMPATIBLE
         let od_state = adapter_state(
-            ProtocolKind::Omnidrop,
+            ProtocolKind::Dazzdrop,
             true,
             AdapterStatus::Available,
             AdapterDirectionSupport::SendAndReceive,
@@ -1350,7 +1350,7 @@ mod tests {
         // Config update invariants
         assert_eq!(
             validate_adapter_config_update(
-                ProtocolKind::Omnidrop,
+                ProtocolKind::Dazzdrop,
                 false,
                 false,
                 false,
@@ -1461,7 +1461,7 @@ mod tests {
 
         // Default off -> false
         assert!(!settings.should_auto_copy_clipboard_snapshot(
-            ProtocolKind::Omnidrop,
+            ProtocolKind::Dazzdrop,
             TrustLevel::Trusted,
             false,
             true,
@@ -1471,7 +1471,7 @@ mod tests {
         settings.auto_copy_trusted_clipboard_snapshot = true;
         // All 6 conditions satisfied -> true
         assert!(settings.should_auto_copy_clipboard_snapshot(
-            ProtocolKind::Omnidrop,
+            ProtocolKind::Dazzdrop,
             TrustLevel::Trusted,
             false,
             true,
@@ -1487,7 +1487,7 @@ mod tests {
         ));
         // Untrusted -> false
         assert!(!settings.should_auto_copy_clipboard_snapshot(
-            ProtocolKind::Omnidrop,
+            ProtocolKind::Dazzdrop,
             TrustLevel::Untrusted,
             false,
             true,
@@ -1495,7 +1495,7 @@ mod tests {
         ));
         // Key mismatch -> false
         assert!(!settings.should_auto_copy_clipboard_snapshot(
-            ProtocolKind::Omnidrop,
+            ProtocolKind::Dazzdrop,
             TrustLevel::Trusted,
             true,
             true,
@@ -1503,7 +1503,7 @@ mod tests {
         ));
         // Not auto-accepted -> false
         assert!(!settings.should_auto_copy_clipboard_snapshot(
-            ProtocolKind::Omnidrop,
+            ProtocolKind::Dazzdrop,
             TrustLevel::Trusted,
             false,
             false,
@@ -1513,7 +1513,7 @@ mod tests {
         let mut file_item = sample_item(ItemKind::File, 12);
         file_item.is_clipboard_snapshot = true;
         assert!(!settings.should_auto_copy_clipboard_snapshot(
-            ProtocolKind::Omnidrop,
+            ProtocolKind::Dazzdrop,
             TrustLevel::Trusted,
             false,
             true,
@@ -1522,7 +1522,7 @@ mod tests {
         // Not a clipboard snapshot -> false
         item.is_clipboard_snapshot = false;
         assert!(!settings.should_auto_copy_clipboard_snapshot(
-            ProtocolKind::Omnidrop,
+            ProtocolKind::Dazzdrop,
             TrustLevel::Trusted,
             false,
             true,

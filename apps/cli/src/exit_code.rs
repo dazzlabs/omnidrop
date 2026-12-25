@@ -4,9 +4,9 @@
 use std::fmt;
 use std::process::ExitCode;
 
-use omnidrop_core::{CoreError, ErrorCode};
+use dazzdrop_core::{CoreError, ErrorCode};
 
-/// Stable semantic exit codes shared across all `omnidrop` CLI commands.
+/// Stable semantic exit codes shared across all `dazzdrop` CLI commands.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CliExitCode {
@@ -54,7 +54,7 @@ impl From<CliExitCode> for ExitCode {
 /// strictly following `specs/clients/cli.md` §6.
 ///
 /// Deliberately contains no wildcard (`_ =>`) arm so adding a new `ErrorCode`
-/// variant in `omnidrop-core` fails compilation until explicitly mapped here.
+/// variant in `dazzdrop-core` fails compilation until explicitly mapped here.
 impl From<ErrorCode> for CliExitCode {
     fn from(code: ErrorCode) -> Self {
         match code {

@@ -1,6 +1,6 @@
-# OmniDrop Engineering Architecture
+# DazzDrop Engineering Architecture
 
-This document defines OmniDrop's concrete tech stack, canonical identifiers, repository layout, crate dependency DAG, Rust-to-Swift UniFFI codegen pipeline, multi-platform build workflows, runtime internals, and physical storage layout.
+This document defines DazzDrop's concrete tech stack, canonical identifiers, repository layout, crate dependency DAG, Rust-to-Swift UniFFI codegen pipeline, multi-platform build workflows, runtime internals, and physical storage layout.
 
 > **Spec Boundary**: Implementation-agnostic product semantics, domain entity field catalogs, state machines, wire contracts, and client UX specifications live in [`specs/README.md`](../specs/README.md) ([`core.md`](../specs/core.md), [`adapters.md`](../specs/adapters.md), [`transport.md`](../specs/transport.md), [`protocol.md`](../specs/protocol.md), [`clients/desktop.md`](../specs/clients/desktop.md), [`clients/cli.md`](../specs/clients/cli.md), [`clients/mobile.md`](../specs/clients/mobile.md), and [`clients/web.md`](../specs/clients/web.md)). This document covers engineering implementation choices only and never duplicates domain field tables from `specs/`. End-user installation guides and FAQs are kept separate from internal engineering docs (reserved for `docs/guides/` or `website/` `[planned]`).
 
@@ -10,18 +10,18 @@ This document defines OmniDrop's concrete tech stack, canonical identifiers, rep
 
 | Layer | Module / Path | Technology | Responsibility |
 | --- | --- | --- | --- |
-| **Domain Core** | `crates/core` (`omnidrop-core`) | Pure Rust (zero UI/net/OS deps) | Domain entities, canonical enums, 65 `ErrorCode`s, `Transfer` & `WebSession` state machines, path confinement, and the `ProtocolAdapter` trait. |
-| **Wire & Crypto** | `crates/protocol` (`omnidrop-protocol`) | Rust (Ed25519, X25519, HKDF, AEAD) | OmniDrop wire framing, E2E AEAD/pairing cryptography, and the 41 Control API + 16 structured event DTOs. |
-| **Persistence & Staging** | `crates/storage` (`omnidrop-storage`) | Rust + SQLite (WAL) | `db.sqlite3` persistence, OS credential store trait, same-volume hidden atomic staging, and `runtime.lock` crash recovery. |
-| **Network & Local IPC** | `crates/transport` (`omnidrop-transport`) | Rust + Tokio | LAN discovery (mDNS/DNS-SD) & direct streams, zero-knowledge relay client, `WebSession` local/relay endpoint, and local-only IPC server/client. |
-| **Protocol Adapters** | `crates/adapters` (`omnidrop-adapters`) | Rust | Multi-protocol adapter registry, deterministic device deduplication & routing, and `omnidrop`, `localsend`, `quick_share`, and `airdrop` adapter modules. |
-| **Runtime Engine** | `crates/engine` (`omnidrop-engine`) | Rust + Tokio | Single-instance local runtime orchestrating all 41 Control APIs, `(epoch, seq)` event bus, `claims_incoming_ui` arbitration, `detach_on_disconnect`, and shutdown drain. |
-| **CLI & Headless Daemon** | `apps/cli` (`omnidrop-cli`, bin `omnidrop`) | Single Rust binary | `noun + verb` developer CLI (`Attach-First` with `cli_ephemeral` fallback) and embedded `omnidrop daemon` headless host (`owner_kind = daemon`), eliminating CLI/daemon version skew. |
-| **UniFFI Bridge** | `packages/runtime/rust` (`omnidrop_runtime`) | Rust + `uniffi = "=0.31.2"` + Tokio | Exports a typed, async FFI boundary (`lib` / `cdylib` / `staticlib` + embedded `uniffi-bindgen`) wrapping `omnidrop-engine` for native clients. |
-| **Shared Swift Bindings** | `packages/runtime/swift/omnidrop_runtime` | Local SwiftPM package | Generated Swift bindings (`omnidrop_runtime`) + portable C ABI (`omnidrop_runtimeFFI`) consumed by desktop and mobile across all targets. |
-| **Desktop Client** | `apps/desktop` (`OmniDrop.xcodeproj`) | SwiftUI (Xcode 16) + `CrossXcodeBuild` | Native macOS client cross-compilable to Windows and Linux via `libnativeapi/crossswift`. |
-| **Mobile Client** | `apps/mobile` (`OmniDrop.xcodeproj`) | SwiftUI (Xcode 16) + `CrossXcodeBuild` | Native iOS client cross-compilable to Android and HarmonyOS via `libnativeapi/crossswift`. |
-| **Zero-Knowledge Relay** `[planned]` | `apps/relay` `[planned]` | Stateless in-memory server | Real-time ciphertext bridge hosted at `omnidrop.dazzlabs.io` (zero disk storage, zero plaintext access). |
+| **Domain Core** | `crates/core` (`dazzdrop-core`) | Pure Rust (zero UI/net/OS deps) | Domain entities, canonical enums, 65 `ErrorCode`s, `Transfer` & `WebSession` state machines, path confinement, and the `ProtocolAdapter` trait. |
+| **Wire & Crypto** | `crates/protocol` (`dazzdrop-protocol`) | Rust (Ed25519, X25519, HKDF, AEAD) | DazzDrop wire framing, E2E AEAD/pairing cryptography, and the 41 Control API + 16 structured event DTOs. |
+| **Persistence & Staging** | `crates/storage` (`dazzdrop-storage`) | Rust + SQLite (WAL) | `db.sqlite3` persistence, OS credential store trait, same-volume hidden atomic staging, and `runtime.lock` crash recovery. |
+| **Network & Local IPC** | `crates/transport` (`dazzdrop-transport`) | Rust + Tokio | LAN discovery (mDNS/DNS-SD) & direct streams, zero-knowledge relay client, `WebSession` local/relay endpoint, and local-only IPC server/client. |
+| **Protocol Adapters** | `crates/adapters` (`dazzdrop-adapters`) | Rust | Multi-protocol adapter registry, deterministic device deduplication & routing, and `dazzdrop`, `localsend`, `quick_share`, and `airdrop` adapter modules. |
+| **Runtime Engine** | `crates/engine` (`dazzdrop-engine`) | Rust + Tokio | Single-instance local runtime orchestrating all 41 Control APIs, `(epoch, seq)` event bus, `claims_incoming_ui` arbitration, `detach_on_disconnect`, and shutdown drain. |
+| **CLI & Headless Daemon** | `apps/cli` (`dazzdrop-cli`, bin `dazzdrop`) | Single Rust binary | `noun + verb` developer CLI (`Attach-First` with `cli_ephemeral` fallback) and embedded `dazzdrop daemon` headless host (`owner_kind = daemon`), eliminating CLI/daemon version skew. |
+| **UniFFI Bridge** | `packages/runtime/rust` (`dazzdrop_runtime`) | Rust + `uniffi = "=0.31.2"` + Tokio | Exports a typed, async FFI boundary (`lib` / `cdylib` / `staticlib` + embedded `uniffi-bindgen`) wrapping `dazzdrop-engine` for native clients. |
+| **Shared Swift Bindings** | `packages/runtime/swift/dazzdrop_runtime` | Local SwiftPM package | Generated Swift bindings (`dazzdrop_runtime`) + portable C ABI (`dazzdrop_runtimeFFI`) consumed by desktop and mobile across all targets. |
+| **Desktop Client** | `apps/desktop` (`DazzDrop.xcodeproj`) | SwiftUI (Xcode 16) + `CrossXcodeBuild` | Native macOS client cross-compilable to Windows and Linux via `libnativeapi/crossswift`. |
+| **Mobile Client** | `apps/mobile` (`DazzDrop.xcodeproj`) | SwiftUI (Xcode 16) + `CrossXcodeBuild` | Native iOS client cross-compilable to Android and HarmonyOS via `libnativeapi/crossswift`. |
+| **Zero-Knowledge Relay** `[planned]` | `apps/relay` `[planned]` | Stateless in-memory server | Real-time ciphertext bridge hosted at `dazzdrop.dazzlabs.io` (zero disk storage, zero plaintext access). |
 | **Clientless Web Guest** `[planned]` | `apps/web` `[planned]` | Browser static web app | Zero-install guest transfer UI communicating over `web_local` / `web_relay` with keys isolated in URL fragments. |
 
 ```mermaid
@@ -29,28 +29,28 @@ flowchart TB
     subgraph Surfaces["Client Surfaces"]
         Desktop["apps/desktop<br/>SwiftUI / CrossSwift<br/>(macOS / Windows / Linux)"]
         Mobile["apps/mobile<br/>SwiftUI / CrossSwift<br/>(iOS / Android / HarmonyOS)"]
-        CLI["apps/cli (omnidrop)<br/>CLI + embedded daemon"]
+        CLI["apps/cli (dazzdrop)<br/>CLI + embedded daemon"]
         Web["apps/web [planned]<br/>Clientless Browser Guest"]
     end
 
     subgraph Bridge["UniFFI / SwiftPM Boundary"]
-        SwiftPkg["packages/runtime/swift/omnidrop_runtime<br/>(omnidrop_runtime + omnidrop_runtimeFFI)"]
-        RustFFI["packages/runtime/rust (omnidrop_runtime)<br/>uniffi = '=0.31.2'"]
+        SwiftPkg["packages/runtime/swift/dazzdrop_runtime<br/>(dazzdrop_runtime + dazzdrop_runtimeFFI)"]
+        RustFFI["packages/runtime/rust (dazzdrop_runtime)<br/>uniffi = '=0.31.2'"]
     end
 
     subgraph Engine["Single-Instance Local Runtime (crates/)"]
-        RuntimeEngine["crates/engine (omnidrop-engine)<br/>41 Control APIs · (epoch, seq) Event Bus · Arbitration"]
-        Adapters["crates/adapters (omnidrop-adapters)<br/>omnidrop · localsend · quick_share · airdrop"]
-        Transport["crates/transport (omnidrop-transport)<br/>LAN · Relay Client · Web Endpoint · Local IPC"]
-        Storage["crates/storage (omnidrop-storage)<br/>SQLite WAL · Credential Store · Atomic Staging · runtime.lock"]
-        Protocol["crates/protocol (omnidrop-protocol)<br/>Wire Framing · E2E AEAD/Pairing · DTOs"]
-        Core["crates/core (omnidrop-core)<br/>Entities · 65 ErrorCodes · State Machines · Path Confinement"]
+        RuntimeEngine["crates/engine (dazzdrop-engine)<br/>41 Control APIs · (epoch, seq) Event Bus · Arbitration"]
+        Adapters["crates/adapters (dazzdrop-adapters)<br/>dazzdrop · localsend · quick_share · airdrop"]
+        Transport["crates/transport (dazzdrop-transport)<br/>LAN · Relay Client · Web Endpoint · Local IPC"]
+        Storage["crates/storage (dazzdrop-storage)<br/>SQLite WAL · Credential Store · Atomic Staging · runtime.lock"]
+        Protocol["crates/protocol (dazzdrop-protocol)<br/>Wire Framing · E2E AEAD/Pairing · DTOs"]
+        Core["crates/core (dazzdrop-core)<br/>Entities · 65 ErrorCodes · State Machines · Path Confinement"]
     end
 
     subgraph External["Host Storage & Network"]
         LocalFS["SQLite db.sqlite3 · runtime.lock · Staging · OS Credential Store"]
-        Peers["LAN / Proximity Peers<br/>(OmniDrop · LocalSend · Quick Share · AirDrop)"]
-        Relay["apps/relay [planned]<br/>omnidrop.dazzlabs.io"]
+        Peers["LAN / Proximity Peers<br/>(DazzDrop · LocalSend · Quick Share · AirDrop)"]
+        Relay["apps/relay [planned]<br/>dazzdrop.dazzlabs.io"]
     end
 
     Desktop --> SwiftPkg
@@ -80,18 +80,18 @@ flowchart TB
 
 | Category | Value | Notes |
 | --- | --- | --- |
-| **Primary Domain** | `omnidrop.dazzlabs.io` | Canonical product domain and default zero-knowledge relay host (`https://omnidrop.dazzlabs.io`, overrideable via `ReceiveSettings.relay_endpoint`) |
-| **macOS & iOS Bundle ID** | `io.dazzlabs.omnidrop` | Primary desktop and mobile application bundle identifier |
-| **iOS Unit Tests Target ID** | `io.dazzlabs.omnidrop.tests` | `apps/mobile/OmniDrop.xcodeproj` unit test target |
-| **iOS Share Extension ID** `[planned]` | `io.dazzlabs.omnidrop.share` | Future iOS Share Extension sharing `group.io.dazzlabs.omnidrop` |
-| **App Group** | `group.io.dazzlabs.omnidrop` | Shared Apple app group container for iOS main app + Share Extension and sandboxed macOS builds |
-| **OS Credential Namespace** | `io.dazzlabs.omnidrop` | Keychain / Credential Manager / Secret Service namespace for long-term identity keys and adapter PIN secrets |
-| **Custom URL Scheme** | `omnidrop://` | Deep-link and QR pairing URI scheme (see [`specs/transport.md`](../specs/transport.md)) |
-| **mDNS Service Type** | `_omnidrop._tcp.local.` | OmniDrop Protocol LAN DNS-SD presence advertisement |
-| **Rust Library Crates** | `omnidrop-core`, `omnidrop-protocol`, `omnidrop-storage`, `omnidrop-transport`, `omnidrop-adapters`, `omnidrop-engine` | Workspace members under `crates/{core,protocol,storage,transport,adapters,engine}` |
-| **Rust CLI Binary Crate** | `omnidrop-cli` (bin `omnidrop`) | Workspace member at `apps/cli` |
-| **Rust UniFFI Crate** | `omnidrop_runtime` | Path `packages/runtime/rust` (`lib`, `cdylib`, `staticlib` + `uniffi-bindgen` bin) |
-| **SwiftPM Product / Modules** | Product `omnidrop-runtime`, Swift `omnidrop_runtime`, C FFI `omnidrop_runtimeFFI` | Single shared package at `packages/runtime/swift/omnidrop_runtime` |
+| **Primary Domain** | `dazzdrop.dazzlabs.io` | Canonical product domain and default zero-knowledge relay host (`https://dazzdrop.dazzlabs.io`, overrideable via `ReceiveSettings.relay_endpoint`) |
+| **macOS & iOS Bundle ID** | `io.dazzlabs.dazzdrop` | Primary desktop and mobile application bundle identifier |
+| **iOS Unit Tests Target ID** | `io.dazzlabs.dazzdrop.tests` | `apps/mobile/DazzDrop.xcodeproj` unit test target |
+| **iOS Share Extension ID** `[planned]` | `io.dazzlabs.dazzdrop.share` | Future iOS Share Extension sharing `group.io.dazzlabs.dazzdrop` |
+| **App Group** | `group.io.dazzlabs.dazzdrop` | Shared Apple app group container for iOS main app + Share Extension and sandboxed macOS builds |
+| **OS Credential Namespace** | `io.dazzlabs.dazzdrop` | Keychain / Credential Manager / Secret Service namespace for long-term identity keys and adapter PIN secrets |
+| **Custom URL Scheme** | `dazzdrop://` | Deep-link and QR pairing URI scheme (see [`specs/transport.md`](../specs/transport.md)) |
+| **mDNS Service Type** | `_dazzdrop._tcp.local.` | DazzDrop Protocol LAN DNS-SD presence advertisement |
+| **Rust Library Crates** | `dazzdrop-core`, `dazzdrop-protocol`, `dazzdrop-storage`, `dazzdrop-transport`, `dazzdrop-adapters`, `dazzdrop-engine` | Workspace members under `crates/{core,protocol,storage,transport,adapters,engine}` |
+| **Rust CLI Binary Crate** | `dazzdrop-cli` (bin `dazzdrop`) | Workspace member at `apps/cli` |
+| **Rust UniFFI Crate** | `dazzdrop_runtime` | Path `packages/runtime/rust` (`lib`, `cdylib`, `staticlib` + `uniffi-bindgen` bin) |
+| **SwiftPM Product / Modules** | Product `dazzdrop-runtime`, Swift `dazzdrop_runtime`, C FFI `dazzdrop_runtimeFFI` | Single shared package at `packages/runtime/swift/dazzdrop_runtime` |
 | **Apple Deployment Targets** | macOS `13.0`, iOS `17.0` | Declared in Xcode projects and `Package.swift` |
 
 ---
@@ -99,7 +99,7 @@ flowchart TB
 ## 3. Repository Layout, Client Structure & Crate Dependency DAG
 
 ```text
-omnidrop/
+dazzdrop/
 ├── Cargo.toml                                # Rust workspace root (pinned uniffi + [profile.macos-size])
 ├── AGENTS.md                                 # Concise operational rules for coding agents
 ├── README.md                                 # Project overview and quick start
@@ -114,28 +114,28 @@ omnidrop/
 │   ├── architecture.md                       # This engineering architecture document
 │   └── design/                               # Internal UI layout prototypes
 ├── crates/
-│   ├── core/                                 # omnidrop-core: entities, enums, 65 ErrorCodes, state machines, path confinement, ProtocolAdapter trait
-│   ├── protocol/                             # omnidrop-protocol: wire framing, E2E AEAD/pairing crypto, 41 Control API & 16 event DTOs
-│   ├── storage/                              # omnidrop-storage: SQLite WAL, OS credential store trait, atomic staging, runtime.lock recovery
-│   ├── transport/                            # omnidrop-transport: LAN discovery/direct, relay client, WebSession endpoint, local IPC
-│   ├── adapters/                             # omnidrop-adapters: adapter registry, deterministic dedup, omnidrop/localsend/quick_share/airdrop
-│   └── engine/                               # omnidrop-engine: local runtime engine, event bus, arbitration, detach & shutdown drain
+│   ├── core/                                 # dazzdrop-core: entities, enums, 65 ErrorCodes, state machines, path confinement, ProtocolAdapter trait
+│   ├── protocol/                             # dazzdrop-protocol: wire framing, E2E AEAD/pairing crypto, 41 Control API & 16 event DTOs
+│   ├── storage/                              # dazzdrop-storage: SQLite WAL, OS credential store trait, atomic staging, runtime.lock recovery
+│   ├── transport/                            # dazzdrop-transport: LAN discovery/direct, relay client, WebSession endpoint, local IPC
+│   ├── adapters/                             # dazzdrop-adapters: adapter registry, deterministic dedup, dazzdrop/localsend/quick_share/airdrop
+│   └── engine/                               # dazzdrop-engine: local runtime engine, event bus, arbitration, detach & shutdown drain
 ├── packages/
 │   └── runtime/
-│       ├── rust/                             # omnidrop_runtime: UniFFI bridge + embedded uniffi-bindgen
-│       └── swift/omnidrop_runtime/           # Shared decoupled SwiftPM package (Generated Swift + portable C ABI)
+│       ├── rust/                             # dazzdrop_runtime: UniFFI bridge + embedded uniffi-bindgen
+│       └── swift/dazzdrop_runtime/           # Shared decoupled SwiftPM package (Generated Swift + portable C ABI)
 ├── apps/
-│   ├── cli/                                  # omnidrop-cli (bin: omnidrop): noun+verb CLI + embedded daemon
+│   ├── cli/                                  # dazzdrop-cli (bin: dazzdrop): noun+verb CLI + embedded daemon
 │   ├── desktop/                              # macOS SwiftUI Xcode 16 project (+ CrossSwift Win/Linux)
-│   │   ├── OmniDrop.xcodeproj/
-│   │   ├── OmniDrop/{App,Scenes,Features,Shared}/
+│   │   ├── DazzDrop.xcodeproj/
+│   │   ├── DazzDrop/{App,Scenes,Features,Shared}/
 │   │   └── scripts/{bootstrap.py,build_runtime.py,embed_libraries.py}
 │   ├── mobile/                               # iOS SwiftUI Xcode 16 project (+ CrossSwift Android/HarmonyOS)
-│   │   ├── OmniDrop.xcodeproj/
-│   │   ├── OmniDrop/{App,Scenes,Features,Shared}/
-│   │   ├── OmniDropTests/
+│   │   ├── DazzDrop.xcodeproj/
+│   │   ├── DazzDrop/{App,Scenes,Features,Shared}/
+│   │   ├── DazzDropTests/
 │   │   └── scripts/build_runtime.py
-│   ├── relay/                                # [planned] Stateless zero-knowledge relay service (omnidrop.dazzlabs.io)
+│   ├── relay/                                # [planned] Stateless zero-knowledge relay service (dazzdrop.dazzlabs.io)
 │   └── web/                                  # [planned] Clientless browser guest web client
 └── scripts/
     ├── check_architecture.py                 # Verifies Rust DAG, Swift layering/portability & repo hygiene
@@ -163,14 +163,14 @@ Dependencies flow strictly downward with zero cycles; `crates/core` remains comp
 
 ```mermaid
 graph BT
-    Core["crates/core<br/>(omnidrop-core)"]
-    Protocol["crates/protocol<br/>(omnidrop-protocol)"]
-    Storage["crates/storage<br/>(omnidrop-storage)"]
-    Transport["crates/transport<br/>(omnidrop-transport)"]
-    Adapters["crates/adapters<br/>(omnidrop-adapters)"]
-    Engine["crates/engine<br/>(omnidrop-engine)"]
-    CLI["apps/cli<br/>(omnidrop-cli)"]
-    FFI["packages/runtime/rust<br/>(omnidrop_runtime)"]
+    Core["crates/core<br/>(dazzdrop-core)"]
+    Protocol["crates/protocol<br/>(dazzdrop-protocol)"]
+    Storage["crates/storage<br/>(dazzdrop-storage)"]
+    Transport["crates/transport<br/>(dazzdrop-transport)"]
+    Adapters["crates/adapters<br/>(dazzdrop-adapters)"]
+    Engine["crates/engine<br/>(dazzdrop-engine)"]
+    CLI["apps/cli<br/>(dazzdrop-cli)"]
+    FFI["packages/runtime/rust<br/>(dazzdrop_runtime)"]
 
     Protocol --> Core
     Storage --> Core
@@ -201,45 +201,45 @@ graph BT
 
 - `packages/runtime/rust` pins `uniffi = "=0.31.2"` via the workspace manifest, sets `crate-type = ["lib", "cdylib", "staticlib"]`, configures `uniffi.toml` with `async_runtime = "tokio"`, and embeds `src/bin/uniffi-bindgen.rs` so codegen never depends on a globally installed CLI.
 - Running `python3 scripts/codegen.py` executes:
-  1. `scripts/generate/runtime_bindings.py`: builds the host release `cdylib`, resolves the artifact path via `cargo metadata`, runs the workspace `uniffi-bindgen` binary to emit Swift sources into `packages/runtime/swift/omnidrop_runtime/Sources/omnidrop_runtime/Generated/`, deploys `omnidrop_runtimeFFI.h` and `module.modulemap` into `Sources/omnidrop_runtimeFFI/include/`, and **strips Apple Clang-only `use ...` lines** from `module.modulemap` so non-Apple Swift toolchains can compile `omnidrop_runtimeFFI`.
+  1. `scripts/generate/runtime_bindings.py`: builds the host release `cdylib`, resolves the artifact path via `cargo metadata`, runs the workspace `uniffi-bindgen` binary to emit Swift sources into `packages/runtime/swift/dazzdrop_runtime/Sources/dazzdrop_runtime/Generated/`, deploys `dazzdrop_runtimeFFI.h` and `module.modulemap` into `Sources/dazzdrop_runtimeFFI/include/`, and **strips Apple Clang-only `use ...` lines** from `module.modulemap` so non-Apple Swift toolchains can compile `dazzdrop_runtimeFFI`.
   2. `scripts/format.py`: runs `cargo fmt --all` and `swift-format` (or `swift format`).
-- Never hand-edit generated files under `packages/runtime/swift/omnidrop_runtime/Sources/`.
+- Never hand-edit generated files under `packages/runtime/swift/dazzdrop_runtime/Sources/`.
 
 ### FFI Threading & Boundary Discipline
 
-- All network I/O, discovery, E2E cryptography, file staging, and state transitions run on Tokio inside `omnidrop-engine`; Swift never blocks `MainActor`.
-- Raw FFI imports are isolated behind `#if canImport(omnidrop_runtimeFFI)` inside thin `@MainActor` client bridges (`Shared/Runtime/`).
-- High-frequency progress events are coalesced inside `omnidrop-engine` (`transfer.progress` throttled to ~150 ms, 1% delta, or item completion per [`specs/protocol.md`](../specs/protocol.md)); raw file chunks never cross FFI.
+- All network I/O, discovery, E2E cryptography, file staging, and state transitions run on Tokio inside `dazzdrop-engine`; Swift never blocks `MainActor`.
+- Raw FFI imports are isolated behind `#if canImport(dazzdrop_runtimeFFI)` inside thin `@MainActor` client bridges (`Shared/Runtime/`).
+- High-frequency progress events are coalesced inside `dazzdrop-engine` (`transfer.progress` throttled to ~150 ms, 1% delta, or item completion per [`specs/protocol.md`](../specs/protocol.md)); raw file chunks never cross FFI.
 - Platform-specific capabilities (such as OS Keychain hooks or native platform probes where required) are injected into Rust via UniFFI callback interfaces rather than adding platform UI dependencies to `crates/`.
 
 ---
 
 ## 5. Multi-Platform Builds, CrossSwift & macOS Sandbox Notes
 
-`packages/runtime/swift/omnidrop_runtime/Package.swift` intentionally declares **no binary library paths**. Each client target compiles and links only its active native binary slice:
+`packages/runtime/swift/dazzdrop_runtime/Package.swift` intentionally declares **no binary library paths**. Each client target compiles and links only its active native binary slice:
 
 | Client | Platform | Toolchain | Native Rust Artifact | Build & Packaging Notes |
 | --- | --- | --- | --- | --- |
-| `apps/desktop` | **macOS** | Apple `xcodebuild` | `apps/desktop/.build/runtime/libomnidrop_desktop_runtime.dylib` | `apps/desktop/scripts/build_runtime.py` prepends `~/.cargo/bin` & Homebrew to `PATH`, builds active archs (`dev` for Debug, `[profile.macos-size]` + `strip -x` for Release), `lipo`s when universal, and rewrites install name to `@executable_path/../Frameworks/libomnidrop_desktop_runtime.dylib`; `embed_libraries.py` copies and codesigns into `Contents/Frameworks/`. |
-| `apps/desktop` | **Windows** | `CrossXcodeBuild` (`apps/desktop/.deps/crossswift`) | `omnidrop_runtime.dll` | Same `apps/desktop/OmniDrop.xcodeproj`; bootstrap via `python3 apps/desktop/scripts/bootstrap.py --crossswift-only`. |
-| `apps/desktop` | **Linux** | `CrossXcodeBuild` (`apps/desktop/.deps/crossswift`) | `libomnidrop_runtime.so` | Same `apps/desktop/OmniDrop.xcodeproj`; native binary + `$ORIGIN/lib/*.so`. |
-| `apps/mobile` | **iOS** | Apple `xcodebuild` | `apps/mobile/.build/runtime/{device,simulator}/libomnidrop_runtime.a` | `apps/mobile/scripts/build_runtime.py` reads `PLATFORM_NAME`/`ARCHS`/`CONFIGURATION`, injects `CFLAGS_<target>="-isysroot <sdk>"`, folds simulator slices via `lipo`, and writes `libomnidrop_runtime.stamp`. |
-| `apps/mobile` | **Android** | `CrossXcodeBuild` | `libomnidrop_runtime.so` | Same `apps/mobile/OmniDrop.xcodeproj` packaged into Gradle `jniLibs/<abi>/`. |
-| `apps/mobile` | **HarmonyOS** | `CrossXcodeBuild` | `libomnidrop_runtime.so` / `libomnidrop_runtime.a` | Same `apps/mobile/OmniDrop.xcodeproj` linked into ArkUI `.hap`. |
-| `apps/cli` | **macOS / Windows / Linux** | Cargo | `omnidrop` | Single static/native Rust binary embedding both CLI client and headless `daemon` host. |
+| `apps/desktop` | **macOS** | Apple `xcodebuild` | `apps/desktop/.build/runtime/libdazzdrop_desktop_runtime.dylib` | `apps/desktop/scripts/build_runtime.py` prepends `~/.cargo/bin` & Homebrew to `PATH`, builds active archs (`dev` for Debug, `[profile.macos-size]` + `strip -x` for Release), `lipo`s when universal, and rewrites install name to `@executable_path/../Frameworks/libdazzdrop_desktop_runtime.dylib`; `embed_libraries.py` copies and codesigns into `Contents/Frameworks/`. |
+| `apps/desktop` | **Windows** | `CrossXcodeBuild` (`apps/desktop/.deps/crossswift`) | `dazzdrop_runtime.dll` | Same `apps/desktop/DazzDrop.xcodeproj`; bootstrap via `python3 apps/desktop/scripts/bootstrap.py --crossswift-only`. |
+| `apps/desktop` | **Linux** | `CrossXcodeBuild` (`apps/desktop/.deps/crossswift`) | `libdazzdrop_runtime.so` | Same `apps/desktop/DazzDrop.xcodeproj`; native binary + `$ORIGIN/lib/*.so`. |
+| `apps/mobile` | **iOS** | Apple `xcodebuild` | `apps/mobile/.build/runtime/{device,simulator}/libdazzdrop_runtime.a` | `apps/mobile/scripts/build_runtime.py` reads `PLATFORM_NAME`/`ARCHS`/`CONFIGURATION`, injects `CFLAGS_<target>="-isysroot <sdk>"`, folds simulator slices via `lipo`, and writes `libdazzdrop_runtime.stamp`. |
+| `apps/mobile` | **Android** | `CrossXcodeBuild` | `libdazzdrop_runtime.so` | Same `apps/mobile/DazzDrop.xcodeproj` packaged into Gradle `jniLibs/<abi>/`. |
+| `apps/mobile` | **HarmonyOS** | `CrossXcodeBuild` | `libdazzdrop_runtime.so` / `libdazzdrop_runtime.a` | Same `apps/mobile/DazzDrop.xcodeproj` linked into ArkUI `.hap`. |
+| `apps/cli` | **macOS / Windows / Linux** | Cargo | `dazzdrop` | Single static/native Rust binary embedding both CLI client and headless `daemon` host. |
 
 ### CrossSwift Portability Guards
 
 - Guard Apple-only frameworks (`AppKit`, `UIKit`, `Security`, `os`) with `#if os(macOS)` / `#if os(iOS)` / `#if canImport(...)`.
 - When CrossSwift provides a partial shim module (such as `UniformTypeIdentifiers` without full Apple `NSItemProvider` APIs), combine `#if (os(macOS) || os(iOS)) && canImport(...)` instead of bare `canImport(...)`.
 
-### macOS App Sandbox & App Group (`group.io.dazzlabs.omnidrop`)
+### macOS App Sandbox & App Group (`group.io.dazzlabs.dazzdrop`)
 
-`apps/desktop/OmniDrop/DebugProfile.entitlements` and `Release.entitlements` currently enable `com.apple.security.app-sandbox = true` (alongside `network.client`, `network.server`, and `files.user-selected.read-write`). Because the single-instance runtime model ([`specs/core.md`](../specs/core.md) §1.1, [`specs/clients/cli.md`](../specs/clients/cli.md) §2) shares `runtime.lock`, `db.sqlite3`, and the local IPC socket between `apps/desktop` and `apps/cli` (`omnidrop` / `omnidrop daemon`), macOS builds must handle the sandbox boundary explicitly:
+`apps/desktop/DazzDrop/DebugProfile.entitlements` and `Release.entitlements` currently enable `com.apple.security.app-sandbox = true` (alongside `network.client`, `network.server`, and `files.user-selected.read-write`). Because the single-instance runtime model ([`specs/core.md`](../specs/core.md) §1.1, [`specs/clients/cli.md`](../specs/clients/cli.md) §2) shares `runtime.lock`, `db.sqlite3`, and the local IPC socket between `apps/desktop` and `apps/cli` (`dazzdrop` / `dazzdrop daemon`), macOS builds must handle the sandbox boundary explicitly:
 
 - **Direct / Developer ID distribution (recommended for full CLI + Drop Shelf parity)**: disable `com.apple.security.app-sandbox` and ship under Hardened Runtime (`--options runtime`). Both `apps/desktop` and `apps/cli` access the same per-user runtime/data directory and arbitrary user-chosen receive or drop paths without container isolation friction.
-- **Sandboxed macOS builds (Mac App Store / current starter entitlements)**: add `com.apple.security.application-groups` containing `group.io.dazzlabs.omnidrop` so `runtime.lock`, `db.sqlite3`, and the local IPC socket resolve inside `~/Library/Group Containers/group.io.dazzlabs.omnidrop/` (keeping Unix socket `sun_path` within macOS's 104-byte limit), and persist security-scoped bookmarks for user-selected `receive_directory` paths.
-- **iOS (`apps/mobile`)**: uses `group.io.dazzlabs.omnidrop` to share `LocalIdentity`, `ReceiveSettings`, and handoff queues between the main app and the future Share Extension (`io.dazzlabs.omnidrop.share` `[planned]`).
+- **Sandboxed macOS builds (Mac App Store / current starter entitlements)**: add `com.apple.security.application-groups` containing `group.io.dazzlabs.dazzdrop` so `runtime.lock`, `db.sqlite3`, and the local IPC socket resolve inside `~/Library/Group Containers/group.io.dazzlabs.dazzdrop/` (keeping Unix socket `sun_path` within macOS's 104-byte limit), and persist security-scoped bookmarks for user-selected `receive_directory` paths.
+- **iOS (`apps/mobile`)**: uses `group.io.dazzlabs.dazzdrop` to share `LocalIdentity`, `ReceiveSettings`, and handoff queues between the main app and the future Share Extension (`io.dazzlabs.dazzdrop.share` `[planned]`).
 
 ---
 
@@ -263,12 +263,12 @@ Full behavioral rules for runtime ownership, event delivery, error codes, and se
 | --- | --- | --- | --- |
 | Private data & runtime dirs | OS user app-data / runtime dir (or App Group container when sandboxed) | `0700` (owner-only ACL on Windows) | Isolates runtime state to the current OS user |
 | `runtime.lock` | Private runtime dir | `0600` (exclusive OS file lock) | Single-instance engine ownership & recovery gate |
-| Local IPC endpoint | Unix domain socket `ipc.sock` (macOS/Linux); per-user Named Pipe `\\.\pipe\omnidrop-<uid>` (Windows) | `0600` / current-user SID ACL | Local-only Control API + event stream; **never** binds TCP/UDP interfaces |
+| Local IPC endpoint | Unix domain socket `ipc.sock` (macOS/Linux); per-user Named Pipe `\\.\pipe\dazzdrop-<uid>` (Windows) | `0600` / current-user SID ACL | Local-only Control API + event stream; **never** binds TCP/UDP interfaces |
 | `ipc.token` | Private runtime dir | `0600` (regenerated every `epoch`) | High-entropy per-epoch bearer secret verified before `runtime.attach`; never logged |
 | `runtime.json` | Private runtime dir | `0600` | Ephemeral `RuntimeInstanceInfo` (`epoch`, `owner_kind`, `pid`, `ipc_endpoint`) for client discovery |
 | `db.sqlite3` (`-wal`, `-shm`) | Private data dir | `0600` | SQLite WAL persistence owned exclusively by the `runtime.lock` holder |
 
-All source and receive filesystem paths sent across local IPC must be canonicalized to absolute paths by the caller against its own working directory; `omnidrop-engine` rejects relative paths with `INVALID_ARGUMENT`.
+All source and receive filesystem paths sent across local IPC must be canonicalized to absolute paths by the caller against its own working directory; `dazzdrop-engine` rejects relative paths with `INVALID_ARGUMENT`.
 
 ### 6.3 Physical Storage Schema (`crates/storage` — SQLite WAL)
 
@@ -280,7 +280,7 @@ All source and receive filesystem paths sent across local IPC must be canonicali
 | `local_identity` | `singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1)` | — | Stores `LocalIdentity` metadata + opaque `private_key_ref` handle (never raw private key). |
 | `receive_settings` | `singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1)` | — | Persists `ReceiveSettings` scalars; adapter rows live in `protocol_adapter_configs`. |
 | `protocol_adapter_configs` | `protocol TEXT PRIMARY KEY` | — | Persists per-protocol `enabled` & `require_pin` + implementation-only `pin_secret_ref TEXT` handle (never raw PIN or hash; external APIs expose only boolean `pin_configured`). |
-| `trust_records` | `device_id TEXT PRIMARY KEY` | `idx_trust_records_level(trust_level)` | Strictly `omnidrop` pinned identities (`ProtocolKind = omnidrop` only); never populated for third-party adapters or `web_guest`. |
+| `trust_records` | `device_id TEXT PRIMARY KEY` | `idx_trust_records_level(trust_level)` | Strictly `dazzdrop` pinned identities (`ProtocolKind = dazzdrop` only); never populated for third-party adapters or `web_guest`. |
 | `transfers` | `transfer_id TEXT PRIMARY KEY` | `idx_transfers_state(state)`, `idx_transfers_created_at(created_at DESC)`, `idx_transfers_dir_state(direction, state)` | Persists transfer sessions (volatile `verification_code` is memory-only and never stored). Terminal history prunes to `keep_history_limit` without touching files on disk. |
 | `transfer_items` | `item_id TEXT PRIMARY KEY`; `transfer_id TEXT NOT NULL REFERENCES transfers(transfer_id) ON DELETE CASCADE` | `idx_transfer_items_transfer_id(transfer_id)` | Persists per-item metadata plus local-only `source_path` / `final_path` (never serialized to wire frames). |
 | `web_session_audit` | `session_id TEXT PRIMARY KEY` | `idx_web_session_audit_state(state)` | Non-secret lifecycle audit (`mode`, `channel`, `state`, timestamps); live `session_secret_ref` and `qr_payload` remain memory-only and open rows converge to `expired` on crash recovery. |
@@ -288,8 +288,8 @@ All source and receive filesystem paths sent across local IPC must be canonicali
 
 ### 6.4 OS Credential Store & Same-Volume Atomic Staging
 
-- **OS Credential Store (`io.dazzlabs.omnidrop`)**: `crates/storage` defines a platform-agnostic credential store trait backed by Keychain (macOS/iOS), Credential Manager (Windows), Secret Service (Linux), and an in-memory mock for tests. It isolates the long-term Ed25519 identity private key (`private_key_ref`) and per-adapter receive PIN secrets (`pin_secret_ref`, e.g., `localsend`). Secrets never appear in SQLite, logs, crash dumps, Control API responses, or event payloads.
-- **Same-Volume Atomic Staging**: All four protocol adapters (`omnidrop`, `localsend`, `quick_share`, `airdrop`) route incoming payloads through the shared path-confinement validator (`crates/core`) and staging pipeline (`crates/storage`). Incoming files write to `<receive_directory_applied>/.omnidrop-staging/<transfer_id>/` (`0700`) on the same filesystem, verify exact byte length and integrity (`sha256` for `omnidrop`), and atomically commit via same-volume `rename` according to `ConflictPolicy` (`auto_rename` / `overwrite` / `skip`). Rejected, cancelled, failed, or crash-recovered transfers purge all uncommitted staging artifacts while preserving already-committed items.
+- **OS Credential Store (`io.dazzlabs.dazzdrop`)**: `crates/storage` defines a platform-agnostic credential store trait backed by Keychain (macOS/iOS), Credential Manager (Windows), Secret Service (Linux), and an in-memory mock for tests. It isolates the long-term Ed25519 identity private key (`private_key_ref`) and per-adapter receive PIN secrets (`pin_secret_ref`, e.g., `localsend`). Secrets never appear in SQLite, logs, crash dumps, Control API responses, or event payloads.
+- **Same-Volume Atomic Staging**: All four protocol adapters (`dazzdrop`, `localsend`, `quick_share`, `airdrop`) route incoming payloads through the shared path-confinement validator (`crates/core`) and staging pipeline (`crates/storage`). Incoming files write to `<receive_directory_applied>/.dazzdrop-staging/<transfer_id>/` (`0700`) on the same filesystem, verify exact byte length and integrity (`sha256` for `dazzdrop`), and atomically commit via same-volume `rename` according to `ConflictPolicy` (`auto_rename` / `overwrite` / `skip`). Rejected, cancelled, failed, or crash-recovered transfers purge all uncommitted staging artifacts while preserving already-committed items.
 
 ---
 
@@ -298,9 +298,9 @@ All source and receive filesystem paths sent across local IPC must be canonicali
 | Tier | Command | Coverage |
 | --- | --- | --- |
 | **Rust Unit & Integration Tests** | `cargo test --workspace` | Core state machines, path confinement, crypto/framing, SQLite WAL & crash recovery, transport/IPC, adapter dedup/routing, engine Control APIs & event bus, and CLI parsing/execution. |
-| **CLI Smoke Check** | `cargo run -p omnidrop-cli -- --help` | Verifies the `omnidrop` binary builds and renders the canonical `USAGE / COMMANDS / FLAGS` layout. |
+| **CLI Smoke Check** | `cargo run -p dazzdrop-cli -- --help` | Verifies the `dazzdrop` binary builds and renders the canonical `USAGE / COMMANDS / FLAGS` layout. |
 | **UniFFI Codegen & Format Check** | `python3 scripts/codegen.py && python3 scripts/format.py --check` | Ensures Swift bindings, portable `module.modulemap`, `rustfmt`, and `swift-format` stay drift-free. |
-| **Desktop Build (macOS)** | `xcodebuild -project apps/desktop/OmniDrop.xcodeproj -scheme OmniDrop -configuration Debug CODE_SIGNING_ALLOWED=NO build` | Builds `libomnidrop_desktop_runtime.dylib`, embeds frameworks, and compiles the macOS SwiftUI app. |
-| **Mobile Build (iOS Simulator)** | `xcodebuild -project apps/mobile/OmniDrop.xcodeproj -scheme OmniDrop -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build` | Builds `libomnidrop_runtime.a` simulator slice and compiles the iOS SwiftUI app. |
+| **Desktop Build (macOS)** | `xcodebuild -project apps/desktop/DazzDrop.xcodeproj -scheme DazzDrop -configuration Debug CODE_SIGNING_ALLOWED=NO build` | Builds `libdazzdrop_desktop_runtime.dylib`, embeds frameworks, and compiles the macOS SwiftUI app. |
+| **Mobile Build (iOS Simulator)** | `xcodebuild -project apps/mobile/DazzDrop.xcodeproj -scheme DazzDrop -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build` | Builds `libdazzdrop_runtime.a` simulator slice and compiles the iOS SwiftUI app. |
 | **Standalone Mobile Staticlib** | `python3 apps/mobile/scripts/build_runtime.py --platform iphonesimulator --configuration Debug` | Validates on-demand iOS staticlib generation outside Xcode. |
 | **CrossSwift Bootstrap (Optional)** | `python3 apps/desktop/scripts/bootstrap.py --crossswift-only` | Fetches `libnativeapi/crossswift` for Windows, Linux, Android, and HarmonyOS cross-compilation. |

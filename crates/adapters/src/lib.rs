@@ -1,16 +1,16 @@
-//! OmniDrop protocol adapters crate: concrete host-adaptive adapters for
-//! `omnidrop`, `localsend`, `quick_share`, and `airdrop`, the `AdapterRegistry`,
+//! DazzDrop protocol adapters crate: concrete host-adaptive adapters for
+//! `dazzdrop`, `localsend`, `quick_share`, and `airdrop`, the `AdapterRegistry`,
 //! and deterministic anti-spoofing device deduplication (`specs/adapters.md`).
 
 pub mod airdrop;
+pub mod dazzdrop;
 pub mod localsend;
-pub mod omnidrop;
 pub mod quick_share;
 pub mod registry;
 
 pub use airdrop::AirDropAdapter;
+pub use dazzdrop::DazzdropAdapter;
 pub use localsend::LocalSendAdapter;
-pub use omnidrop::OmnidropAdapter;
 pub use quick_share::QuickShareAdapter;
 pub use registry::{
     deduplicate_devices, prune_endpoint, AdapterRegistry, CorrelationSignal, DiscoveredEndpoint,
@@ -18,7 +18,7 @@ pub use registry::{
 
 #[cfg(test)]
 mod tests {
-    use omnidrop_core::{
+    use dazzdrop_core::{
         AdapterDirectionSupport, AdapterStatus, ChannelKind, DeviceEndpoint, DeviceKind, ErrorCode,
         ProtocolAdapter, ProtocolAdapterCapabilities, ProtocolKind, TrustLevel,
     };
@@ -27,15 +27,15 @@ mod tests {
 
     #[test]
     fn all_four_adapters_expose_spec_capabilities_and_host_states() {
-        let od = OmnidropAdapter::new();
-        assert_eq!(od.protocol(), ProtocolKind::Omnidrop);
+        let od = DazzdropAdapter::new();
+        assert_eq!(od.protocol(), ProtocolKind::Dazzdrop);
         assert_eq!(
             od.capabilities(),
-            ProtocolAdapterCapabilities::for_protocol(ProtocolKind::Omnidrop)
+            ProtocolAdapterCapabilities::for_protocol(ProtocolKind::Dazzdrop)
         );
         assert_eq!(od.state().status, AdapterStatus::Available);
-        assert_eq!(od.mdns_service_type(), "_omnidrop._tcp.local.");
-        assert_eq!(od.default_relay_host(), "omnidrop.dazzlabs.io");
+        assert_eq!(od.mdns_service_type(), "_dazzdrop._tcp.local.");
+        assert_eq!(od.default_relay_host(), "dazzdrop.dazzlabs.io");
 
         let ls = LocalSendAdapter::new(true);
         assert_eq!(ls.protocol(), ProtocolKind::Localsend);
@@ -69,9 +69,9 @@ mod tests {
     }
 
     #[test]
-    fn registry_forbids_disabling_omnidrop_and_enabling_unsupported_adapter() {
+    fn registry_forbids_disabling_dazzdrop_and_enabling_unsupported_adapter() {
         let mut registry = AdapterRegistry::with_adapters(
-            OmnidropAdapter::new(),
+            DazzdropAdapter::new(),
             QuickShareAdapter::new(true),
             AirDropAdapter::with_host_capabilities(
                 false,
@@ -84,12 +84,12 @@ mod tests {
 
         assert_eq!(registry.list_states().len(), 4);
 
-        // Native omnidrop can never be disabled.
+        // Native dazzdrop can never be disabled.
         let err = registry
-            .set_enabled(ProtocolKind::Omnidrop, false)
+            .set_enabled(ProtocolKind::Dazzdrop, false)
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidArgument);
-        assert!(registry.get(ProtocolKind::Omnidrop).state().enabled);
+        assert!(registry.get(ProtocolKind::Dazzdrop).state().enabled);
 
         // Third-party supported adapter toggles cleanly.
         let ls_disabled = registry
@@ -118,11 +118,11 @@ mod tests {
         let registry = AdapterRegistry::new();
         let states = registry.list_states();
 
-        let trusted_omnidrop = DiscoveredEndpoint {
+        let trusted_dazzdrop = DiscoveredEndpoint {
             display_name: "Alice's MacBook".into(),
             device_kind: DeviceKind::Desktop,
             endpoint: DeviceEndpoint {
-                protocol: ProtocolKind::Omnidrop,
+                protocol: ProtocolKind::Dazzdrop,
                 protocol_peer_id: "dev-alice".into(),
                 available_channels: vec![ChannelKind::LanDirect, ChannelKind::EncryptedRelay],
                 address_hint: Some("192.168.1.10:43210".into()),
@@ -158,7 +158,7 @@ mod tests {
             key_mismatch: true,
         };
 
-        let devices = deduplicate_devices(&[trusted_omnidrop, spoofed_localsend], &states);
+        let devices = deduplicate_devices(&[trusted_dazzdrop, spoofed_localsend], &states);
         assert_eq!(
             devices.len(),
             2,
@@ -166,7 +166,7 @@ mod tests {
         );
 
         let od_dev = devices.iter().find(|d| d.device_id == "dev-alice").unwrap();
-        assert_eq!(od_dev.preferred_protocol, ProtocolKind::Omnidrop);
+        assert_eq!(od_dev.preferred_protocol, ProtocolKind::Dazzdrop);
         assert_eq!(od_dev.trust_level, TrustLevel::Trusted);
         assert_eq!(od_dev.endpoints.len(), 1);
 
@@ -182,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn deterministic_merge_and_omnidrop_drop_clears_trust_and_key_metadata() {
+    fn deterministic_merge_and_dazzdrop_drop_clears_trust_and_key_metadata() {
         let registry = AdapterRegistry::new();
         let states = registry.list_states();
         let signal = CorrelationSignal::LocalUnicastIp("192.168.1.42".into());
@@ -191,7 +191,7 @@ mod tests {
             display_name: "Bob's Pixel".into(),
             device_kind: DeviceKind::Mobile,
             endpoint: DeviceEndpoint {
-                protocol: ProtocolKind::Omnidrop,
+                protocol: ProtocolKind::Dazzdrop,
                 protocol_peer_id: "dev-bob".into(),
                 available_channels: vec![ChannelKind::LanDirect],
                 address_hint: Some("192.168.1.42:43210".into()),
@@ -227,19 +227,19 @@ mod tests {
         assert_eq!(devices.len(), 1);
         let merged = &devices[0];
         assert_eq!(merged.device_id, "dev-bob");
-        assert_eq!(merged.preferred_protocol, ProtocolKind::Omnidrop);
+        assert_eq!(merged.preferred_protocol, ProtocolKind::Dazzdrop);
         assert_eq!(
             merged.supported_protocols,
-            vec![ProtocolKind::Omnidrop, ProtocolKind::Localsend]
+            vec![ProtocolKind::Dazzdrop, ProtocolKind::Localsend]
         );
         assert_eq!(merged.public_key.as_deref(), Some("ed25519:bob"));
         assert_eq!(merged.key_fingerprint.as_deref(), Some("BBBB-2222"));
         assert_eq!(merged.trust_level, TrustLevel::Trusted);
         assert!(merged.key_mismatch);
 
-        // When the omnidrop endpoint drops, all omnidrop identity/trust metadata MUST be wiped!
+        // When the dazzdrop endpoint drops, all dazzdrop identity/trust metadata MUST be wiped!
         let after_drop =
-            prune_endpoint(merged, ProtocolKind::Omnidrop, "dev-bob", &states).unwrap();
+            prune_endpoint(merged, ProtocolKind::Dazzdrop, "dev-bob", &states).unwrap();
         assert_eq!(after_drop.device_id, "localsend:ls-bob");
         assert_eq!(after_drop.preferred_protocol, ProtocolKind::Localsend);
         assert_eq!(

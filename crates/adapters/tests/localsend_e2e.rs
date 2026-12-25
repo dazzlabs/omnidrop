@@ -7,15 +7,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use omnidrop_adapters::localsend::{
+use dazzdrop_adapters::localsend::{
     parse_announcement_datagram, to_device_endpoint, to_discovered_endpoint, LocalSendAnnouncement,
     LocalSendBodyStream, LocalSendClient, LocalSendEndpoint, LocalSendFileDto, LocalSendInfoDto,
     LocalSendMulticastConfig, LocalSendMulticastDiscovery, LocalSendPeer, LocalSendServer,
     LocalSendServerHandler, PrepareUploadRequest, PrepareUploadResponse,
     LOCALSEND_PROTOCOL_VERSION,
 };
-use omnidrop_adapters::{deduplicate_devices, AdapterRegistry};
-use omnidrop_core::{ChannelKind, CoreError, CoreResult, ErrorCode, ProtocolKind, TrustLevel};
+use dazzdrop_adapters::{deduplicate_devices, AdapterRegistry};
+use dazzdrop_core::{ChannelKind, CoreError, CoreResult, ErrorCode, ProtocolKind, TrustLevel};
 use tempfile::TempDir;
 use tokio::fs;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -74,7 +74,7 @@ impl LocalSendServerHandler for TestLocalSendHandler {
         LocalSendInfoDto {
             alias: self.alias.clone(),
             version: LOCALSEND_PROTOCOL_VERSION.to_string(),
-            device_model: Some("OmniDrop Test".to_string()),
+            device_model: Some("DazzDrop Test".to_string()),
             device_type: Some("desktop".to_string()),
             fingerprint: String::new(),
             port: 0,
@@ -329,10 +329,10 @@ async fn run_full_e2e_flow(use_tls: bool) {
     fs::write(&file_a_path, &file_a_bytes).await.unwrap();
 
     let file_b_path = tmp.path().join("report.txt");
-    let file_b_bytes = b"Quarterly OmniDrop LocalSend v2 interoperability check!\n".to_vec();
+    let file_b_bytes = b"Quarterly DazzDrop LocalSend v2 interoperability check!\n".to_vec();
     fs::write(&file_b_path, &file_b_bytes).await.unwrap();
 
-    let inline_text = "Hello OmniDrop LocalSend v2 🌍 — UTF-8 inline text!";
+    let inline_text = "Hello DazzDrop LocalSend v2 🌍 — UTF-8 inline text!";
 
     let prepare_req = PrepareUploadRequest {
         info: sender_info(server.protocol()),

@@ -1,4 +1,4 @@
-//! OmniDrop Protocol v1 cryptographic primitives (`specs/transport.md` §6,
+//! DazzDrop Protocol v1 cryptographic primitives (`specs/transport.md` §6,
 //! `specs/protocol.md` §4 & §6.1).
 //!
 //! Pure-Rust implementation covering Ed25519 long-term device identity keys,
@@ -12,16 +12,16 @@ use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_S
 use base64::Engine as _;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+use dazzdrop_core::{CoreError, CoreResult, ErrorCode};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use hkdf::Hkdf;
-use omnidrop_core::{CoreError, CoreResult, ErrorCode};
 use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
 
-const HKDF_INFO_INIT_TO_RESP: &[u8] = b"omnidrop-v1-init-to-resp";
-const HKDF_INFO_RESP_TO_INIT: &[u8] = b"omnidrop-v1-resp-to-init";
-const HKDF_INFO_SAS: &[u8] = b"omnidrop-v1-sas";
+const HKDF_INFO_INIT_TO_RESP: &[u8] = b"dazzdrop-v1-init-to-resp";
+const HKDF_INFO_RESP_TO_INIT: &[u8] = b"dazzdrop-v1-resp-to-init";
+const HKDF_INFO_SAS: &[u8] = b"dazzdrop-v1-sas";
 
 /// Long-term Ed25519 device identity keypair.
 ///
@@ -213,7 +213,7 @@ impl EphemeralKeypair {
     }
 }
 
-/// Role assumed by the local peer during an OmniDrop v1 handshake.
+/// Role assumed by the local peer during an DazzDrop v1 handshake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HandshakeRole {
     Initiator,
@@ -503,7 +503,7 @@ mod tests {
         assert_eq!(decoded, kp.public_key_bytes());
 
         // Valid signature passes
-        let msg = b"omnidrop-v1-test-transcript";
+        let msg = b"dazzdrop-v1-test-transcript";
         let sig = kp.sign(msg);
         IdentityKeypair::verify_signature(&kp.public_key_b64(), msg, &sig).unwrap();
         let sig_b64 = kp.sign_b64(msg);
@@ -651,10 +651,10 @@ mod tests {
     #[test]
     fn sha256_streaming_matches_oneshot() {
         let mut hasher = Sha256Hasher::new();
-        hasher.update(b"omni");
+        hasher.update(b"dazz");
         hasher.update(b"drop");
         let streamed = hasher.finalize_hex();
-        let oneshot = sha256_hex(b"omnidrop");
+        let oneshot = sha256_hex(b"dazzdrop");
         assert_eq!(streamed, oneshot);
         assert_eq!(streamed.len(), 64);
         // Known SHA-256("") check

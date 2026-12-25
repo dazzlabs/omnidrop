@@ -1,5 +1,5 @@
 [package]
-name = "omnidrop-protocol"
+name = "dazzdrop-protocol"
 version = "0.1.0"
 edition = "2021"
 
@@ -9,7 +9,7 @@ chacha20poly1305 = { workspace = true }
 ed25519-dalek = { workspace = true }
 hex = { workspace = true }
 hkdf = { workspace = true }
-omnidrop-core = { path = "../core" }
+dazzdrop-core = { path = "../core" }
 rand = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

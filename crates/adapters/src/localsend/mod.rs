@@ -37,7 +37,7 @@ pub use server::{
 };
 pub use tls::LocalSendTlsIdentity;
 
-use omnidrop_core::{
+use dazzdrop_core::{
     AdapterDirectionSupport, AdapterStatus, ErrorCode, ProtocolAdapter,
     ProtocolAdapterCapabilities, ProtocolAdapterState, ProtocolKind,
 };

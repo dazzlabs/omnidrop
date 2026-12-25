@@ -1,18 +1,18 @@
 [package]
-name = "omnidrop_runtime"
+name = "dazzdrop_runtime"
 version = "0.1.0"
 edition = "2021"
 
 [lib]
-name = "omnidrop_runtime"
+name = "dazzdrop_runtime"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
-omnidrop-core = { path = "../../../crates/core" }
-omnidrop-protocol = { path = "../../../crates/protocol" }
-omnidrop-storage = { path = "../../../crates/storage" }
-omnidrop-transport = { path = "../../../crates/transport" }
-omnidrop-engine = { path = "../../../crates/engine" }
+dazzdrop-core = { path = "../../../crates/core" }
+dazzdrop-protocol = { path = "../../../crates/protocol" }
+dazzdrop-storage = { path = "../../../crates/storage" }
+dazzdrop-transport = { path = "../../../crates/transport" }
+dazzdrop-engine = { path = "../../../crates/engine" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

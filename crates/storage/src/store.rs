@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
 use async_trait::async_trait;
-use omnidrop_core::{
+use dazzdrop_core::{
     ChannelKind, CoreError, CoreResult, DeviceKind, ErrorCode, LocalIdentity, ProtocolKind,
     ReceiveSettings, TimestampMs, Transfer, TransferItem, TransferState, TrustLevel, TrustRecord,
     WebSession, WebSessionMode, WebSessionState,
@@ -71,16 +71,16 @@ impl WebSessionAuditRecord {
 }
 
 /// Enforces the hard security invariant that `TrustRecord` persistence is
-/// strictly scoped to native `omnidrop` identities (never third-party protocols
+/// strictly scoped to native `dazzdrop` identities (never third-party protocols
 /// and never ephemeral `web_guest` devices).
 pub fn validate_trust_record_scope(
     protocol: ProtocolKind,
     device_kind: DeviceKind,
 ) -> CoreResult<()> {
-    if protocol != ProtocolKind::Omnidrop {
+    if protocol != ProtocolKind::Dazzdrop {
         return Err(CoreError::new(
             ErrorCode::AdapterCapabilityUnsupported,
-            format!("trust records are strictly scoped to omnidrop (got '{protocol}')"),
+            format!("trust records are strictly scoped to dazzdrop (got '{protocol}')"),
         ));
     }
     if device_kind == DeviceKind::WebGuest {
@@ -137,13 +137,13 @@ pub trait StateStore: Send + Sync {
     /// Persists the singleton [`ReceiveSettings`] (including `protocol_configs`).
     async fn save_settings(&self, settings: &ReceiveSettings) -> CoreResult<()>;
 
-    /// Lists persisted `omnidrop` [`TrustRecord`] entries, optionally filtered by [`TrustLevel`].
+    /// Lists persisted `dazzdrop` [`TrustRecord`] entries, optionally filtered by [`TrustLevel`].
     async fn list_trust_records(&self, filter: Option<TrustLevel>) -> CoreResult<Vec<TrustRecord>>;
 
-    /// Looks up a persisted `omnidrop` [`TrustRecord`] by `device_id`.
+    /// Looks up a persisted `dazzdrop` [`TrustRecord`] by `device_id`.
     async fn get_trust_record(&self, device_id: &str) -> CoreResult<Option<TrustRecord>>;
 
-    /// Inserts or updates a [`TrustRecord`]. Rejects any non-`omnidrop` protocol,
+    /// Inserts or updates a [`TrustRecord`]. Rejects any non-`dazzdrop` protocol,
     /// `DeviceKind::WebGuest`, or invalid record.
     async fn upsert_trust_record(
         &self,
@@ -151,7 +151,7 @@ pub trait StateStore: Send + Sync {
         record: &TrustRecord,
     ) -> CoreResult<()>;
 
-    /// Removes a persisted `omnidrop` [`TrustRecord`], returning `true` if it existed.
+    /// Removes a persisted `dazzdrop` [`TrustRecord`], returning `true` if it existed.
     async fn remove_trust_record(&self, device_id: &str) -> CoreResult<bool>;
 
     /// Inserts or updates a [`Transfer`] record (never persisting volatile `verification_code`).

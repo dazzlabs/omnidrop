@@ -2,14 +2,14 @@ use std::fs;
 use std::sync::Once;
 use std::time::Duration;
 
-use omnidrop_core::{
+use dazzdrop_core::{
     AutoAcceptPolicy, ChannelKind, ClientKind, ConflictPolicy, ErrorCode, ProtocolKind,
     ReceiveSettings, RuntimeOwnerKind, Transfer, TransferDirection, TransferState, TrustLevel,
     WebSessionMode, WebSessionState,
 };
-use omnidrop_engine::{connect_hosted_ipc, HostedRuntime};
-use omnidrop_protocol::{ControlMethod, ControlRequest, EventKind};
-use omnidrop_storage::{
+use dazzdrop_engine::{connect_hosted_ipc, HostedRuntime};
+use dazzdrop_protocol::{ControlMethod, ControlRequest, EventKind};
+use dazzdrop_storage::{
     DataDirLayout, SqliteStateStore, StagingPaths, StateStore, WebSessionAuditRecord,
 };
 use serde_json::json;
@@ -18,7 +18,7 @@ use tempfile::tempdir;
 fn disable_mdns_for_isolated_tests() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
-        std::env::set_var("OMNIDROP_DISABLE_MDNS", "1");
+        std::env::set_var("DAZZDROP_DISABLE_MDNS", "1");
     });
 }
 
@@ -113,14 +113,14 @@ async fn persistence_across_restart_and_pin_isolation() {
         ErrorCode::InvalidArgument
     );
 
-    // settings.update rejects require_pin on omnidrop (supports_pin_verification == false)
+    // settings.update rejects require_pin on dazzdrop (supports_pin_verification == false)
     let unsupported_pin_resp = host1
         .dispatch_local(req(
             "set-pin-unsup",
             ControlMethod::SettingsUpdate,
             Some(json!({
                 "protocol_configs": [
-                    { "protocol": "omnidrop", "require_pin": true, "pin": "1234" }
+                    { "protocol": "dazzdrop", "require_pin": true, "pin": "1234" }
                 ]
             })),
         ))
@@ -167,12 +167,12 @@ async fn persistence_across_restart_and_pin_isolation() {
     assert_eq!(ls_cfg["require_pin"], true);
     assert_eq!(ls_cfg["pin_configured"], true);
 
-    // Disabling omnidrop is always rejected with INVALID_ARGUMENT
+    // Disabling dazzdrop is always rejected with INVALID_ARGUMENT
     let disable_od = host1
         .dispatch_local(req(
             "ad-od",
             ControlMethod::AdapterSetEnabled,
-            Some(json!({ "protocol": "omnidrop", "enabled": false })),
+            Some(json!({ "protocol": "dazzdrop", "enabled": false })),
         ))
         .await;
     assert!(!disable_od.ok);
@@ -285,7 +285,7 @@ async fn startup_crash_recovery_converges_transfers_and_gcs_orphan_staging() {
             transfer_id: "tr-crashed".into(),
             direction: TransferDirection::Incoming,
             state: TransferState::Transferring,
-            protocol: Some(ProtocolKind::Omnidrop),
+            protocol: Some(ProtocolKind::Dazzdrop),
             target_protocol: None,
             peer_device_id: Some("peer-1".into()),
             peer_display_name: Some("Peer".into()),
@@ -310,7 +310,7 @@ async fn startup_crash_recovery_converges_transfers_and_gcs_orphan_staging() {
             transfer_id: "tr-done".into(),
             direction: TransferDirection::Incoming,
             state: TransferState::Completed,
-            protocol: Some(ProtocolKind::Omnidrop),
+            protocol: Some(ProtocolKind::Dazzdrop),
             target_protocol: None,
             peer_device_id: Some("peer-1".into()),
             peer_display_name: Some("Peer".into()),
@@ -777,16 +777,16 @@ async fn disconnect_auto_cleanup_foreground_vs_detached_drafts() {
             ControlMethod::TransferUpdateDraft,
             Some(json!({
                 "transfer_id": bg_id,
-                "add_items": [{ "kind": "link", "inline_text": "https://omnidrop.dazzlabs.io" }],
+                "add_items": [{ "kind": "link", "inline_text": "https://dazzdrop.dazzlabs.io" }],
                 "remove_item_ids": [bg_item_id],
-                "target_protocol": "omnidrop"
+                "target_protocol": "dazzdrop"
             })),
         ))
         .await;
     assert!(upd.ok);
     let upd_val = upd.result.unwrap();
     assert_eq!(upd_val["item_count"], 1);
-    assert_eq!(upd_val["target_protocol"], "omnidrop");
+    assert_eq!(upd_val["target_protocol"], "dazzdrop");
 
     // Non-terminal transfer cannot be deleted from history.
     let del_active = host
@@ -907,7 +907,7 @@ async fn trust_invariants_and_step1_network_methods_dispatch_cleanly() {
         ErrorCode::ConnectionRefused
     );
 
-    // trust.* strictly enforces omnidrop-only and blocks pairing bypass
+    // trust.* strictly enforces dazzdrop-only and blocks pairing bypass
     let tp_trust = host
         .dispatch_local(req(
             "tr-1",
@@ -960,7 +960,7 @@ async fn trust_invariants_and_step1_network_methods_dispatch_cleanly() {
         .await;
     assert!(block_ok.ok);
     assert_eq!(
-        serde_json::from_value::<omnidrop_core::TrustRecord>(block_ok.result.unwrap())
+        serde_json::from_value::<dazzdrop_core::TrustRecord>(block_ok.result.unwrap())
             .unwrap()
             .trust_level,
         TrustLevel::Blocked
@@ -1001,7 +1001,7 @@ async fn trust_invariants_and_step1_network_methods_dispatch_cleanly() {
     assert!(inv_val["qr_payload"]
         .as_str()
         .unwrap()
-        .starts_with("omnidrop://pair?v=1&"));
+        .starts_with("dazzdrop://pair?v=1&"));
     assert!(inv_val["pairing_code"].as_str().unwrap().len() == 7);
 
     host.shutdown_drain().await.unwrap();
@@ -1014,12 +1014,12 @@ async fn legacy_tmp_receive_directory_auto_migrates_when_missing() {
     let layout = DataDirLayout::new(&data_dir).unwrap();
     layout.ensure_private_dir().unwrap();
 
-    // Seed `db.sqlite3` with the legacy hardcoded `/tmp/omnidrop-downloads` path.
-    let legacy_path = "/tmp/omnidrop-downloads";
+    // Seed `db.sqlite3` with the legacy hardcoded `/tmp/dazzdrop-downloads` path.
+    let legacy_path = "/tmp/dazzdrop-downloads";
     {
         let store = SqliteStateStore::open_in_data_dir(&layout).unwrap();
         let legacy_settings =
-            omnidrop_core::ReceiveSettings::with_defaults(legacy_path, 1_700_000_000_000);
+            dazzdrop_core::ReceiveSettings::with_defaults(legacy_path, 1_700_000_000_000);
         store.save_settings(&legacy_settings).await.unwrap();
     }
 
@@ -1027,10 +1027,10 @@ async fn legacy_tmp_receive_directory_auto_migrates_when_missing() {
     let host = HostedRuntime::start_with_options(
         layout.clone(),
         RuntimeOwnerKind::Daemon,
-        omnidrop_engine::HostedRuntimeOptions {
+        dazzdrop_engine::HostedRuntimeOptions {
             bind_ipc: false,
             default_receive_dir: Some(migrated_target.clone()),
-            device_kind: omnidrop_core::DeviceKind::Desktop,
+            device_kind: dazzdrop_core::DeviceKind::Desktop,
         },
     )
     .await
@@ -1065,15 +1065,15 @@ async fn legacy_tmp_receive_directory_auto_migrates_when_missing() {
     }
 
     // Verify fresh `HostedRuntime::start_with_options` with `default_receive_dir: None`
-    // resolves to user Downloads (`<HOME>/Downloads/OmniDrop` on Unix) instead of `/tmp/omnidrop-downloads`.
+    // resolves to user Downloads (`<HOME>/Downloads/DazzDrop` on Unix) instead of `/tmp/dazzdrop-downloads`.
     let fresh_layout = DataDirLayout::new(tmp.path().join("fresh-data")).unwrap();
     let fresh_host = HostedRuntime::start_with_options(
         fresh_layout,
         RuntimeOwnerKind::Daemon,
-        omnidrop_engine::HostedRuntimeOptions {
+        dazzdrop_engine::HostedRuntimeOptions {
             bind_ipc: false,
             default_receive_dir: None,
-            device_kind: omnidrop_core::DeviceKind::Desktop,
+            device_kind: dazzdrop_core::DeviceKind::Desktop,
         },
     )
     .await
@@ -1090,7 +1090,7 @@ async fn legacy_tmp_receive_directory_auto_migrates_when_missing() {
         if !trimmed.is_empty() && std::path::Path::new(trimmed).is_absolute() {
             let expected = std::path::PathBuf::from(trimmed)
                 .join("Downloads")
-                .join("OmniDrop");
+                .join("DazzDrop");
             assert_eq!(fresh_dir, expected.display().to_string());
         }
     }

@@ -4,7 +4,7 @@
 
 use std::io::ErrorKind;
 
-use omnidrop_core::{CoreError, CoreResult, ErrorCode};
+use dazzdrop_core::{CoreError, CoreResult, ErrorCode};
 use prost::Message;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -785,7 +785,7 @@ pub fn file_type_from_mime(mime: &str) -> FileMetadataType {
     }
 }
 
-/// Maps a [`SharingConnectionResponseStatus`] to a canonical OmniDrop [`ErrorCode`].
+/// Maps a [`SharingConnectionResponseStatus`] to a canonical DazzDrop [`ErrorCode`].
 /// Returns `Ok(())` for [`SharingConnectionResponseStatus::Accept`].
 pub fn map_sharing_response_status(status: SharingConnectionResponseStatus) -> CoreResult<()> {
     match status {
@@ -813,7 +813,7 @@ pub fn map_sharing_response_status(status: SharingConnectionResponseStatus) -> C
     }
 }
 
-/// Maps a canonical OmniDrop [`ErrorCode`] to a Quick Share [`SharingConnectionResponseStatus`].
+/// Maps a canonical DazzDrop [`ErrorCode`] to a Quick Share [`SharingConnectionResponseStatus`].
 pub fn map_error_code_to_sharing_status(code: ErrorCode) -> SharingConnectionResponseStatus {
     match code {
         ErrorCode::StorageInsufficientSpace => SharingConnectionResponseStatus::NotEnoughSpace,

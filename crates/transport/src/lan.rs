@@ -1,11 +1,11 @@
-//! OmniDrop Protocol v1 end-to-end encrypted direct LAN TCP transport
+//! DazzDrop Protocol v1 end-to-end encrypted direct LAN TCP transport
 //! (`specs/transport.md` §2, §3.4, §6; `specs/protocol.md` §4 & §6.1).
 //!
 //! Provides:
 //! - Mutual Ed25519 + X25519 + HKDF-SHA256 + ChaCha20-Poly1305 authenticated
 //!   streams ([`EncryptedPeerStream`], [`EncryptedPeerReader`], [`EncryptedPeerWriter`])
 //! - Client dialing and active endpoint probing ([`connect_lan_peer`], [`probe_lan_peer`])
-//! - Concurrent inbound TCP server ([`OmniDropLanServer`])
+//! - Concurrent inbound TCP server ([`DazzDropLanServer`])
 //! - Reusable chunked file and byte/text streaming helpers with incremental
 //!   SHA-256 verification, size checking, progress ticks, and mid-stream cancellation.
 
@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
-use omnidrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode};
-use omnidrop_protocol::{
+use dazzdrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode};
+use dazzdrop_protocol::{
     compute_handshake_transcript_hash, compute_key_fingerprint, decode_chunk_body,
     decode_encrypted_frame, decode_encrypted_frame_header, decode_json_payload,
     decode_plain_frame_header, decode_public_key_b64, derive_session_keys, encode_chunk_body,
@@ -39,12 +39,12 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, RwLock, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 
-/// Default handshake timeout applied by [`OmniDropLanServer`] for incoming connections.
+/// Default handshake timeout applied by [`DazzDropLanServer`] for incoming connections.
 pub const DEFAULT_LAN_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 const MAX_CONCURRENT_SERVER_HANDSHAKES: usize = 64;
 
-/// Local device metadata announced during an OmniDrop v1 LAN handshake.
+/// Local device metadata announced during an DazzDrop v1 LAN handshake.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalLanPeerInfo {
     pub device_id: String,
@@ -53,7 +53,7 @@ pub struct LocalLanPeerInfo {
 }
 
 /// Cryptographically authenticated remote peer identity established by the
-/// OmniDrop v1 Ed25519 + X25519 handshake.
+/// DazzDrop v1 Ed25519 + X25519 handshake.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerIdentityInfo {
     pub device_id: String,
@@ -91,7 +91,7 @@ impl fmt::Debug for EncryptedPeerStream {
 }
 
 impl EncryptedPeerStream {
-    /// Performs the OmniDrop v1 Initiator handshake over an established `TcpStream`.
+    /// Performs the DazzDrop v1 Initiator handshake over an established `TcpStream`.
     pub async fn handshake_initiator(
         mut stream: TcpStream,
         peer_addr: SocketAddr,
@@ -201,7 +201,7 @@ impl EncryptedPeerStream {
         })
     }
 
-    /// Performs the OmniDrop v1 Responder handshake over an accepted `TcpStream`.
+    /// Performs the DazzDrop v1 Responder handshake over an accepted `TcpStream`.
     pub async fn handshake_responder(
         mut stream: TcpStream,
         peer_addr: SocketAddr,
@@ -547,7 +547,7 @@ impl EncryptedPeerWriter {
     }
 }
 
-/// Dials `addr` over TCP and completes the mutually authenticated OmniDrop v1
+/// Dials `addr` over TCP and completes the mutually authenticated DazzDrop v1
 /// E2E handshake within `timeout`.
 pub async fn connect_lan_peer(
     addr: SocketAddr,
@@ -568,12 +568,12 @@ pub async fn connect_lan_peer(
     .map_err(|_| {
         CoreError::new(
             ErrorCode::TimeoutHandshake,
-            format!("timed out completing OmniDrop handshake with {addr}"),
+            format!("timed out completing DazzDrop handshake with {addr}"),
         )
     })?
 }
 
-/// Actively probes `addr` by completing a full authenticated OmniDrop v1
+/// Actively probes `addr` by completing a full authenticated DazzDrop v1
 /// handshake, returning the verified [`PeerIdentityInfo`], and cleanly closing
 /// the connection (`discovery.probe_endpoint`, `specs/transport.md` §3.4).
 pub async fn probe_lan_peer(
@@ -595,25 +595,25 @@ pub async fn probe_lan_peer(
     Ok(peer)
 }
 
-/// Concurrent OmniDrop v1 LAN TCP listener that authenticates incoming peers
+/// Concurrent DazzDrop v1 LAN TCP listener that authenticates incoming peers
 /// and delivers verified [`EncryptedPeerStream`] connections over a channel.
-pub struct OmniDropLanServer {
+pub struct DazzDropLanServer {
     local_addr: SocketAddr,
     local_info: Arc<RwLock<LocalLanPeerInfo>>,
     shutdown_tx: watch::Sender<bool>,
     accept_handle: AsyncMutex<Option<JoinHandle<()>>>,
 }
 
-impl fmt::Debug for OmniDropLanServer {
+impl fmt::Debug for DazzDropLanServer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OmniDropLanServer")
+        f.debug_struct("DazzDropLanServer")
             .field("local_addr", &self.local_addr)
             .field("shutting_down", &*self.shutdown_tx.borrow())
             .finish()
     }
 }
 
-impl OmniDropLanServer {
+impl DazzDropLanServer {
     /// Binds a TCP listener on `bind_addr` and spawns the concurrent accept &
     /// Responder handshake loop using [`DEFAULT_LAN_HANDSHAKE_TIMEOUT`].
     pub async fn bind(
@@ -645,7 +645,7 @@ impl OmniDropLanServer {
             };
             CoreError::new(
                 code,
-                format!("failed to bind OmniDrop LAN TCP listener on {bind_addr}: {err}"),
+                format!("failed to bind DazzDrop LAN TCP listener on {bind_addr}: {err}"),
             )
         })?;
 
@@ -694,7 +694,7 @@ impl OmniDropLanServer {
     }
 }
 
-impl Drop for OmniDropLanServer {
+impl Drop for DazzDropLanServer {
     fn drop(&mut self) {
         let _ = self.shutdown_tx.send(true);
         if let Ok(mut guard) = self.accept_handle.try_lock() {
@@ -1571,9 +1571,9 @@ fn map_connect_io_error(err: std::io::Error) -> CoreError {
     CoreError::new(code, format!("LAN TCP connect failed: {err}"))
 }
 
-/// Default OmniDrop LAN TCP port used when expanding `#<last-octet>` shorthand
+/// Default DazzDrop LAN TCP port used when expanding `#<last-octet>` shorthand
 /// without an explicit `:port`.
-pub const DEFAULT_OMNIDROP_LAN_PORT: u16 = 49200;
+pub const DEFAULT_DAZZDROP_LAN_PORT: u16 = 49200;
 
 /// Expands a `#<last-octet>` (or `#<last-octet>:<port>`) IPv4 shorthand using
 /// the first active non-loopback local IPv4 interface address (`specs/transport.md`, Issue #5).

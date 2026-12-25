@@ -5,17 +5,17 @@ use std::collections::HashSet;
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use omnidrop_core::{
+use dazzdrop_core::{
     sanitize_relative_path, validate_adapter_config_update, AutoAcceptPolicy, ChannelCapabilities,
     ChannelKind, ClientKind, ConflictPolicy, CoreError, CoreResult, DeviceKind, ErrorCode,
     ItemKind, ProtocolAdapterCapabilities, ProtocolKind, RuntimeOwnerKind, TimestampMs, Transfer,
     TransferDirection, TransferItem, TransferState, TrustLevel, TrustRecord, WebSessionMode,
 };
-use omnidrop_protocol::{
+use dazzdrop_protocol::{
     compute_key_fingerprint, decode_public_key_b64, ControlMethod, ControlRequest, ControlResponse,
     EventKind,
 };
-use omnidrop_storage::{CredentialStore, StagingPaths, StateStore};
+use dazzdrop_storage::{CredentialStore, StagingPaths, StateStore};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
@@ -374,7 +374,7 @@ impl EngineCore {
                     .find(|cfg| cfg.protocol == update.protocol)
                     .cloned()
                     .unwrap_or_else(|| {
-                        omnidrop_core::ProtocolAdapterConfig::default_for(update.protocol)
+                        dazzdrop_core::ProtocolAdapterConfig::default_for(update.protocol)
                     });
 
                 let current_adapter_state = state.adapters.get(update.protocol).state();
@@ -886,14 +886,14 @@ impl EngineCore {
             ));
         }
         if let Some(protocol) = params.protocol {
-            if protocol != ProtocolKind::Omnidrop {
+            if protocol != ProtocolKind::Dazzdrop {
                 return Err(CoreError::new(
                     ErrorCode::AdapterCapabilityUnsupported,
-                    format!("trust.set_level is strictly scoped to omnidrop (got '{protocol}')"),
+                    format!("trust.set_level is strictly scoped to dazzdrop (got '{protocol}')"),
                 ));
             }
         }
-        ensure_omnidrop_device_id(device_id)?;
+        ensure_dazzdrop_device_id(device_id)?;
 
         if params.device_kind == Some(DeviceKind::WebGuest) {
             return Err(CoreError::new(
@@ -994,10 +994,10 @@ impl EngineCore {
         };
 
         self.store
-            .upsert_trust_record(ProtocolKind::Omnidrop, &updated)
+            .upsert_trust_record(ProtocolKind::Dazzdrop, &updated)
             .await?;
 
-        // Blocking an omnidrop peer immediately aborts active omnidrop transfers
+        // Blocking an dazzdrop peer immediately aborts active dazzdrop transfers
         // (`specs/protocol.md` §2.4).
         if updated.trust_level == TrustLevel::Blocked {
             self.abort_transfers_for_blocked_peer(&mut state, device_id, now)
@@ -1023,7 +1023,7 @@ impl EngineCore {
                 "device_id must not be empty",
             ));
         }
-        ensure_omnidrop_device_id(device_id)?;
+        ensure_dazzdrop_device_id(device_id)?;
 
         let state = self.state.lock().await;
         ensure_not_shutting_down(&state)?;
@@ -1551,9 +1551,9 @@ impl EngineCore {
             .with_details(json!({ "missing_item_ids": missing_item_ids })));
         }
 
-        // Check for a live short-TTL resume token for the same peer and channel (`omnidrop` only).
+        // Check for a live short-TTL resume token for the same peer and channel (`dazzdrop` only).
         let effective_protocol = params.protocol.or(orig.protocol).or(orig.target_protocol);
-        let resume_token = if effective_protocol == Some(ProtocolKind::Omnidrop) {
+        let resume_token = if effective_protocol == Some(ProtocolKind::Dazzdrop) {
             let now = current_timestamp_ms();
             let mut state = self.state.lock().await;
             state
@@ -2022,7 +2022,7 @@ impl EngineCore {
         let session = web_flow::close_or_expire_web_session(
             self,
             sid,
-            omnidrop_core::WebSessionState::Closed,
+            dazzdrop_core::WebSessionState::Closed,
             ErrorCode::TransferCancelledLocal,
             "closed by host web_session.close",
         )
@@ -2081,11 +2081,11 @@ impl EngineCore {
         let identity_json = public_identity_json(&state.identity);
         let settings_json = to_json_value(&state.settings)?;
         let adapters_json = to_json_value(&state.adapters.list_states())?;
-        let mut live_devices: Vec<&omnidrop_core::Device> = state.devices.values().collect();
+        let mut live_devices: Vec<&dazzdrop_core::Device> = state.devices.values().collect();
         live_devices.sort_by(|a, b| a.device_id.cmp(&b.device_id));
         let devices_json = to_json_value(&live_devices)?;
         let active_transfers_json = to_json_value(&active_transfers)?;
-        let mut active_web_sessions: Vec<&omnidrop_core::WebSession> = state
+        let mut active_web_sessions: Vec<&dazzdrop_core::WebSession> = state
             .web_sessions
             .values()
             .filter(|s| !s.session.state.is_terminal())
@@ -2299,7 +2299,7 @@ impl EngineCore {
         Ok(())
     }
 
-    /// Aborts active `omnidrop` transfers for a newly blocked `device_id`
+    /// Aborts active `dazzdrop` transfers for a newly blocked `device_id`
     /// (`waiting_acceptance -> rejected`, `offering | transferring | verifying -> failed`
     /// with `TRUST_PEER_BLOCKED`, `specs/protocol.md` §2.4).
     async fn abort_transfers_for_blocked_peer(
@@ -2312,7 +2312,7 @@ impl EngineCore {
         let default_receive_dir = state.settings.receive_directory.clone();
 
         for mut transfer in transfers {
-            if transfer.protocol != Some(ProtocolKind::Omnidrop)
+            if transfer.protocol != Some(ProtocolKind::Dazzdrop)
                 || transfer.peer_device_id.as_deref() != Some(device_id)
             {
                 continue;
@@ -2393,7 +2393,7 @@ struct DraftItemInput {
     #[serde(default)]
     is_clipboard_snapshot: bool,
     #[serde(default)]
-    thumbnail: Option<omnidrop_core::ItemThumbnail>,
+    thumbnail: Option<dazzdrop_core::ItemThumbnail>,
 }
 
 fn build_draft_items(
@@ -2548,7 +2548,7 @@ fn ensure_not_shutting_down(state: &EngineMutableState) -> CoreResult<()> {
     Ok(())
 }
 
-fn ensure_omnidrop_device_id(device_id: &str) -> CoreResult<()> {
+fn ensure_dazzdrop_device_id(device_id: &str) -> CoreResult<()> {
     if device_id.starts_with("localsend:")
         || device_id.starts_with("quick_share:")
         || device_id.starts_with("airdrop:")
@@ -2556,7 +2556,7 @@ fn ensure_omnidrop_device_id(device_id: &str) -> CoreResult<()> {
         return Err(CoreError::new(
             ErrorCode::AdapterCapabilityUnsupported,
             format!(
-                "trust and pairing operations are strictly scoped to omnidrop (got '{device_id}')"
+                "trust and pairing operations are strictly scoped to dazzdrop (got '{device_id}')"
             ),
         ));
     }

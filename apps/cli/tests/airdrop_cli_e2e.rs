@@ -1,10 +1,10 @@
 //! Real two-daemon multi-process AirDrop HTTPS LAN interoperability CLI end-to-end tests:
-//! - `omnidrop device probe <bob_airdrop_url> -p airdrop --json` (and bare `host:port`)
+//! - `dazzdrop device probe <bob_airdrop_url> -p airdrop --json` (and bare `host:port`)
 //! - Multi-chunk file + nested directory (including empty subdir) + UTF-8 text + URL link
-//!   via `omnidrop send -d <bob_airdrop_url> -p airdrop` + `omnidrop receive -o <recv_dir> -y`,
-//!   verifying byte-for-byte integrity and clean `.omnidrop-staging`
-//! - Auto-probe bare `host:port` via `omnidrop send -d <bob_airdrop_addr> -p airdrop`
-//! - `omnidrop config set airdrop.enabled false` disabling AirDrop cleanly and persisting
+//!   via `dazzdrop send -d <bob_airdrop_url> -p airdrop` + `dazzdrop receive -o <recv_dir> -y`,
+//!   verifying byte-for-byte integrity and clean `.dazzdrop-staging`
+//! - Auto-probe bare `host:port` via `dazzdrop send -d <bob_airdrop_addr> -p airdrop`
+//! - `dazzdrop config set airdrop.enabled false` disabling AirDrop cleanly and persisting
 //!   across daemon restart, followed by clean `daemon stop` on both daemons.
 
 #![cfg(any(target_os = "macos", target_os = "ios"))]
@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tempfile::tempdir;
 
-const BIN: &str = env!("CARGO_BIN_EXE_omnidrop");
+const BIN: &str = env!("CARGO_BIN_EXE_dazzdrop");
 
 struct ChildGuard {
     child: Option<Child>,
@@ -89,19 +89,19 @@ impl Drop for ChildGuard {
 
 fn base_cmd(data_dir: &Path, airdrop_bind: &str) -> Command {
     let mut cmd = Command::new(BIN);
-    cmd.env("OMNIDROP_DATA_DIR", data_dir)
-        .env("OMNIDROP_DISABLE_MDNS", "1")
-        .env("OMNIDROP_LAN_BIND", "127.0.0.1:0")
-        .env("OMNIDROP_LOCALSEND_BIND", "127.0.0.1:0")
-        .env("OMNIDROP_QUICKSHARE_BIND", "127.0.0.1:0")
-        .env("OMNIDROP_AIRDROP_BIND", airdrop_bind)
-        .env("OMNIDROP_WEB_BIND", "127.0.0.1:0")
-        .env_remove("OMNIDROP_AIRDROP_PROTOCOL")
-        .env_remove("OMNIDROP_IPC")
-        .env_remove("OMNIDROP_DEVICE")
-        .env_remove("OMNIDROP_PROTOCOL")
-        .env_remove("OMNIDROP_RECEIVE_DIR")
-        .env_remove("OMNIDROP_PROMPT_DISABLED");
+    cmd.env("DAZZDROP_DATA_DIR", data_dir)
+        .env("DAZZDROP_DISABLE_MDNS", "1")
+        .env("DAZZDROP_LAN_BIND", "127.0.0.1:0")
+        .env("DAZZDROP_LOCALSEND_BIND", "127.0.0.1:0")
+        .env("DAZZDROP_QUICKSHARE_BIND", "127.0.0.1:0")
+        .env("DAZZDROP_AIRDROP_BIND", airdrop_bind)
+        .env("DAZZDROP_WEB_BIND", "127.0.0.1:0")
+        .env_remove("DAZZDROP_AIRDROP_PROTOCOL")
+        .env_remove("DAZZDROP_IPC")
+        .env_remove("DAZZDROP_DEVICE")
+        .env_remove("DAZZDROP_PROTOCOL")
+        .env_remove("DAZZDROP_RECEIVE_DIR")
+        .env_remove("DAZZDROP_PROMPT_DISABLED");
     cmd
 }
 
@@ -109,7 +109,7 @@ fn run_cli(data_dir: &Path, args: &[&str]) -> Output {
     base_cmd(data_dir, "127.0.0.1:0")
         .args(args)
         .output()
-        .expect("failed to run omnidrop")
+        .expect("failed to run dazzdrop")
 }
 
 fn spawn_daemon(data_dir: &Path, airdrop_bind: &str) -> ChildGuard {
@@ -118,7 +118,7 @@ fn spawn_daemon(data_dir: &Path, airdrop_bind: &str) -> ChildGuard {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("failed to spawn omnidrop daemon start");
+        .expect("failed to spawn dazzdrop daemon start");
     ChildGuard::new(child)
 }
 
@@ -161,12 +161,12 @@ fn reserve_ephemeral_loopback_port() -> u16 {
 }
 
 fn assert_staging_clean(receive_dir: &Path) {
-    let staging = receive_dir.join(".omnidrop-staging");
+    let staging = receive_dir.join(".dazzdrop-staging");
     if staging.exists() {
         assert_eq!(
             fs::read_dir(&staging).unwrap().count(),
             0,
-            "expected clean .omnidrop-staging directory"
+            "expected clean .dazzdrop-staging directory"
         );
     }
 }
@@ -203,7 +203,7 @@ fn two_daemon_airdrop_probe_transfer_and_disable_cli_e2e() {
     .unwrap();
 
     let utf8_text = "AirDrop CLI E2E UTF-8 text ✨ 你好世界";
-    let url_link = "https://omnidrop.dazzlabs.io/docs/airdrop?mode=https";
+    let url_link = "https://dazzdrop.dazzlabs.io/docs/airdrop?mode=https";
 
     let bob_airdrop_port = reserve_ephemeral_loopback_port();
     let bob_airdrop_addr = format!("127.0.0.1:{bob_airdrop_port}");
@@ -232,7 +232,7 @@ fn two_daemon_airdrop_probe_transfer_and_disable_cli_e2e() {
         Some(0)
     );
 
-    // 1. `omnidrop device probe <bob_airdrop_url> -p airdrop --json` discovers Bob with `airdrop` endpoint!
+    // 1. `dazzdrop device probe <bob_airdrop_url> -p airdrop --json` discovers Bob with `airdrop` endpoint!
     let probed = parse_json(
         &run_cli(
             &alice_dir,
@@ -293,8 +293,8 @@ fn two_daemon_airdrop_probe_transfer_and_disable_cli_e2e() {
     assert_eq!(probed_bare["device_id"], probed["device_id"]);
 
     // 2. Send multi-chunk file + nested directory + UTF-8 text + URL link via
-    //    `omnidrop send -d <bob_airdrop_url> -p airdrop` while Bob runs
-    //    `omnidrop receive -o <recv_dir> -y`.
+    //    `dazzdrop send -d <bob_airdrop_url> -p airdrop` while Bob runs
+    //    `dazzdrop receive -o <recv_dir> -y`.
     let recv_child = base_cmd(&bob_dir, &bob_airdrop_addr)
         .args([
             "receive",
@@ -380,7 +380,7 @@ fn two_daemon_airdrop_probe_transfer_and_disable_cli_e2e() {
 
     assert_staging_clean(&bob_recv);
 
-    // Also verify bare `host:port` auto-probe in `omnidrop send -d <host:port> -p airdrop`.
+    // Also verify bare `host:port` auto-probe in `dazzdrop send -d <host:port> -p airdrop`.
     let recv_bare_child = base_cmd(&bob_dir, &bob_airdrop_addr)
         .args([
             "receive",
@@ -423,7 +423,7 @@ fn two_daemon_airdrop_probe_transfer_and_disable_cli_e2e() {
     assert_eq!(recv_bare_json["protocol"], "airdrop");
     assert_staging_clean(&bob_recv);
 
-    // 3. `omnidrop config set airdrop.enabled false` persists and disables AirDrop cleanly.
+    // 3. `dazzdrop config set airdrop.enabled false` persists and disables AirDrop cleanly.
     let disable_out = run_cli(&bob_dir, &["config", "set", "airdrop.enabled", "false"]);
     assert_eq!(
         disable_out.status.code(),

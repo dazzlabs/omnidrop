@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use omnidrop_core::{
+use dazzdrop_core::{
     sanitize_relative_path, CoreError, CoreResult, DeviceKind, ErrorCode, ItemKind,
 };
 use rand::rngs::OsRng;
@@ -206,7 +206,7 @@ impl Drop for QuickShareServer {
 }
 
 /// Encodes local responder metadata into `ConnectionResponseFrame.handshake_data`
-/// so OmniDrop probes recover exact `(endpoint_id, display_name, device_kind)`.
+/// so DazzDrop probes recover exact `(endpoint_id, display_name, device_kind)`.
 pub(crate) fn encode_responder_handshake_data(local: &QuickShareLocalInfo) -> Vec<u8> {
     let id_bytes = local.endpoint_id.as_bytes();
     let id_len = id_bytes.len().min(u8::MAX as usize);

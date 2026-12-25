@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Once;
 use std::time::Duration;
 
-use omnidrop_core::{ClientKind, DeviceKind, ErrorCode, RuntimeOwnerKind, TransferState};
-use omnidrop_engine::{HostedRuntime, HostedRuntimeOptions};
-use omnidrop_protocol::{ControlMethod, ControlRequest, EventEnvelope, EventKind};
-use omnidrop_storage::{DataDirLayout, SqliteStateStore, StateStore, STAGING_DIR_NAME};
+use dazzdrop_core::{ClientKind, DeviceKind, ErrorCode, RuntimeOwnerKind, TransferState};
+use dazzdrop_engine::{HostedRuntime, HostedRuntimeOptions};
+use dazzdrop_protocol::{ControlMethod, ControlRequest, EventEnvelope, EventKind};
+use dazzdrop_storage::{DataDirLayout, SqliteStateStore, StateStore, STAGING_DIR_NAME};
 use serde_json::{json, Value};
 use tempfile::tempdir;
 use tokio::sync::mpsc;
@@ -15,8 +15,8 @@ use tokio::sync::mpsc;
 fn configure_isolated_quick_share_env() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
-        std::env::set_var("OMNIDROP_DISABLE_MDNS", "1");
-        std::env::set_var("OMNIDROP_QUICKSHARE_BIND", "127.0.0.1:0");
+        std::env::set_var("DAZZDROP_DISABLE_MDNS", "1");
+        std::env::set_var("DAZZDROP_QUICKSHARE_BIND", "127.0.0.1:0");
     });
 }
 
@@ -100,11 +100,11 @@ fn assert_staging_clean(receive_dir: &Path) {
     let staging = receive_dir.join(STAGING_DIR_NAME);
     if staging.exists() {
         let entries: Vec<_> = fs::read_dir(&staging)
-            .expect("read .omnidrop-staging")
+            .expect("read .dazzdrop-staging")
             .collect();
         assert!(
             entries.is_empty(),
-            "expected clean empty .omnidrop-staging, found {} entries",
+            "expected clean empty .dazzdrop-staging, found {} entries",
             entries.len()
         );
     }
@@ -247,7 +247,7 @@ async fn quick_share_e2e_multifile_text_url_pin_confirmation_and_auto_created_di
     fs::write(&file_empty_path, b"").unwrap();
 
     let inline_text = "Clipboard snapshot: Quick Share 互通测试 ✨";
-    let inline_url = "https://omnidrop.dazzlabs.io/docs/quick-share?mode=lan";
+    let inline_url = "https://dazzdrop.dazzlabs.io/docs/quick-share?mode=lan";
 
     let send_resp = sender
         .dispatch_local(req(
@@ -261,7 +261,7 @@ async fn quick_share_e2e_multifile_text_url_pin_confirmation_and_auto_created_di
                     { "kind": "file", "source_path": file_b_path.to_str().unwrap(), "mime_type": "text/plain" },
                     { "kind": "file", "source_path": file_empty_path.to_str().unwrap() },
                     { "kind": "text", "name": "QuickNote", "inline_text": inline_text },
-                    { "kind": "link", "name": "OmniDropDocs", "inline_text": inline_url }
+                    { "kind": "link", "name": "DazzDropDocs", "inline_text": inline_url }
                 ]
             })),
         ))
@@ -479,7 +479,7 @@ async fn quick_share_e2e_multifile_text_url_pin_confirmation_and_auto_created_di
         .iter()
         .any(|it| { it["kind"] == "link" && it["inline_text"].as_str() == Some(inline_url) }));
 
-    // `.omnidrop-staging` MUST be completely empty!
+    // `.dazzdrop-staging` MUST be completely empty!
     assert_staging_clean(&r_recv);
 
     sender.shutdown_drain().await.unwrap();

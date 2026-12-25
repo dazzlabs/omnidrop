@@ -3,11 +3,11 @@ use std::net::SocketAddr;
 use std::sync::Once;
 use std::time::Duration;
 
-use omnidrop_core::{ClientKind, ErrorCode, RuntimeOwnerKind};
-use omnidrop_engine::{connect_hosted_ipc, HostedRuntime};
-use omnidrop_protocol::{ControlMethod, ControlRequest, EventEnvelope, EventKind};
-use omnidrop_storage::DataDirLayout;
-use omnidrop_transport::{
+use dazzdrop_core::{ClientKind, ErrorCode, RuntimeOwnerKind};
+use dazzdrop_engine::{connect_hosted_ipc, HostedRuntime};
+use dazzdrop_protocol::{ControlMethod, ControlRequest, EventEnvelope, EventKind};
+use dazzdrop_storage::DataDirLayout;
+use dazzdrop_transport::{
     compute_web_guest_proof, expand_last_octet_host, LocalIpcTransportClient,
 };
 use serde_json::{json, Value};
@@ -18,9 +18,9 @@ use tokio::net::TcpStream;
 fn init_env() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
-        std::env::set_var("OMNIDROP_DISABLE_MDNS", "1");
-        std::env::set_var("OMNIDROP_LAN_BIND", "127.0.0.1:0");
-        std::env::set_var("OMNIDROP_WEB_BIND", "127.0.0.1:0");
+        std::env::set_var("DAZZDROP_DISABLE_MDNS", "1");
+        std::env::set_var("DAZZDROP_LAN_BIND", "127.0.0.1:0");
+        std::env::set_var("DAZZDROP_WEB_BIND", "127.0.0.1:0");
     });
 }
 

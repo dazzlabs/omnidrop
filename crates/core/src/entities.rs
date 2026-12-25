@@ -14,7 +14,7 @@ use crate::error::ErrorCode;
 pub type TimestampMs = u64;
 
 /// Canonical default zero-knowledge live relay endpoint.
-pub const DEFAULT_RELAY_ENDPOINT: &str = "omnidrop.dazzlabs.io";
+pub const DEFAULT_RELAY_ENDPOINT: &str = "dazzdrop.dazzlabs.io";
 
 /// Default timeout in seconds for waiting on a transfer offer decision.
 pub const DEFAULT_OFFER_TIMEOUT_SECONDS: u32 = 60;
@@ -25,10 +25,10 @@ pub const DEFAULT_KEEP_HISTORY_LIMIT: u32 = 200;
 /// Maximum number of recently reachable LAN `ip:port` endpoints retained per `TrustRecord`.
 pub const MAX_TRUST_LAST_LAN_ENDPOINTS: usize = 3;
 
-/// Hard per-item byte limit (16 KiB) for optional incoming offer thumbnails (`omnidrop` only).
+/// Hard per-item byte limit (16 KiB) for optional incoming offer thumbnails (`dazzdrop` only).
 pub const MAX_ITEM_THUMBNAIL_BYTES: usize = 16 * 1024;
 
-/// Hard per-batch total byte limit (128 KiB) for optional incoming offer thumbnails (`omnidrop` only).
+/// Hard per-batch total byte limit (128 KiB) for optional incoming offer thumbnails (`dazzdrop` only).
 pub const MAX_BATCH_THUMBNAIL_BYTES: usize = 128 * 1024;
 
 /// Volatile metadata describing the active single-instance local runtime.
@@ -77,7 +77,7 @@ impl ProtocolAdapterCapabilities {
     /// Returns the canonical capability matrix row for `protocol` (`specs/adapters.md` §3).
     pub const fn for_protocol(protocol: ProtocolKind) -> Self {
         match protocol {
-            ProtocolKind::Omnidrop => Self {
+            ProtocolKind::Dazzdrop => Self {
                 supports_files: true,
                 supports_directories: true,
                 supports_text: true,
@@ -209,7 +209,7 @@ pub struct Device {
     pub last_seen_at: TimestampMs,
 }
 
-/// Persistent public-key pinning and trust record, strictly scoped to `omnidrop`.
+/// Persistent public-key pinning and trust record, strictly scoped to `dazzdrop`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustRecord {
     pub device_id: String,
@@ -301,7 +301,7 @@ impl ReceiveSettings {
     ///
     /// Strictly requires ALL 6 conditions:
     /// 1. `auto_copy_trusted_clipboard_snapshot == true`
-    /// 2. `protocol == ProtocolKind::Omnidrop`
+    /// 2. `protocol == ProtocolKind::Dazzdrop`
     /// 3. `trust_level == TrustLevel::Trusted`
     /// 4. `key_mismatch == false`
     /// 5. `auto_accepted == true`
@@ -315,7 +315,7 @@ impl ReceiveSettings {
         item: &TransferItem,
     ) -> bool {
         self.auto_copy_trusted_clipboard_snapshot
-            && protocol == ProtocolKind::Omnidrop
+            && protocol == ProtocolKind::Dazzdrop
             && trust_level == TrustLevel::Trusted
             && !key_mismatch
             && auto_accepted
@@ -364,7 +364,7 @@ pub struct Transfer {
     pub finished_at: Option<TimestampMs>,
 }
 
-/// Optional size-bounded thumbnail preview for an incoming `omnidrop` media item.
+/// Optional size-bounded thumbnail preview for an incoming `dazzdrop` media item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemThumbnail {
     pub mime_type: String,
@@ -461,12 +461,12 @@ pub struct TransferItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conflict_resolution: Option<ConflictResolution>,
     pub is_clipboard_snapshot: bool,
-    /// Volatile optional preview thumbnail (`omnidrop` only, never persisted to SQLite).
+    /// Volatile optional preview thumbnail (`dazzdrop` only, never persisted to SQLite).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumbnail: Option<ItemThumbnail>,
 }
 
-/// Ephemeral clientless browser session, strictly scoped to `omnidrop`.
+/// Ephemeral clientless browser session, strictly scoped to `dazzdrop`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebSession {
     pub session_id: String,

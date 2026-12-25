@@ -3,23 +3,23 @@
 
 use std::collections::HashMap;
 
-use omnidrop_core::{
+use dazzdrop_core::{
     select_preferred_protocol, sort_supported_protocols, validate_adapter_config_update,
     AdapterStatus, ChannelKind, CoreResult, Device, DeviceEndpoint, DeviceKind, ProtocolAdapter,
     ProtocolAdapterState, ProtocolKind, TrustLevel,
 };
-use omnidrop_protocol::EventKind;
+use dazzdrop_protocol::EventKind;
 use serde::{Deserialize, Serialize};
 
 use crate::airdrop::AirDropAdapter;
+use crate::dazzdrop::DazzdropAdapter;
 use crate::localsend::LocalSendAdapter;
-use crate::omnidrop::OmnidropAdapter;
 use crate::quick_share::QuickShareAdapter;
 
 /// Registry managing all four canonical protocol adapters on the local host.
 #[derive(Debug, Clone)]
 pub struct AdapterRegistry {
-    omnidrop: OmnidropAdapter,
+    dazzdrop: DazzdropAdapter,
     quick_share: QuickShareAdapter,
     airdrop: AirDropAdapter,
     localsend: LocalSendAdapter,
@@ -29,7 +29,7 @@ impl AdapterRegistry {
     /// Creates a registry populated with default host-adaptive adapter states.
     pub fn new() -> Self {
         Self {
-            omnidrop: OmnidropAdapter::new(),
+            dazzdrop: DazzdropAdapter::new(),
             quick_share: QuickShareAdapter::default(),
             airdrop: AirDropAdapter::default(),
             localsend: LocalSendAdapter::default(),
@@ -38,13 +38,13 @@ impl AdapterRegistry {
 
     /// Creates a registry from explicitly configured adapter instances.
     pub fn with_adapters(
-        omnidrop: OmnidropAdapter,
+        dazzdrop: DazzdropAdapter,
         quick_share: QuickShareAdapter,
         airdrop: AirDropAdapter,
         localsend: LocalSendAdapter,
     ) -> Self {
         Self {
-            omnidrop,
+            dazzdrop,
             quick_share,
             airdrop,
             localsend,
@@ -62,7 +62,7 @@ impl AdapterRegistry {
     /// Returns a trait-object reference to the registered adapter for `protocol`.
     pub fn get(&self, protocol: ProtocolKind) -> &dyn ProtocolAdapter {
         match protocol {
-            ProtocolKind::Omnidrop => &self.omnidrop,
+            ProtocolKind::Dazzdrop => &self.dazzdrop,
             ProtocolKind::QuickShare => &self.quick_share,
             ProtocolKind::Airdrop => &self.airdrop,
             ProtocolKind::Localsend => &self.localsend,
@@ -70,7 +70,7 @@ impl AdapterRegistry {
     }
 
     /// Toggles user-configured `enabled` state for `protocol`, enforcing:
-    /// - `ProtocolKind::Omnidrop` cannot be disabled (`INVALID_ARGUMENT`).
+    /// - `ProtocolKind::Dazzdrop` cannot be disabled (`INVALID_ARGUMENT`).
     /// - `AdapterStatus::Unsupported` adapters cannot be enabled (`ADAPTER_UNSUPPORTED_ON_HOST`).
     pub fn set_enabled(
         &mut self,
@@ -81,7 +81,7 @@ impl AdapterRegistry {
         validate_adapter_config_update(protocol, enabled, false, false, false, host_status)?;
 
         match protocol {
-            ProtocolKind::Omnidrop => {
+            ProtocolKind::Dazzdrop => {
                 // `validate_adapter_config_update` already rejected `enabled == false`.
             }
             ProtocolKind::QuickShare => self.quick_share.set_enabled(enabled),
@@ -100,7 +100,7 @@ impl AdapterRegistry {
 
     fn host_status(&self, protocol: ProtocolKind) -> AdapterStatus {
         match protocol {
-            ProtocolKind::Omnidrop => self.omnidrop.state().status,
+            ProtocolKind::Dazzdrop => self.dazzdrop.state().status,
             ProtocolKind::QuickShare => self.quick_share.host_status(),
             ProtocolKind::Airdrop => self.airdrop.host_status(),
             ProtocolKind::Localsend => self.localsend.host_status(),
@@ -120,8 +120,8 @@ impl Default for AdapterRegistry {
 /// Anti-spoofing invariant: `display_name` is NEVER a valid correlation signal.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CorrelationSignal {
-    /// Explicit cross-protocol mapping from a signed OmniDrop handshake/record.
-    SignedOmnidropMapping(String),
+    /// Explicit cross-protocol mapping from a signed DazzDrop handshake/record.
+    SignedDazzdropMapping(String),
     /// Direct unicast IP address verified on the same local L2 link.
     LocalUnicastIp(String),
     /// Shared physical radio/proximity hardware identifier.
@@ -137,13 +137,13 @@ pub struct DiscoveredEndpoint {
     /// Deterministic correlation signal; when `None`, this endpoint MUST NOT be
     /// merged with any other protocol's endpoint.
     pub correlation: Option<CorrelationSignal>,
-    /// OmniDrop long-term public key (strictly ignored for non-`omnidrop` endpoints).
+    /// DazzDrop long-term public key (strictly ignored for non-`dazzdrop` endpoints).
     pub public_key: Option<String>,
-    /// OmniDrop key fingerprint (strictly ignored for non-`omnidrop` endpoints).
+    /// DazzDrop key fingerprint (strictly ignored for non-`dazzdrop` endpoints).
     pub key_fingerprint: Option<String>,
-    /// OmniDrop trust level (strictly forced to `Untrusted` for non-`omnidrop` endpoints).
+    /// DazzDrop trust level (strictly forced to `Untrusted` for non-`dazzdrop` endpoints).
     pub trust_level: TrustLevel,
-    /// OmniDrop key mismatch flag (strictly forced to `false` for non-`omnidrop` endpoints).
+    /// DazzDrop key mismatch flag (strictly forced to `false` for non-`dazzdrop` endpoints).
     pub key_mismatch: bool,
 }
 
@@ -161,7 +161,7 @@ enum DedupKey {
 /// - Merges only when endpoints share an explicit [`CorrelationSignal`] or identical
 ///   `(protocol, protocol_peer_id)`.
 /// - Populates `public_key`, `key_fingerprint`, `key_mismatch`, and `trust_level`
-///   ONLY when an active `ProtocolKind::Omnidrop` endpoint is present; otherwise
+///   ONLY when an active `ProtocolKind::Dazzdrop` endpoint is present; otherwise
 ///   resets them cleanly (`None`, `None`, `false`, `TrustLevel::Untrusted`).
 pub fn deduplicate_devices(
     observations: &[DiscoveredEndpoint],
@@ -197,10 +197,10 @@ pub fn deduplicate_devices(
 ///
 /// Returns `None` if no active endpoints remain (caller should emit `device.lost`).
 ///
-/// Endpoint Drop Hygiene: if the dropped endpoint was the last `omnidrop` endpoint,
+/// Endpoint Drop Hygiene: if the dropped endpoint was the last `dazzdrop` endpoint,
 /// immediately clears `public_key`, `key_fingerprint`, sets `key_mismatch = false`
 /// and `trust_level = TrustLevel::Untrusted`, and updates `device_id` to a
-/// third-party identifier so `omnidrop` trust state NEVER leaks onto pure
+/// third-party identifier so `dazzdrop` trust state NEVER leaks onto pure
 /// third-party device cards.
 pub fn prune_endpoint(
     device: &Device,
@@ -229,12 +229,12 @@ pub fn prune_endpoint(
         .max()
         .unwrap_or(device.last_seen_at);
 
-    let omnidrop_ep = remaining
+    let dazzdrop_ep = remaining
         .iter()
-        .find(|ep| ep.protocol == ProtocolKind::Omnidrop);
+        .find(|ep| ep.protocol == ProtocolKind::Dazzdrop);
 
     let (device_id, public_key, key_fingerprint, trust_level, key_mismatch) =
-        if let Some(od) = omnidrop_ep {
+        if let Some(od) = dazzdrop_ep {
             (
                 od.protocol_peer_id.clone(),
                 device.public_key.clone(),
@@ -311,14 +311,14 @@ fn build_aggregated_device(
         .max()
         .unwrap_or(0);
 
-    // Prefer the OmniDrop observation for canonical identity & trust metadata.
-    let omnidrop_obs = group
+    // Prefer the DazzDrop observation for canonical identity & trust metadata.
+    let dazzdrop_obs = group
         .iter()
         .copied()
-        .filter(|obs| obs.endpoint.protocol == ProtocolKind::Omnidrop)
+        .filter(|obs| obs.endpoint.protocol == ProtocolKind::Dazzdrop)
         .max_by_key(|obs| obs.endpoint.last_seen_at);
 
-    if let Some(od) = omnidrop_obs {
+    if let Some(od) = dazzdrop_obs {
         Device {
             device_id: od.endpoint.protocol_peer_id.clone(),
             display_name: od.display_name.clone(),
@@ -335,7 +335,7 @@ fn build_aggregated_device(
             last_seen_at,
         }
     } else {
-        // Pure third-party device card: strictly zero OmniDrop trust/key metadata.
+        // Pure third-party device card: strictly zero DazzDrop trust/key metadata.
         let primary_obs = group
             .iter()
             .copied()

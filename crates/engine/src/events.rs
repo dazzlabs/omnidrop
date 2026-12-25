@@ -4,8 +4,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use omnidrop_core::TimestampMs;
-use omnidrop_protocol::{EventCursor, EventEnvelope, EventKind};
+use dazzdrop_core::TimestampMs;
+use dazzdrop_protocol::{EventCursor, EventEnvelope, EventKind};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use uuid::Uuid;

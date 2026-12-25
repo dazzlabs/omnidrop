@@ -40,7 +40,7 @@ pub use server::{
     AirDropUploadSink, DEFAULT_AIRDROP_PENDING_SESSION_TTL, DEFAULT_AIRDROP_REQUEST_TIMEOUT,
 };
 
-use omnidrop_core::{
+use dazzdrop_core::{
     AdapterDirectionSupport, AdapterStatus, ErrorCode, ProtocolAdapter,
     ProtocolAdapterCapabilities, ProtocolAdapterState, ProtocolKind,
 };

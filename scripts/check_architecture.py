@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce OmniDrop architectural invariants across Rust, Swift, and docs/specs.
+"""Enforce DazzDrop architectural invariants across Rust, Swift, and docs/specs.
 
 Run from anywhere:
     python3 scripts/check_architecture.py
@@ -74,41 +74,41 @@ def collect_cargo_dep_names(manifest: dict) -> set[str]:
 def check_rust_dependency_dag(errors: list[str]) -> None:
     forbidden_deps: dict[str, tuple[str, ...]] = {
         "crates/core/Cargo.toml": (
-            "omnidrop-protocol",
-            "omnidrop-storage",
-            "omnidrop-transport",
-            "omnidrop-adapters",
-            "omnidrop-engine",
-            "omnidrop_runtime",
+            "dazzdrop-protocol",
+            "dazzdrop-storage",
+            "dazzdrop-transport",
+            "dazzdrop-adapters",
+            "dazzdrop-engine",
+            "dazzdrop_runtime",
             "tokio",
             "rusqlite",
             "uniffi",
         ),
         "crates/protocol/Cargo.toml": (
-            "omnidrop-storage",
-            "omnidrop-transport",
-            "omnidrop-adapters",
-            "omnidrop-engine",
-            "omnidrop_runtime",
+            "dazzdrop-storage",
+            "dazzdrop-transport",
+            "dazzdrop-adapters",
+            "dazzdrop-engine",
+            "dazzdrop_runtime",
         ),
         "crates/storage/Cargo.toml": (
-            "omnidrop-protocol",
-            "omnidrop-transport",
-            "omnidrop-adapters",
-            "omnidrop-engine",
-            "omnidrop_runtime",
+            "dazzdrop-protocol",
+            "dazzdrop-transport",
+            "dazzdrop-adapters",
+            "dazzdrop-engine",
+            "dazzdrop_runtime",
         ),
         "crates/transport/Cargo.toml": (
-            "omnidrop-adapters",
-            "omnidrop-engine",
-            "omnidrop_runtime",
+            "dazzdrop-adapters",
+            "dazzdrop-engine",
+            "dazzdrop_runtime",
         ),
         "crates/adapters/Cargo.toml": (
-            "omnidrop-engine",
-            "omnidrop_runtime",
+            "dazzdrop-engine",
+            "dazzdrop_runtime",
         ),
         "crates/engine/Cargo.toml": (
-            "omnidrop_runtime",
+            "dazzdrop_runtime",
         ),
     }
     for manifest_rel, disallowed in forbidden_deps.items():
@@ -165,8 +165,8 @@ def check_swift_apple_import_guards(root: Path, frameworks: tuple[str, ...], err
 
 
 def check_swift_layering_and_invariants(errors: list[str]) -> None:
-    mobile_root = REPO_ROOT / "apps/mobile/OmniDrop"
-    desktop_root = REPO_ROOT / "apps/desktop/OmniDrop"
+    mobile_root = REPO_ROOT / "apps/mobile/DazzDrop"
+    desktop_root = REPO_ROOT / "apps/desktop/DazzDrop"
 
     for client_root in (mobile_root, desktop_root):
         if not client_root.is_dir():

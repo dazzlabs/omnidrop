@@ -1,0 +1,4 @@
+module dazzdrop_runtimeFFI {
+    header "dazzdrop_runtimeFFI.h"
+    export *
+}

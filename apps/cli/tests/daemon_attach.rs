@@ -1,4 +1,4 @@
-//! Multi-process end-to-end integration tests for `omnidrop` daemon hosting,
+//! Multi-process end-to-end integration tests for `dazzdrop` daemon hosting,
 //! local IPC attachment, lock contention, persistence across restarts, custom help,
 //! `--version`, and lean 7-command Control API wiring.
 
@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tempfile::tempdir;
 
-const BIN: &str = env!("CARGO_BIN_EXE_omnidrop");
+const BIN: &str = env!("CARGO_BIN_EXE_dazzdrop");
 
-/// RAII guard that ensures any background `omnidrop daemon start` child process
+/// RAII guard that ensures any background `dazzdrop daemon start` child process
 /// is killed and reaped even if a test assertion panics.
 struct ChildGuard {
     child: Option<Child>,
@@ -55,36 +55,36 @@ impl Drop for ChildGuard {
     }
 }
 
-fn run_omnidrop(data_dir: &Path, args: &[&str]) -> Output {
+fn run_dazzdrop(data_dir: &Path, args: &[&str]) -> Output {
     Command::new(BIN)
         .args(args)
-        .env("OMNIDROP_DATA_DIR", data_dir)
-        .env_remove("OMNIDROP_IPC")
-        .env_remove("OMNIDROP_DEVICE")
-        .env_remove("OMNIDROP_PROTOCOL")
-        .env_remove("OMNIDROP_RECEIVE_DIR")
+        .env("DAZZDROP_DATA_DIR", data_dir)
+        .env_remove("DAZZDROP_IPC")
+        .env_remove("DAZZDROP_DEVICE")
+        .env_remove("DAZZDROP_PROTOCOL")
+        .env_remove("DAZZDROP_RECEIVE_DIR")
         .output()
-        .expect("failed to execute omnidrop binary")
+        .expect("failed to execute dazzdrop binary")
 }
 
-fn run_omnidrop_in_cwd(data_dir: &Path, cwd: &Path, args: &[&str]) -> Output {
+fn run_dazzdrop_in_cwd(data_dir: &Path, cwd: &Path, args: &[&str]) -> Output {
     Command::new(BIN)
         .args(args)
         .current_dir(cwd)
-        .env("OMNIDROP_DATA_DIR", data_dir)
-        .env_remove("OMNIDROP_IPC")
-        .env_remove("OMNIDROP_DEVICE")
-        .env_remove("OMNIDROP_PROTOCOL")
-        .env_remove("OMNIDROP_RECEIVE_DIR")
+        .env("DAZZDROP_DATA_DIR", data_dir)
+        .env_remove("DAZZDROP_IPC")
+        .env_remove("DAZZDROP_DEVICE")
+        .env_remove("DAZZDROP_PROTOCOL")
+        .env_remove("DAZZDROP_RECEIVE_DIR")
         .output()
-        .expect("failed to execute omnidrop binary")
+        .expect("failed to execute dazzdrop binary")
 }
 
 fn spawn_daemon(data_dir: &Path, cwd: Option<&Path>) -> ChildGuard {
     let mut cmd = Command::new(BIN);
     cmd.args(["daemon", "start"])
-        .env("OMNIDROP_DATA_DIR", data_dir)
-        .env_remove("OMNIDROP_IPC")
+        .env("DAZZDROP_DATA_DIR", data_dir)
+        .env_remove("DAZZDROP_IPC")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(dir) = cwd {
@@ -92,14 +92,14 @@ fn spawn_daemon(data_dir: &Path, cwd: Option<&Path>) -> ChildGuard {
     }
     let child = cmd
         .spawn()
-        .expect("failed to spawn `omnidrop daemon start`");
+        .expect("failed to spawn `dazzdrop daemon start`");
     ChildGuard::new(child)
 }
 
 fn wait_until_daemon_ready(data_dir: &Path, timeout: Duration) -> Value {
     let deadline = Instant::now() + timeout;
     loop {
-        let out = run_omnidrop(data_dir, &["daemon", "status", "--json"]);
+        let out = run_dazzdrop(data_dir, &["daemon", "status", "--json"]);
         if out.status.success() {
             let stdout = String::from_utf8_lossy(&out.stdout);
             return serde_json::from_str(&stdout).unwrap_or_else(|e| {
@@ -122,10 +122,10 @@ fn custom_help_and_version_touch_zero_files_on_disk() {
 
     // `--version` and `-V` print expected banner without touching disk.
     for flag in ["--version", "-V"] {
-        let out = run_omnidrop(&data_dir, &[flag]);
+        let out = run_dazzdrop(&data_dir, &[flag]);
         assert_eq!(out.status.code(), Some(0));
         let text = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(text.trim(), "omnidrop 0.1.0 (engine 0.1.0, protocol v1)");
+        assert_eq!(text.trim(), "dazzdrop 0.1.0 (engine 0.1.0, protocol v1)");
     }
 
     // Custom uniform help across root and subcommands.
@@ -141,7 +141,7 @@ fn custom_help_and_version_touch_zero_files_on_disk() {
         &["config", "--help"][..],
         &["daemon", "--help"][..],
     ] {
-        let out = run_omnidrop(&data_dir, argv);
+        let out = run_dazzdrop(&data_dir, argv);
         assert_eq!(out.status.code(), Some(0), "help failed for {argv:?}");
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(
@@ -157,7 +157,7 @@ fn custom_help_and_version_touch_zero_files_on_disk() {
             "default clap section leaked in {argv:?}:\n{text}"
         );
         assert!(
-            !text.contains("(omnidrop only)") && !text.contains("(overrides OMNIDROP_IPC)"),
+            !text.contains("(dazzdrop only)") && !text.contains("(overrides DAZZDROP_IPC)"),
             "jargon leaked in {argv:?}:\n{text}"
         );
     }
@@ -172,7 +172,7 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
     let data_dir = tmp.path().join("data");
 
     // 1. `daemon status` before start -> exits 1 and does NOT spawn a daemon or create db/lock.
-    let pre_status = run_omnidrop(&data_dir, &["daemon", "status"]);
+    let pre_status = run_dazzdrop(&data_dir, &["daemon", "status"]);
     assert_eq!(pre_status.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&pre_status.stderr).contains("RUNTIME_IPC_UNAVAILABLE"),
@@ -182,7 +182,7 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
     assert!(!data_dir.join("db.sqlite3").exists());
     assert!(!data_dir.join("runtime.lock").exists());
 
-    // 2. Spawn `omnidrop daemon start` in background; wait until `daemon status --json`
+    // 2. Spawn `dazzdrop daemon start` in background; wait until `daemon status --json`
     //    succeeds with `owner_kind == "daemon"` and integer `epoch == 1`.
     let mut daemon1 = spawn_daemon(&data_dir, None);
     let ready1 = wait_until_daemon_ready(&data_dir, Duration::from_secs(5));
@@ -190,8 +190,8 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
     assert_eq!(ready1["epoch"], 1);
     assert!(ready1["pid"].is_u64());
 
-    // 3. Verify lock contention: second `omnidrop daemon start` on same OMNIDROP_DATA_DIR exits 5.
-    let rival = run_omnidrop(&data_dir, &["daemon", "start"]);
+    // 3. Verify lock contention: second `dazzdrop daemon start` on same DAZZDROP_DATA_DIR exits 5.
+    let rival = run_dazzdrop(&data_dir, &["daemon", "start"]);
     assert_eq!(
         rival.status.code(),
         Some(5),
@@ -202,7 +202,7 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
     assert!(String::from_utf8_lossy(&rival.stderr).contains("RUNTIME_LOCK_BUSY"));
 
     // 4. Verify Attach Mode + persistence over local IPC.
-    let status_out = run_omnidrop(&data_dir, &["status", "--json"]);
+    let status_out = run_dazzdrop(&data_dir, &["status", "--json"]);
     assert_eq!(
         status_out.status.code(),
         Some(0),
@@ -218,7 +218,7 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
     assert!(status_json["attached_clients"].as_u64().unwrap() >= 1);
 
     // Mutate display_name via `config set` and verify via `config get`.
-    let set_name = run_omnidrop(
+    let set_name = run_dazzdrop(
         &data_dir,
         &["config", "set", "display_name", "Workstation Alpha"],
     );
@@ -228,7 +228,7 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
         "stderr={}",
         String::from_utf8_lossy(&set_name.stderr)
     );
-    let get_name = run_omnidrop(&data_dir, &["config", "get", "display_name"]);
+    let get_name = run_dazzdrop(&data_dir, &["config", "get", "display_name"]);
     assert_eq!(get_name.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&get_name.stdout).trim(),
@@ -236,8 +236,8 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
     );
 
     // Disable localsend via `config set localsend.enabled false` -> succeeds;
-    // disable omnidrop via `config set omnidrop.enabled false` -> exit 2 (INVALID_ARGUMENT).
-    let disable_ls = run_omnidrop(&data_dir, &["config", "set", "localsend.enabled", "false"]);
+    // disable dazzdrop via `config set dazzdrop.enabled false` -> exit 2 (INVALID_ARGUMENT).
+    let disable_ls = run_dazzdrop(&data_dir, &["config", "set", "localsend.enabled", "false"]);
     assert_eq!(
         disable_ls.status.code(),
         Some(0),
@@ -245,11 +245,11 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
         String::from_utf8_lossy(&disable_ls.stderr)
     );
 
-    let disable_od = run_omnidrop(&data_dir, &["config", "set", "omnidrop.enabled", "false"]);
+    let disable_od = run_dazzdrop(&data_dir, &["config", "set", "dazzdrop.enabled", "false"]);
     assert_eq!(disable_od.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&disable_od.stderr).contains("INVALID_ARGUMENT"));
 
-    let status_after = run_omnidrop(&data_dir, &["status", "--json=adapters"]);
+    let status_after = run_dazzdrop(&data_dir, &["status", "--json=adapters"]);
     assert_eq!(status_after.status.code(), Some(0));
     let status_adapters: Value = serde_json::from_slice(&status_after.stdout).unwrap();
     let ls = status_adapters["adapters"]
@@ -261,9 +261,9 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
     assert_eq!(ls["enabled"], false);
     assert_eq!(ls["status"], "disabled");
 
-    // 5. Run `omnidrop daemon stop` -> exits 0, daemon child exits cleanly (0),
-    //    and subsequent `omnidrop daemon status` exits 1.
-    let stop1 = run_omnidrop(&data_dir, &["daemon", "stop"]);
+    // 5. Run `dazzdrop daemon stop` -> exits 0, daemon child exits cleanly (0),
+    //    and subsequent `dazzdrop daemon status` exits 1.
+    let stop1 = run_dazzdrop(&data_dir, &["daemon", "stop"]);
     assert_eq!(
         stop1.status.code(),
         Some(0),
@@ -273,24 +273,24 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
     let child_exit1 = daemon1.wait_for_exit(Duration::from_secs(5));
     assert_eq!(child_exit1.code(), Some(0));
 
-    let post_stop_status = run_omnidrop(&data_dir, &["daemon", "status"]);
+    let post_stop_status = run_dazzdrop(&data_dir, &["daemon", "status"]);
     assert_eq!(post_stop_status.status.code(), Some(1));
 
-    // 6. Restart `omnidrop daemon start` -> epoch incremented to 2, display_name &
+    // 6. Restart `dazzdrop daemon start` -> epoch incremented to 2, display_name &
     //    disabled localsend persisted across restart!
     let mut daemon2 = spawn_daemon(&data_dir, None);
     let ready2 = wait_until_daemon_ready(&data_dir, Duration::from_secs(5));
     assert_eq!(ready2["owner_kind"], "daemon");
     assert_eq!(ready2["epoch"], 2);
 
-    let persisted_name = run_omnidrop(&data_dir, &["config", "get", "display_name"]);
+    let persisted_name = run_dazzdrop(&data_dir, &["config", "get", "display_name"]);
     assert_eq!(persisted_name.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&persisted_name.stdout).trim(),
         "Workstation Alpha"
     );
 
-    let persisted_ls = run_omnidrop(&data_dir, &["config", "get", "localsend.enabled"]);
+    let persisted_ls = run_dazzdrop(&data_dir, &["config", "get", "localsend.enabled"]);
     assert_eq!(persisted_ls.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&persisted_ls.stdout).trim(),
@@ -299,12 +299,12 @@ fn end_to_end_daemon_lifecycle_attach_lock_contention_and_persistence() {
 
     // 7. Stop daemon2 cleanly and verify standalone fallback bumps epoch to 3
     //    while preserving persisted state.
-    let stop2 = run_omnidrop(&data_dir, &["daemon", "stop"]);
+    let stop2 = run_dazzdrop(&data_dir, &["daemon", "stop"]);
     assert_eq!(stop2.status.code(), Some(0));
     let child_exit2 = daemon2.wait_for_exit(Duration::from_secs(5));
     assert_eq!(child_exit2.code(), Some(0));
 
-    let standalone_status = run_omnidrop(
+    let standalone_status = run_dazzdrop(
         &data_dir,
         &["status", "--json=mode,owner_kind,epoch,display_name"],
     );
@@ -331,7 +331,7 @@ fn attached_cli_canonicalizes_paths_isolates_pins_and_wires_control_apis() {
     let _ready = wait_until_daemon_ready(&data_dir, Duration::from_secs(5));
 
     // `config set receive_directory ./my-drops` must canonicalize against CLI's CWD!
-    let set_dir = run_omnidrop_in_cwd(
+    let set_dir = run_dazzdrop_in_cwd(
         &data_dir,
         &cli_cwd,
         &["config", "set", "receive_directory", "./my-drops"],
@@ -342,7 +342,7 @@ fn attached_cli_canonicalizes_paths_isolates_pins_and_wires_control_apis() {
         "stderr={}",
         String::from_utf8_lossy(&set_dir.stderr)
     );
-    let got_dir = run_omnidrop(&data_dir, &["config", "get", "receive_directory"]);
+    let got_dir = run_dazzdrop(&data_dir, &["config", "get", "receive_directory"]);
     assert_eq!(got_dir.status.code(), Some(0));
     let expected_canon = fs::canonicalize(&rel_recv).unwrap();
     assert_eq!(
@@ -351,7 +351,7 @@ fn attached_cli_canonicalizes_paths_isolates_pins_and_wires_control_apis() {
     );
 
     // `localsend.pin` is write-only and never leaks into stdout, stderr, or db.sqlite3.
-    let set_pin = run_omnidrop(&data_dir, &["config", "set", "localsend.pin", "739152"]);
+    let set_pin = run_dazzdrop(&data_dir, &["config", "set", "localsend.pin", "739152"]);
     assert_eq!(
         set_pin.status.code(),
         Some(0),
@@ -365,49 +365,49 @@ fn attached_cli_canonicalizes_paths_isolates_pins_and_wires_control_apis() {
     assert!(!raw_db.windows(6).any(|w| w == b"739152"));
 
     // Trust CRUD over local IPC via `device trust`.
-    let trust_block = run_omnidrop(&data_dir, &["device", "trust", "peer-dev-99", "--block"]);
+    let trust_block = run_dazzdrop(&data_dir, &["device", "trust", "peer-dev-99", "--block"]);
     assert_eq!(trust_block.status.code(), Some(0));
 
-    let trust_list = run_omnidrop(&data_dir, &["device", "trust", "--json"]);
+    let trust_list = run_dazzdrop(&data_dir, &["device", "trust", "--json"]);
     assert_eq!(trust_list.status.code(), Some(0));
     let records: Value = serde_json::from_slice(&trust_list.stdout).unwrap();
     assert_eq!(records.as_array().unwrap().len(), 1);
     assert_eq!(records[0]["device_id"], "peer-dev-99");
     assert_eq!(records[0]["trust_level"], "blocked");
 
-    let trust_rm = run_omnidrop(&data_dir, &["device", "trust", "peer-dev-99", "--remove"]);
+    let trust_rm = run_dazzdrop(&data_dir, &["device", "trust", "peer-dev-99", "--remove"]);
     assert_eq!(trust_rm.status.code(), Some(0));
 
     // Read-only / history / alias commands (`status --history`, `status --clear -f`,
     // `device`, `device ls`, `web ls`, `config ls`).
     assert_eq!(
-        run_omnidrop(&data_dir, &["status", "--history", "-L", "10"])
+        run_dazzdrop(&data_dir, &["status", "--history", "-L", "10"])
             .status
             .code(),
         Some(0)
     );
     assert_eq!(
-        run_omnidrop(&data_dir, &["status", "--clear", "-f"])
+        run_dazzdrop(&data_dir, &["status", "--clear", "-f"])
             .status
             .code(),
         Some(0)
     );
-    assert_eq!(run_omnidrop(&data_dir, &["device"]).status.code(), Some(0));
+    assert_eq!(run_dazzdrop(&data_dir, &["device"]).status.code(), Some(0));
     assert_eq!(
-        run_omnidrop(&data_dir, &["device", "ls"]).status.code(),
+        run_dazzdrop(&data_dir, &["device", "ls"]).status.code(),
         Some(0)
     );
     assert_eq!(
-        run_omnidrop(&data_dir, &["web", "ls"]).status.code(),
+        run_dazzdrop(&data_dir, &["web", "ls"]).status.code(),
         Some(0)
     );
     assert_eq!(
-        run_omnidrop(&data_dir, &["config", "ls"]).status.code(),
+        run_dazzdrop(&data_dir, &["config", "ls"]).status.code(),
         Some(0)
     );
 
     // `send` to an unknown peer maps `PEER_NOT_FOUND` -> exit 1 cleanly.
-    let send_missing = run_omnidrop(
+    let send_missing = run_dazzdrop(
         &data_dir,
         &["send", "--text", "hello", "-d", "nonexistent-peer"],
     );
@@ -415,7 +415,7 @@ fn attached_cli_canonicalizes_paths_isolates_pins_and_wires_control_apis() {
     assert!(String::from_utf8_lossy(&send_missing.stderr).contains("PEER_NOT_FOUND"));
 
     // Cleanly stop daemon.
-    let stop = run_omnidrop(&data_dir, &["daemon", "stop"]);
+    let stop = run_dazzdrop(&data_dir, &["daemon", "stop"]);
     assert_eq!(stop.status.code(), Some(0));
     assert_eq!(daemon.wait_for_exit(Duration::from_secs(5)).code(), Some(0));
 }

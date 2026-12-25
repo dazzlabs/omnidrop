@@ -19,11 +19,11 @@ use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use omnidrop_transport::compute_web_guest_proof;
+use dazzdrop_transport::compute_web_guest_proof;
 use serde_json::{json, Value};
 use tempfile::tempdir;
 
-const BIN: &str = env!("CARGO_BIN_EXE_omnidrop");
+const BIN: &str = env!("CARGO_BIN_EXE_dazzdrop");
 
 struct ChildGuard {
     child: Option<Child>,
@@ -98,17 +98,17 @@ impl Drop for ChildGuard {
 
 fn base_cmd_with_ls_proto(data_dir: &Path, localsend_bind: &str, localsend_proto: &str) -> Command {
     let mut cmd = Command::new(BIN);
-    cmd.env("OMNIDROP_DATA_DIR", data_dir)
-        .env("OMNIDROP_DISABLE_MDNS", "1")
-        .env("OMNIDROP_LAN_BIND", "127.0.0.1:0")
-        .env("OMNIDROP_LOCALSEND_BIND", localsend_bind)
-        .env("OMNIDROP_LOCALSEND_PROTOCOL", localsend_proto)
-        .env("OMNIDROP_WEB_BIND", "127.0.0.1:0")
-        .env_remove("OMNIDROP_IPC")
-        .env_remove("OMNIDROP_DEVICE")
-        .env_remove("OMNIDROP_PROTOCOL")
-        .env_remove("OMNIDROP_RECEIVE_DIR")
-        .env_remove("OMNIDROP_PROMPT_DISABLED");
+    cmd.env("DAZZDROP_DATA_DIR", data_dir)
+        .env("DAZZDROP_DISABLE_MDNS", "1")
+        .env("DAZZDROP_LAN_BIND", "127.0.0.1:0")
+        .env("DAZZDROP_LOCALSEND_BIND", localsend_bind)
+        .env("DAZZDROP_LOCALSEND_PROTOCOL", localsend_proto)
+        .env("DAZZDROP_WEB_BIND", "127.0.0.1:0")
+        .env_remove("DAZZDROP_IPC")
+        .env_remove("DAZZDROP_DEVICE")
+        .env_remove("DAZZDROP_PROTOCOL")
+        .env_remove("DAZZDROP_RECEIVE_DIR")
+        .env_remove("DAZZDROP_PROMPT_DISABLED");
     cmd
 }
 
@@ -120,7 +120,7 @@ fn run_cli(data_dir: &Path, args: &[&str]) -> Output {
     base_cmd(data_dir, "127.0.0.1:0")
         .args(args)
         .output()
-        .expect("failed to run omnidrop")
+        .expect("failed to run dazzdrop")
 }
 
 fn run_cli_in_cwd(data_dir: &Path, cwd: &Path, args: &[&str]) -> Output {
@@ -128,7 +128,7 @@ fn run_cli_in_cwd(data_dir: &Path, cwd: &Path, args: &[&str]) -> Output {
         .current_dir(cwd)
         .args(args)
         .output()
-        .expect("failed to run omnidrop")
+        .expect("failed to run dazzdrop")
 }
 
 fn run_cli_with_stdin(data_dir: &Path, args: &[&str], stdin_bytes: &[u8]) -> Output {
@@ -138,14 +138,14 @@ fn run_cli_with_stdin(data_dir: &Path, args: &[&str], stdin_bytes: &[u8]) -> Out
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("failed to spawn omnidrop with stdin");
+        .expect("failed to spawn dazzdrop with stdin");
     {
         let mut stdin = child.stdin.take().unwrap();
         stdin.write_all(stdin_bytes).unwrap();
     }
     child
         .wait_with_output()
-        .expect("failed waiting on omnidrop with stdin")
+        .expect("failed waiting on dazzdrop with stdin")
 }
 
 fn spawn_daemon(data_dir: &Path, localsend_bind: &str) -> ChildGuard {
@@ -162,7 +162,7 @@ fn spawn_daemon_with_ls_proto(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("failed to spawn omnidrop daemon start");
+        .expect("failed to spawn dazzdrop daemon start");
     ChildGuard::new(child)
 }
 
@@ -321,12 +321,12 @@ fn web_session_detach_html_list_close_items_symlink_and_localsend_pin_config_e2e
     );
     assert!(String::from_utf8_lossy(&ephem_detach.stderr).contains("RUNTIME_DETACH_UNSUPPORTED"));
 
-    // 1. Spawn real `omnidrop daemon start` with isolated ephemeral ports.
+    // 1. Spawn real `dazzdrop daemon start` with isolated ephemeral ports.
     let mut daemon = spawn_daemon(&daemon_dir, "127.0.0.1:0");
     let ready = wait_until_daemon_ready(&daemon_dir, Duration::from_secs(5));
     assert_eq!(ready["owner_kind"], "daemon");
 
-    // 2. `omnidrop web --detach --json` creates bidirectional session!
+    // 2. `dazzdrop web --detach --json` creates bidirectional session!
     let created = parse_json(
         &run_cli(&daemon_dir, &["web", "--ttl", "180", "--detach", "--json"]),
         "web --detach",
@@ -359,14 +359,14 @@ fn web_session_detach_html_list_close_items_symlink_and_localsend_pin_config_e2e
         html_resp.content_type
     );
     let html = String::from_utf8_lossy(&html_resp.body);
-    assert!(html.contains("OmniDrop"));
+    assert!(html.contains("DazzDrop"));
     assert!(
         html.to_ascii_lowercase().contains("#009c89")
             && html.to_ascii_lowercase().contains("#007c6d"),
         "expected Emerald Teal tokens (#009C89 / #007C6D) in guest HTML"
     );
 
-    // `omnidrop web ls --json` shows the active session!
+    // `dazzdrop web ls --json` shows the active session!
     let active_list = parse_json(
         &run_cli(&daemon_dir, &["web", "ls", "--json"]),
         "web ls active",
@@ -376,7 +376,7 @@ fn web_session_detach_html_list_close_items_symlink_and_localsend_pin_config_e2e
         .iter()
         .any(|s| s["session_id"] == session_id && s["state"] == "active"));
 
-    // Exercise `omnidrop web reject <session_id> <pending_peer_id>` then `web approve`!
+    // Exercise `dazzdrop web reject <session_id> <pending_peer_id>` then `web approve`!
     let nonce1 = "detach-nonce-reject";
     let join1_body = serde_json::to_vec(&json!({
         "guest_label": "Guest One",
@@ -436,7 +436,7 @@ fn web_session_detach_html_list_close_items_symlink_and_localsend_pin_config_e2e
     assert_eq!(approved["state"], "paired");
     assert_eq!(approved["paired_guest_id"], guest2_id);
 
-    // `omnidrop web close <id>` transitions to `closed`!
+    // `dazzdrop web close <id>` transitions to `closed`!
     let closed = parse_json(
         &run_cli(&daemon_dir, &["web", "close", &session_id, "--json"]),
         "web close",
@@ -586,7 +586,7 @@ fn foreground_web_session_auto_approve_upload_and_sigint_close_e2e() {
         Some(0)
     );
 
-    // Spawn foreground `omnidrop web -y --json` (defaults to bidirectional) with NDJSON output.
+    // Spawn foreground `dazzdrop web -y --json` (defaults to bidirectional) with NDJSON output.
     let mut child = base_cmd(&daemon_dir, "127.0.0.1:0")
         .args(["web", "-y", "--json"])
         .stdout(Stdio::piped())
@@ -651,7 +651,7 @@ fn foreground_web_session_auto_approve_upload_and_sigint_close_e2e() {
     }
 
     // Guest offers & uploads a file -> foreground `-y` auto-accepts incoming upload!
-    let payload = b"uploaded through foreground omnidrop web -y!";
+    let payload = b"uploaded through foreground dazzdrop web -y!";
     let offer_body = serde_json::to_vec(&json!({
         "items": [{
             "item_id": "item-1",
@@ -743,7 +743,7 @@ fn two_daemon_localsend_probe_pin_and_capability_cli_e2e() {
     fs::create_dir_all(&src_dir).unwrap();
 
     let src_file = tmp.path().join("localsend-note.txt");
-    let payload = b"Hello LocalSend v2 via OmniDrop CLI with --pin-stdin!";
+    let payload = b"Hello LocalSend v2 via DazzDrop CLI with --pin-stdin!";
     fs::write(&src_file, payload).unwrap();
     fs::write(src_dir.join("nested.txt"), b"inside dir").unwrap();
 
@@ -766,7 +766,7 @@ fn two_daemon_localsend_probe_pin_and_capability_cli_e2e() {
         Some(0)
     );
 
-    // 1. `omnidrop device probe <https://...>` and `device probe <host:port> -p localsend`
+    // 1. `dazzdrop device probe <https://...>` and `device probe <host:port> -p localsend`
     let probed_url = parse_json(
         &run_cli(&alice_dir, &["device", "probe", &bob_ls_url, "--json"]),
         "device probe https URL",
@@ -864,7 +864,7 @@ fn two_daemon_localsend_probe_pin_and_capability_cli_e2e() {
     );
     assert!(String::from_utf8_lossy(&bad_pin.stderr).contains("ADAPTER_PIN_INVALID"));
 
-    // 4. Valid PIN via `--pin-stdin` + Bob `omnidrop receive -y -o` -> exit 0!
+    // 4. Valid PIN via `--pin-stdin` + Bob `dazzdrop receive -y -o` -> exit 0!
     let recv_child = base_cmd(&bob_dir, &bob_ls_bind)
         .args([
             "receive",

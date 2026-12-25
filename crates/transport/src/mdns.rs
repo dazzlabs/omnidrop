@@ -1,9 +1,9 @@
 //! mDNS / DNS-SD LAN peer discovery and presence advertisement
 //! (`specs/transport.md` §3.2–§3.3).
 //!
-//! Advertises `_omnidrop._tcp.local.` (`MDNS_SERVICE_TYPE`) with minimal
+//! Advertises `_dazzdrop._tcp.local.` (`MDNS_SERVICE_TYPE`) with minimal
 //! non-sensitive TXT metadata (`v`, `id`, `name`, `kind`, `fp`) and browses
-//! nearby OmniDrop peers while filtering out the local `device_id`.
+//! nearby DazzDrop peers while filtering out the local `device_id`.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -13,9 +13,9 @@ use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use dazzdrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode};
+use dazzdrop_protocol::PROTOCOL_VERSION;
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
-use omnidrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode};
-use omnidrop_protocol::PROTOCOL_VERSION;
 use tokio::sync::mpsc;
 
 use crate::channel::MDNS_SERVICE_TYPE;
@@ -24,7 +24,7 @@ const MAX_TXT_VALUE_BYTES: usize = 200;
 const MAX_DNS_LABEL_BYTES: usize = 63;
 const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// Local device presence metadata published over mDNS (`_omnidrop._tcp.local.`).
+/// Local device presence metadata published over mDNS (`_dazzdrop._tcp.local.`).
 ///
 /// Strictly limited to non-sensitive discovery fields (`specs/transport.md` §3.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,7 +36,7 @@ pub struct LanAdvertiseInfo {
     pub port: u16,
 }
 
-/// Verified mDNS discovery record for a remote OmniDrop peer on the LAN.
+/// Verified mDNS discovery record for a remote DazzDrop peer on the LAN.
 ///
 /// Full public key identity is NOT carried in mDNS and MUST still be verified
 /// during the authenticated `EncryptedPeerStream` handshake.
@@ -69,7 +69,7 @@ pub enum MdnsDiscoveryEvent {
     PeerLost { device_id: String },
 }
 
-/// Pure-Rust mDNS / DNS-SD LAN discovery and presence advertiser for OmniDrop.
+/// Pure-Rust mDNS / DNS-SD LAN discovery and presence advertiser for DazzDrop.
 pub struct MdnsLanDiscovery {
     daemon: ServiceDaemon,
     local_device_id: String,
@@ -90,7 +90,7 @@ impl fmt::Debug for MdnsLanDiscovery {
 }
 
 impl MdnsLanDiscovery {
-    /// Starts the mDNS daemon and begins browsing `_omnidrop._tcp.local.` for
+    /// Starts the mDNS daemon and begins browsing `_dazzdrop._tcp.local.` for
     /// nearby peers, filtering out `local_device_id`.
     ///
     /// OS multicast failures are mapped to [`ErrorCode::DiscoveryUnavailable`]
@@ -127,7 +127,7 @@ impl MdnsLanDiscovery {
         let filter_id = local_device_id.clone();
 
         let bridge_handle = thread::Builder::new()
-            .name("omnidrop-mdns-bridge".to_string())
+            .name("dazzdrop-mdns-bridge".to_string())
             .spawn(move || {
                 run_browse_bridge(browse_rx, event_tx, &filter_id);
             })
@@ -152,7 +152,7 @@ impl MdnsLanDiscovery {
         ))
     }
 
-    /// Publishes or refreshes this host's `_omnidrop._tcp.local.` presence
+    /// Publishes or refreshes this host's `_dazzdrop._tcp.local.` presence
     /// record with minimal TXT properties (`v`, `id`, `name`, `kind`, `fp`).
     pub fn advertise(&self, info: LanAdvertiseInfo) -> CoreResult<()> {
         if self.shut_down.load(Ordering::Acquire) {
@@ -230,7 +230,7 @@ impl MdnsLanDiscovery {
         Ok(())
     }
 
-    /// Withdraws this host's active `_omnidrop._tcp.local.` presence record
+    /// Withdraws this host's active `_dazzdrop._tcp.local.` presence record
     /// (idempotent if not currently advertising).
     pub fn unadvertise(&self) -> CoreResult<()> {
         let fullname = {
@@ -418,13 +418,13 @@ fn build_instance_name(device_id: &str) -> String {
     let trimmed = sanitized.trim_matches('-');
     // Append a short deterministic hex suffix so distinct device_ids with
     // similar sanitized prefixes never collide on DNS instance labels.
-    let digest = omnidrop_protocol::sha256_hex(device_id.as_bytes());
+    let digest = dazzdrop_protocol::sha256_hex(device_id.as_bytes());
     let suffix = hex::encode(&digest.as_bytes()[..4]);
 
     let label = if trimmed.is_empty() {
-        format!("omnidrop-{suffix}")
+        format!("dazzdrop-{suffix}")
     } else {
-        format!("omnidrop-{trimmed}-{suffix}")
+        format!("dazzdrop-{trimmed}-{suffix}")
     };
 
     truncate_utf8(&label, MAX_DNS_LABEL_BYTES)
@@ -456,12 +456,12 @@ mod tests {
         assert_ne!(a, b);
         assert!(a.len() <= MAX_DNS_LABEL_BYTES);
         assert!(b.len() <= MAX_DNS_LABEL_BYTES);
-        assert!(a.starts_with("omnidrop-"));
+        assert!(a.starts_with("dazzdrop-"));
         assert!(!a.contains('.'));
         assert!(!a.ends_with('-'));
 
         let unicode = build_instance_name("设备🍎");
-        assert!(unicode.starts_with("omnidrop-"));
+        assert!(unicode.starts_with("dazzdrop-"));
         assert!(unicode.is_ascii());
     }
 

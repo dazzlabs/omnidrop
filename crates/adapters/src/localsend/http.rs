@@ -6,7 +6,7 @@ use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use omnidrop_core::{CoreError, CoreResult, ErrorCode};
+use dazzdrop_core::{CoreError, CoreResult, ErrorCode};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 
 /// Maximum size of an HTTP/1.1 start line + headers block (`64 KiB`).

@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use omnidrop_core::{
+use dazzdrop_core::{
     ChannelKind, ConflictPolicy, CoreError, CoreResult, ErrorCode, ItemKind, ProtocolKind,
     RuntimeOwnerKind, TransferState, WebSessionMode,
 };
-use omnidrop_protocol::{ControlMethod, EventEnvelope, EventKind};
-use omnidrop_storage::DataDirLayout;
+use dazzdrop_protocol::{ControlMethod, EventEnvelope, EventKind};
+use dazzdrop_storage::DataDirLayout;
 use serde_json::{json, Value};
 
 use crate::cli::{
@@ -285,11 +285,11 @@ async fn handle_device_watch<WOut: Write, WErr: Write>(
             }
             maybe_ev = runtime.recv_event() => {
                 let Some(ev) = maybe_ev else {
-                    let _ = writeln!(stderr, "Local OmniDrop runtime IPC stream closed.");
+                    let _ = writeln!(stderr, "Local DazzDrop runtime IPC stream closed.");
                     return CliExitCode::RuntimeError;
                 };
                 if is_owner_shutting_down(&ev) {
-                    let _ = writeln!(stderr, "Local OmniDrop runtime host is shutting down.");
+                    let _ = writeln!(stderr, "Local DazzDrop runtime host is shutting down.");
                     return CliExitCode::RuntimeError;
                 }
                 if !matches!(
@@ -345,7 +345,7 @@ async fn handle_device_watch<WOut: Write, WErr: Write>(
 }
 
 /// Adds a convenience top-level `"address_hint"` string (or null) derived from
-/// the preferred/omnidrop endpoint.
+/// the preferred/dazzdrop endpoint.
 pub(crate) fn enrich_device_json(mut val: Value) -> Value {
     if let Value::Object(ref mut map) = val {
         if !map.contains_key("address_hint") {
@@ -488,7 +488,7 @@ fn validate_probe_endpoint(
     }
 
     if looks_like_http_endpoint(trimmed) {
-        if let Some(proto @ (ProtocolKind::Omnidrop | ProtocolKind::QuickShare)) = protocol {
+        if let Some(proto @ (ProtocolKind::Dazzdrop | ProtocolKind::QuickShare)) = protocol {
             return Err(CoreError::new(
                 ErrorCode::InvalidArgument,
                 format!("{proto} probe expects `host:port`, not an HTTP(S) URL"),
@@ -509,7 +509,7 @@ fn validate_probe_endpoint(
 
     if let Some(rest) = trimmed.strip_prefix('#') {
         if let Some(proto) = protocol {
-            if proto != ProtocolKind::Omnidrop {
+            if proto != ProtocolKind::Dazzdrop {
                 return Err(CoreError::new(
                     ErrorCode::InvalidArgument,
                     format!("{proto} probe does not support `#<last-octet>` shorthand"),
@@ -537,7 +537,7 @@ fn validate_probe_endpoint(
                 ));
             }
         }
-        return Ok(Some(ProtocolKind::Omnidrop));
+        return Ok(Some(ProtocolKind::Dazzdrop));
     }
 
     parse_host_port(trimmed)?;
@@ -596,12 +596,12 @@ fn looks_like_host_port(raw: &str) -> bool {
     };
     !matches!(
         host.to_ascii_lowercase().as_str(),
-        "omnidrop" | "localsend" | "quick_share" | "airdrop" | "web_guest"
+        "dazzdrop" | "localsend" | "quick_share" | "airdrop" | "web_guest"
     )
 }
 
 // -----------------------------------------------------------------------------
-// Device Pair (`omnidrop device pair [qr-or-code]`)
+// Device Pair (`dazzdrop device pair [qr-or-code]`)
 // -----------------------------------------------------------------------------
 
 #[allow(clippy::too_many_arguments)]
@@ -801,14 +801,14 @@ async fn handle_pair_create<WOut: Write, WErr: Write>(
                 let Some(ev) = maybe_ev else {
                     let err = CoreError::new(
                         ErrorCode::RuntimeIpcUnavailable,
-                        "local OmniDrop runtime IPC stream closed while waiting for pairing request",
+                        "local DazzDrop runtime IPC stream closed while waiting for pairing request",
                     );
                     return emit_core_error(cli, &err, stderr);
                 };
                 if is_owner_shutting_down(&ev) {
                     let err = CoreError::new(
                         ErrorCode::RuntimeOwnerShuttingDown,
-                        "local OmniDrop runtime host is shutting down",
+                        "local DazzDrop runtime host is shutting down",
                     );
                     return emit_core_error(cli, &err, stderr);
                 }
@@ -979,7 +979,7 @@ async fn handle_pair_join<WOut: Write, WErr: Write>(
     }
 
     let target = raw_target.trim();
-    let params = if target.starts_with("omnidrop://") {
+    let params = if target.starts_with("dazzdrop://") {
         json!({ "qr_payload": target })
     } else if !target.is_empty() && target.chars().all(|c| c.is_ascii_digit() || c == '-') {
         json!({ "pairing_code": target })
@@ -1160,13 +1160,13 @@ async fn wait_for_pairing_terminal(runtime: &CliRuntime, pairing_id: &str) -> Co
                 let Some(ev) = maybe_ev else {
                     return Err(CoreError::new(
                         ErrorCode::RuntimeIpcUnavailable,
-                        "local OmniDrop runtime IPC stream closed while waiting for pairing completion",
+                        "local DazzDrop runtime IPC stream closed while waiting for pairing completion",
                     ));
                 };
                 if is_owner_shutting_down(&ev) {
                     return Err(CoreError::new(
                         ErrorCode::RuntimeOwnerShuttingDown,
-                        "local OmniDrop runtime host is shutting down",
+                        "local DazzDrop runtime host is shutting down",
                     ));
                 }
                 match ev.event {
@@ -1267,7 +1267,7 @@ pub(crate) async fn handle_send<WOut: Write, WErr: Write>(
         let _ = runtime.finish().await;
         let err = CoreError::new(
             ErrorCode::RuntimeDetachUnsupported,
-            "`--detach` requires attaching to a persistent `desktop` or `daemon` host (start one with `omnidrop daemon start`)",
+            "`--detach` requires attaching to a persistent `desktop` or `daemon` host (start one with `dazzdrop daemon start`)",
         );
         return emit_core_error(cli, &err, stderr);
     }
@@ -1275,7 +1275,7 @@ pub(crate) async fn handle_send<WOut: Write, WErr: Write>(
     if runtime.is_attached() && runtime.owner_kind() == RuntimeOwnerKind::CliEphemeral {
         let _ = writeln!(
             stderr,
-            "warning: attached to an ephemeral CLI runtime; if its primary command exits this transfer may be interrupted (start `omnidrop daemon start` for concurrent workflows)"
+            "warning: attached to an ephemeral CLI runtime; if its primary command exits this transfer may be interrupted (start `dazzdrop daemon start` for concurrent workflows)"
         );
     }
 
@@ -1305,14 +1305,14 @@ pub(crate) async fn handle_send<WOut: Write, WErr: Write>(
 
     let protocol_override: Option<ProtocolKind> = match args.protocol {
         Some(p) => Some(p.into()),
-        None => match std::env::var("OMNIDROP_PROTOCOL") {
+        None => match std::env::var("DAZZDROP_PROTOCOL") {
             Ok(raw) if !raw.trim().is_empty() => match parse_protocol_key(raw.trim()) {
                 Some(p) => Some(p),
                 None => {
                     let _ = runtime.finish().await;
                     let err = CoreError::new(
                         ErrorCode::InvalidArgument,
-                        format!("invalid OMNIDROP_PROTOCOL `{}`", raw.trim()),
+                        format!("invalid DAZZDROP_PROTOCOL `{}`", raw.trim()),
                     );
                     return emit_core_error(cli, &err, stderr);
                 }
@@ -1322,7 +1322,7 @@ pub(crate) async fn handle_send<WOut: Write, WErr: Write>(
     };
 
     let raw_target_device = args.device.clone().or_else(|| {
-        std::env::var("OMNIDROP_DEVICE")
+        std::env::var("DAZZDROP_DEVICE")
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty())
@@ -1923,7 +1923,7 @@ fn build_send_items(
 }
 
 fn write_temp_staged_file(prefix: &str, file_name: &str, bytes: &[u8]) -> CoreResult<PathBuf> {
-    let safe_name = omnidrop_core::sanitize_relative_path(file_name).map_err(|_| {
+    let safe_name = dazzdrop_core::sanitize_relative_path(file_name).map_err(|_| {
         CoreError::new(
             ErrorCode::InvalidArgument,
             format!("invalid filename `{file_name}`"),
@@ -1942,7 +1942,7 @@ fn write_temp_staged_file(prefix: &str, file_name: &str, bytes: &[u8]) -> CoreRe
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let dir = std::env::temp_dir().join(format!(
-        "omnidrop-{prefix}-{}-{nanos}-{seq}",
+        "dazzdrop-{prefix}-{}-{nanos}-{seq}",
         std::process::id()
     ));
     fs::create_dir_all(&dir).map_err(|err| {
@@ -2174,7 +2174,7 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
     };
 
     let receive_dir_raw = args.dir.clone().or_else(|| {
-        std::env::var("OMNIDROP_RECEIVE_DIR")
+        std::env::var("DAZZDROP_RECEIVE_DIR")
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty())
@@ -2204,7 +2204,7 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
     if runtime.is_attached() && runtime.owner_kind() == RuntimeOwnerKind::CliEphemeral {
         let _ = writeln!(
             stderr,
-            "warning: attached to an ephemeral CLI runtime; start `omnidrop daemon start` for concurrent receive workflows"
+            "warning: attached to an ephemeral CLI runtime; start `dazzdrop daemon start` for concurrent receive workflows"
         );
     }
     if !runtime.is_attached() {
@@ -2364,7 +2364,7 @@ pub(crate) async fn handle_receive<WOut: Write, WErr: Write>(
                     })
                     .unwrap_or("Unknown Peer");
                 let sender_id = offer.transfer["peer_device_id"].as_str().unwrap_or("");
-                let proto = offer.transfer["protocol"].as_str().unwrap_or("omnidrop");
+                let proto = offer.transfer["protocol"].as_str().unwrap_or("dazzdrop");
                 let item_count = offer.transfer["item_count"].as_u64().unwrap_or(0);
                 let total_bytes = offer.transfer["total_bytes"].as_u64().unwrap_or(0);
                 let _ = writeln!(
@@ -2592,14 +2592,14 @@ async fn wait_for_next_matching_offer<WErr: Write>(
                 let Some(ev) = maybe_ev else {
                     let err = CoreError::new(
                         ErrorCode::RuntimeIpcUnavailable,
-                        "local OmniDrop runtime IPC stream closed while waiting for offers",
+                        "local DazzDrop runtime IPC stream closed while waiting for offers",
                     );
                     return Err(emit_core_error(cli, &err, stderr));
                 };
                 if is_owner_shutting_down(&ev) {
                     let err = CoreError::new(
                         ErrorCode::RuntimeOwnerShuttingDown,
-                        "local OmniDrop runtime host is shutting down",
+                        "local DazzDrop runtime host is shutting down",
                     );
                     return Err(emit_core_error(cli, &err, stderr));
                 }
@@ -2672,14 +2672,14 @@ async fn track_transfer_until_terminal<WOut: Write, WErr: Write>(
                 let Some(ev) = maybe_ev else {
                     let err = CoreError::new(
                         ErrorCode::RuntimeIpcUnavailable,
-                        "local OmniDrop runtime IPC stream closed during transfer",
+                        "local DazzDrop runtime IPC stream closed during transfer",
                     );
                     return emit_core_error(cli, &err, stderr);
                 };
                 if is_owner_shutting_down(&ev) {
                     let err = CoreError::new(
                         ErrorCode::RuntimeOwnerShuttingDown,
-                        "local OmniDrop runtime host is shutting down",
+                        "local DazzDrop runtime host is shutting down",
                     );
                     return emit_core_error(cli, &err, stderr);
                 }
@@ -2974,13 +2974,13 @@ async fn prompt_yes_no_with_pairing_events<WErr: Write>(
                 let Some(ev) = maybe_ev else {
                     return PromptOutcome::RemoteFailed(CoreError::new(
                         ErrorCode::RuntimeIpcUnavailable,
-                        "local OmniDrop runtime IPC stream closed",
+                        "local DazzDrop runtime IPC stream closed",
                     ));
                 };
                 if is_owner_shutting_down(&ev) {
                     return PromptOutcome::RemoteFailed(CoreError::new(
                         ErrorCode::RuntimeOwnerShuttingDown,
-                        "local OmniDrop runtime host is shutting down",
+                        "local DazzDrop runtime host is shutting down",
                     ));
                 }
                 if ev.event == EventKind::PairingFailed
@@ -3041,13 +3041,13 @@ async fn prompt_accept_offer_with_events<WErr: Write>(
                 let Some(ev) = maybe_ev else {
                     return OfferPromptDecision::RuntimeClosed(CoreError::new(
                         ErrorCode::RuntimeIpcUnavailable,
-                        "local OmniDrop runtime IPC stream closed",
+                        "local DazzDrop runtime IPC stream closed",
                     ));
                 };
                 if is_owner_shutting_down(&ev) {
                     return OfferPromptDecision::RuntimeClosed(CoreError::new(
                         ErrorCode::RuntimeOwnerShuttingDown,
-                        "local OmniDrop runtime host is shutting down",
+                        "local DazzDrop runtime host is shutting down",
                     ));
                 }
                 match ev.event {
@@ -3288,7 +3288,7 @@ async fn resolve_web_peer_ids(
     }
     Err(CoreError::new(
         ErrorCode::InvalidArgument,
-        "specify both `<session-id>` and `<peer-id>` (e.g. `omnidrop web approve <session-id> <peer-id>`)",
+        "specify both `<session-id>` and `<peer-id>` (e.g. `dazzdrop web approve <session-id> <peer-id>`)",
     ))
 }
 
@@ -3340,7 +3340,7 @@ async fn handle_web_create<WOut: Write, WErr: Write>(
     if args.detach && runtime.owner_kind() == RuntimeOwnerKind::CliEphemeral {
         let err = CoreError::new(
             ErrorCode::RuntimeDetachUnsupported,
-            "`web --detach` requires attaching to a persistent `desktop` or `daemon` host (start one with `omnidrop daemon start`)",
+            "`web --detach` requires attaching to a persistent `desktop` or `daemon` host (start one with `dazzdrop daemon start`)",
         );
         return emit_core_error(cli, &err, stderr);
     }
@@ -3351,7 +3351,7 @@ async fn handle_web_create<WOut: Write, WErr: Write>(
     {
         let _ = writeln!(
             stderr,
-            "warning: attached to an ephemeral CLI runtime; if its primary command exits this web session will close (start `omnidrop daemon start` for concurrent workflows)"
+            "warning: attached to an ephemeral CLI runtime; if its primary command exits this web session will close (start `dazzdrop daemon start` for concurrent workflows)"
         );
     }
 
@@ -3448,14 +3448,14 @@ async fn handle_web_create<WOut: Write, WErr: Write>(
                 let Some(ev) = maybe_ev else {
                     let err = CoreError::new(
                         ErrorCode::RuntimeIpcUnavailable,
-                        "local OmniDrop runtime IPC stream closed during web session",
+                        "local DazzDrop runtime IPC stream closed during web session",
                     );
                     return emit_core_error(cli, &err, stderr);
                 };
                 if is_owner_shutting_down(&ev) {
                     let err = CoreError::new(
                         ErrorCode::RuntimeOwnerShuttingDown,
-                        "local OmniDrop runtime host is shutting down",
+                        "local DazzDrop runtime host is shutting down",
                     );
                     return emit_core_error(cli, &err, stderr);
                 }
@@ -3574,7 +3574,7 @@ async fn handle_web_create<WOut: Write, WErr: Write>(
                                 } else {
                                     let _ = writeln!(
                                         stderr,
-                                        "Run `omnidrop web approve {session_id} {pending_peer_id}` to approve (or pass `-y/--yes` to auto-approve)."
+                                        "Run `dazzdrop web approve {session_id} {pending_peer_id}` to approve (or pass `-y/--yes` to auto-approve)."
                                     );
                                     let _ = stderr.flush();
                                 }
@@ -3712,7 +3712,7 @@ async fn handle_web_create<WOut: Write, WErr: Write>(
                         } else {
                             let _ = writeln!(
                                 stderr,
-                                "Run `omnidrop receive -y` to accept incoming transfer {tid}."
+                                "Run `dazzdrop receive -y` to accept incoming transfer {tid}."
                             );
                             let _ = stderr.flush();
                         }
@@ -3789,13 +3789,13 @@ async fn prompt_web_session_yes_no<WErr: Write>(
                 let Some(ev) = maybe_ev else {
                     return WebPromptOutcome::RuntimeClosed(CoreError::new(
                         ErrorCode::RuntimeIpcUnavailable,
-                        "local OmniDrop runtime IPC stream closed",
+                        "local DazzDrop runtime IPC stream closed",
                     ));
                 };
                 if is_owner_shutting_down(&ev) {
                     return WebPromptOutcome::RuntimeClosed(CoreError::new(
                         ErrorCode::RuntimeOwnerShuttingDown,
-                        "local OmniDrop runtime host is shutting down",
+                        "local DazzDrop runtime host is shutting down",
                     ));
                 }
                 if ev.event == EventKind::WebSessionUpdated
@@ -3915,7 +3915,7 @@ mod tests {
             Some(ProtocolKind::QuickShare)
         );
         assert_eq!(
-            validate_probe_endpoint("https://127.0.0.1:43210", Some(ProtocolKind::Omnidrop))
+            validate_probe_endpoint("https://127.0.0.1:43210", Some(ProtocolKind::Dazzdrop))
                 .unwrap_err()
                 .code,
             ErrorCode::InvalidArgument

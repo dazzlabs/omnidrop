@@ -1,11 +1,11 @@
 //! LocalSend v2.1 wire DTOs, endpoint parsing, path validation, and canonical
-//! OmniDrop [`DeviceEndpoint`] conversion (`specs/adapters.md` §5.1).
+//! DazzDrop [`DeviceEndpoint`] conversion (`specs/adapters.md` §5.1).
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use omnidrop_core::{
+use dazzdrop_core::{
     sanitize_relative_path, ChannelKind, CoreError, CoreResult, DeviceEndpoint, DeviceKind,
     ErrorCode, ProtocolKind, TimestampMs, TrustLevel,
 };
@@ -201,7 +201,7 @@ impl LocalSendPeer {
         format_base_url(&self.protocol, &self.ip.to_string(), self.port)
     }
 
-    /// Maps the peer's LocalSend `device_type` string into OmniDrop [`DeviceKind`].
+    /// Maps the peer's LocalSend `device_type` string into DazzDrop [`DeviceKind`].
     pub fn device_kind(&self) -> DeviceKind {
         map_device_type_to_kind(self.device_type.as_deref())
     }
@@ -218,13 +218,13 @@ impl LocalSendPeer {
 
     /// Maps this peer into a [`DiscoveredEndpoint`] suitable for [`crate::deduplicate_devices`].
     ///
-    /// Strictly leaves OmniDrop identity/trust fields empty (`Untrusted`, no keys).
+    /// Strictly leaves DazzDrop identity/trust fields empty (`Untrusted`, no keys).
     pub fn to_discovered_endpoint(&self) -> DiscoveredEndpoint {
         to_discovered_endpoint(self)
     }
 }
 
-/// Maps a [`LocalSendPeer`] into a canonical [`omnidrop_core::DeviceEndpoint`].
+/// Maps a [`LocalSendPeer`] into a canonical [`dazzdrop_core::DeviceEndpoint`].
 pub fn to_device_endpoint(peer: &LocalSendPeer) -> DeviceEndpoint {
     DeviceEndpoint {
         protocol: ProtocolKind::Localsend,
@@ -237,7 +237,7 @@ pub fn to_device_endpoint(peer: &LocalSendPeer) -> DeviceEndpoint {
 }
 
 /// Maps a [`LocalSendPeer`] into an adapter-level [`DiscoveredEndpoint`] carrying
-/// deterministic `LocalUnicastIp` correlation and zero OmniDrop trust state.
+/// deterministic `LocalUnicastIp` correlation and zero DazzDrop trust state.
 pub fn to_discovered_endpoint(peer: &LocalSendPeer) -> DiscoveredEndpoint {
     DiscoveredEndpoint {
         display_name: peer.alias.clone(),
@@ -251,7 +251,7 @@ pub fn to_discovered_endpoint(peer: &LocalSendPeer) -> DiscoveredEndpoint {
     }
 }
 
-/// Maps a LocalSend `deviceType` string to OmniDrop [`DeviceKind`].
+/// Maps a LocalSend `deviceType` string to DazzDrop [`DeviceKind`].
 pub fn map_device_type_to_kind(device_type: Option<&str>) -> DeviceKind {
     match device_type.map(|s| s.to_ascii_lowercase()).as_deref() {
         Some("mobile") => DeviceKind::Mobile,
@@ -260,7 +260,7 @@ pub fn map_device_type_to_kind(device_type: Option<&str>) -> DeviceKind {
     }
 }
 
-/// Maps OmniDrop [`DeviceKind`] to a canonical LocalSend `deviceType` string.
+/// Maps DazzDrop [`DeviceKind`] to a canonical LocalSend `deviceType` string.
 pub fn map_kind_to_device_type(kind: DeviceKind) -> &'static str {
     match kind {
         DeviceKind::Mobile => "mobile",
@@ -415,7 +415,7 @@ impl LocalSendEndpoint {
 }
 
 /// Validates every item in a [`PrepareUploadRequest`] against manifest limits and
-/// OmniDrop's unified relative-path confinement rules (`specs/protocol.md` §6.2 & §6.5).
+/// DazzDrop's unified relative-path confinement rules (`specs/protocol.md` §6.2 & §6.5).
 pub fn validate_prepare_upload_request(req: &PrepareUploadRequest) -> CoreResult<()> {
     if req.files.is_empty() {
         return Err(CoreError::new(
@@ -559,7 +559,7 @@ mod tests {
     #[test]
     fn wire_dtos_serialize_with_exact_localsend_v2_camel_case_fields() {
         let ann = LocalSendAnnouncement {
-            alias: "OmniDrop Mac".into(),
+            alias: "DazzDrop Mac".into(),
             version: LOCALSEND_PROTOCOL_VERSION.into(),
             device_model: Some("macOS".into()),
             device_type: Some("desktop".into()),

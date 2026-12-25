@@ -10,8 +10,8 @@ use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use dazzdrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode};
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
-use omnidrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use tokio::sync::mpsc;
@@ -112,7 +112,7 @@ impl AirDropMdnsDiscovery {
         let filter_id = peer_id.clone();
 
         let bridge_handle = thread::Builder::new()
-            .name("omnidrop-airdrop-mdns-bridge".to_string())
+            .name("dazzdrop-airdrop-mdns-bridge".to_string())
             .spawn(move || {
                 run_browse_bridge(browse_rx, event_tx, &filter_id);
             })
@@ -184,7 +184,7 @@ impl AirDropMdnsDiscovery {
         }
         let prop_refs: Vec<(&str, &str)> = props.iter().map(|(k, v)| (*k, v.as_str())).collect();
 
-        let host_name = format!("omnidrop-ad-{}.local.", self.local_peer_id);
+        let host_name = format!("dazzdrop-ad-{}.local.", self.local_peer_id);
         let service_info = ServiceInfo::new(
             AIRDROP_MDNS_SERVICE,
             &self.local_peer_id,

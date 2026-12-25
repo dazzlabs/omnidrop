@@ -1,4 +1,4 @@
-//! Persistent, lock-owning, local-IPC-serving OmniDrop runtime host
+//! Persistent, lock-owning, local-IPC-serving DazzDrop runtime host
 //! (`HostedRuntime`) and attached-client connection helper
 //! (`connect_hosted_ipc`) (`specs/protocol.md` §2.8 & §6.6,
 //! `docs/architecture.md` §6.1–§6.4).
@@ -13,23 +13,23 @@ use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use omnidrop_adapters::{AdapterRegistry, DiscoveredEndpoint};
-use omnidrop_core::{
+use dazzdrop_adapters::{AdapterRegistry, DiscoveredEndpoint};
+use dazzdrop_core::{
     ClientKind, CoreError, CoreResult, Device, DeviceKind, ErrorCode, LocalIdentity,
     ProtocolAdapterCapabilities, ProtocolAdapterConfig, ProtocolKind, ReceiveSettings,
     RuntimeInstanceInfo, RuntimeOwnerKind, TransferState,
 };
-use omnidrop_protocol::{
+use dazzdrop_protocol::{
     ControlRequest, ControlResponse, EventEnvelope, EventKind, IdentityKeypair,
 };
-use omnidrop_storage::{
+use dazzdrop_storage::{
     CredentialStore, DataDirLayout, FileRuntimeLock, FileRuntimeLockGuard, LockMetadata,
     PrivateFileCredentialStore, RecoveryReport, SqliteStateStore, StagingPaths, StateStore,
     CREDENTIAL_NAMESPACE, IPC_TOKEN_FILE_NAME,
 };
-use omnidrop_transport::{
-    LocalIpcDescriptor, LocalIpcHandler, LocalIpcTransportClient, LocalIpcTransportServer,
-    MdnsLanDiscovery, OmniDropLanServer, WebLocalServer,
+use dazzdrop_transport::{
+    DazzDropLanServer, LocalIpcDescriptor, LocalIpcHandler, LocalIpcTransportClient,
+    LocalIpcTransportServer, MdnsLanDiscovery, WebLocalServer,
 };
 use serde_json::json;
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, RwLock};
@@ -88,9 +88,9 @@ pub(crate) struct EngineMutableState {
     pub(crate) web_session_tokens: HashMap<String, String>,
     pub(crate) web_incoming_uploads: HashMap<String, WebIncomingUploadState>,
     pub(crate) web_outgoing_downloads: HashMap<String, HashSet<String>>,
-    /// Volatile short-TTL sender resume tokens keyed by `transfer_id` (`omnidrop` only).
+    /// Volatile short-TTL sender resume tokens keyed by `transfer_id` (`dazzdrop` only).
     pub(crate) sender_resume_entries: HashMap<String, SenderResumeEntry>,
-    /// Volatile short-TTL receiver partial staging state keyed by `resume_token` (`omnidrop` only).
+    /// Volatile short-TTL receiver partial staging state keyed by `resume_token` (`dazzdrop` only).
     pub(crate) receiver_resume_entries: HashMap<String, ReceiverResumeEntry>,
 }
 
@@ -100,7 +100,7 @@ pub(crate) struct EngineCore {
     pub(crate) store: SqliteStateStore,
     pub(crate) credentials: PrivateFileCredentialStore,
     pub(crate) keypair: Arc<IdentityKeypair>,
-    pub(crate) lan_server: Arc<OmniDropLanServer>,
+    pub(crate) lan_server: Arc<DazzDropLanServer>,
     pub(crate) lan_listen_addr: SocketAddr,
     pub(crate) mdns: Option<Arc<MdnsLanDiscovery>>,
     pub(crate) localsend_runtime: AsyncMutex<Option<LocalSendRuntimeHandle>>,
@@ -444,7 +444,7 @@ struct HostedResources {
     lock_guard: Option<FileRuntimeLockGuard>,
 }
 
-/// Exclusive lock-owning, SQLite-backed, local-IPC-serving OmniDrop runtime host.
+/// Exclusive lock-owning, SQLite-backed, local-IPC-serving DazzDrop runtime host.
 pub struct HostedRuntime {
     core: Arc<EngineCore>,
     recovery_report: RecoveryReport,
@@ -462,7 +462,7 @@ impl fmt::Debug for HostedRuntime {
 }
 
 impl HostedRuntime {
-    /// Starts a persistent, lock-owning, local-IPC-serving OmniDrop runtime
+    /// Starts a persistent, lock-owning, local-IPC-serving DazzDrop runtime
     /// rooted in `layout` for `owner_kind` using default options and host-adaptive adapters.
     pub async fn start(layout: DataDirLayout, owner_kind: RuntimeOwnerKind) -> CoreResult<Self> {
         Self::start_with_options(layout, owner_kind, HostedRuntimeOptions::default()).await
@@ -550,11 +550,11 @@ impl HostedRuntime {
         // GC orphan staging directories on startup without touching committed files.
         gc_startup_staging(&store, &settings, &recovery_report).await?;
 
-        // 5. Bind OmniDrop v1 LAN TCP server and optionally start mDNS discovery.
+        // 5. Bind DazzDrop v1 LAN TCP server and optionally start mDNS discovery.
         let lan_bind_addr = lan_flow::resolve_lan_bind_addr()?;
         let local_lan_info = Arc::new(RwLock::new(lan_flow::local_lan_peer_info(&identity)));
         let (lan_server, incoming_peer_rx) =
-            OmniDropLanServer::bind(lan_bind_addr, local_lan_info, Arc::clone(&keypair)).await?;
+            DazzDropLanServer::bind(lan_bind_addr, local_lan_info, Arc::clone(&keypair)).await?;
         let lan_listen_addr = lan_server.local_addr();
         let lan_server = Arc::new(lan_server);
 
@@ -656,7 +656,7 @@ impl HostedRuntime {
         //    bind local-only IPC server (0600), update `runtime.lock` metadata, and write
         //    `runtime.json` (0600).
         let ipc_server = if options.bind_ipc {
-            let ipc_token = omnidrop_storage::generate_random_token_hex();
+            let ipc_token = dazzdrop_storage::generate_random_token_hex();
             if let Err(err) =
                 layout.write_private_file(layout.ipc_token_path(), ipc_token.as_bytes())
             {
@@ -774,7 +774,7 @@ impl HostedRuntime {
         &self.core.layout
     }
 
-    /// Returns the bound OmniDrop Protocol v1 LAN TCP listener socket address.
+    /// Returns the bound DazzDrop Protocol v1 LAN TCP listener socket address.
     pub fn lan_listen_addr(&self) -> SocketAddr {
         self.core.lan_listen_addr
     }
@@ -1288,7 +1288,7 @@ async fn load_or_create_settings(
             cfg.pin_configured = false;
         }
 
-        if protocol == ProtocolKind::Omnidrop {
+        if protocol == ProtocolKind::Dazzdrop {
             cfg.enabled = true;
         } else {
             match adapters.set_enabled(protocol, cfg.enabled) {
@@ -1369,7 +1369,7 @@ pub(crate) fn cleanup_transfer_staging_dirs(
 }
 
 pub(crate) fn transfer_state_changed_payload(
-    transfer: &omnidrop_core::Transfer,
+    transfer: &dazzdrop_core::Transfer,
     previous_state: Option<TransferState>,
 ) -> serde_json::Value {
     let mut obj = serde_json::Map::new();

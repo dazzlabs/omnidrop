@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generate pure-SwiftUI Phosphor Icons vector catalog for OmniDrop Mobile.
+"""Generate pure-SwiftUI Phosphor Icons vector catalog for DazzDrop Mobile.
 
 Reads official Phosphor SVG path definitions from @phosphor-icons/react (MIT License)
 and converts them into zero-dependency SwiftUI Shape vector command tables:
-  - apps/mobile/OmniDrop/Shared/Views/MobileIcon.swift
+  - apps/mobile/DazzDrop/Shared/Views/MobileIcon.swift
 
 Usage:
     python3 scripts/generate_phosphor_icons.py --defs-dir /path/to/@phosphor-icons/react/dist/defs
@@ -469,7 +469,7 @@ def generate_mobile_icons(defs_dir: Path) -> str:
         "  import UIKit",
         "#endif",
         "",
-        "/// Semantic icon catalog for OmniDrop Mobile backed by pure-SwiftUI",
+        "/// Semantic icon catalog for DazzDrop Mobile backed by pure-SwiftUI",
         "/// Phosphor Icons vector geometry (MIT License) with zero external dependencies.",
         "public enum MobileSymbol: String, Codable, Sendable, Hashable, CaseIterable {",
     ]
@@ -626,7 +626,7 @@ def main() -> int:
     )
     args = parser.parse_args()
     defs_dir = find_phosphor_defs_dir(args.defs_dir)
-    target = ROOT / "apps/mobile/OmniDrop/Shared/Views/MobileIcon.swift"
+    target = ROOT / "apps/mobile/DazzDrop/Shared/Views/MobileIcon.swift"
     content = generate_mobile_icons(defs_dir)
     target.write_text(content, encoding="utf-8")
     print(f"Wrote {target.relative_to(ROOT)} ({len(content.splitlines())} lines)")

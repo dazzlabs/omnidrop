@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use omnidrop_adapters::airdrop::{
+use dazzdrop_adapters::airdrop::{
     generate_airdrop_peer_id, infer_device_kind_from_model, uti_to_mime, AirDropAdvertiseInfo,
     AirDropAskDecision, AirDropClient, AirDropClientConfig, AirDropDiscoveryEvent, AirDropEndpoint,
     AirDropIncomingAsk, AirDropLocalInfo, AirDropMdnsDiscovery, AirDropOutgoingItem, AirDropPeer,
@@ -16,15 +16,15 @@ use omnidrop_adapters::airdrop::{
     CpioExtractLimits, AIRDROP_DEFAULT_FLAGS, AIRDROP_MAX_ARCHIVE_ITEMS,
     DEFAULT_AIRDROP_PENDING_SESSION_TTL, DEFAULT_AIRDROP_REQUEST_TIMEOUT,
 };
-use omnidrop_core::{
+use dazzdrop_core::{
     sanitize_relative_path, validate_outgoing_route, AdapterStatus, AutoAcceptPolicy, ChannelKind,
     ConflictPolicy, ConflictResolution, CoreError, CoreResult, Device, DeviceEndpoint, DeviceKind,
     ErrorCode, ItemKind, LocalIdentity, ProtocolAdapterCapabilities, ProtocolKind, TimestampMs,
     Transfer, TransferDirection, TransferItem, TransferState, TrustLevel,
 };
-use omnidrop_protocol::{sha256_hex, EventKind, Sha256Hasher};
-use omnidrop_storage::{StagingPaths, StateStore};
-use omnidrop_transport::TransferProgressTick;
+use dazzdrop_protocol::{sha256_hex, EventKind, Sha256Hasher};
+use dazzdrop_storage::{StagingPaths, StateStore};
+use dazzdrop_transport::TransferProgressTick;
 use serde_json::{json, Value};
 use tokio::fs::File as TokioFile;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -79,11 +79,11 @@ impl std::fmt::Debug for AirDropRuntimeHandle {
 // -----------------------------------------------------------------------------
 
 pub(crate) fn resolve_airdrop_bind_addr() -> CoreResult<SocketAddr> {
-    match std::env::var("OMNIDROP_AIRDROP_BIND") {
+    match std::env::var("DAZZDROP_AIRDROP_BIND") {
         Ok(raw) if !raw.trim().is_empty() => raw.trim().parse::<SocketAddr>().map_err(|err| {
             CoreError::new(
                 ErrorCode::InvalidArgument,
-                format!("invalid OMNIDROP_AIRDROP_BIND '{}': {err}", raw.trim()),
+                format!("invalid DAZZDROP_AIRDROP_BIND '{}': {err}", raw.trim()),
             )
         }),
         _ => Ok(SocketAddr::from(([0, 0, 0, 0], 0))),
@@ -92,15 +92,15 @@ pub(crate) fn resolve_airdrop_bind_addr() -> CoreResult<SocketAddr> {
 
 pub(crate) fn resolve_airdrop_use_tls() -> bool {
     !matches!(
-        std::env::var("OMNIDROP_AIRDROP_PROTOCOL"),
+        std::env::var("DAZZDROP_AIRDROP_PROTOCOL"),
         Ok(raw) if raw.trim().eq_ignore_ascii_case("http")
     )
 }
 
 fn default_model_name(kind: DeviceKind) -> String {
     match kind {
-        DeviceKind::Mobile => "OmniDropMobile".to_string(),
-        DeviceKind::Desktop | DeviceKind::WebGuest => "OmniDropDesktop".to_string(),
+        DeviceKind::Mobile => "DazzDropMobile".to_string(),
+        DeviceKind::Desktop | DeviceKind::WebGuest => "DazzDropDesktop".to_string(),
     }
 }
 

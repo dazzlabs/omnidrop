@@ -1,13 +1,13 @@
-# OmniDrop 免安装网页端客户端规范
+# DazzDrop 免安装网页端客户端规范
 
 > **状态**: Draft v0.1  
 > **关联文档**: [README.md](../README.md) · [core.md](../core.md) · [adapters.md](../adapters.md) · [transport.md](../transport.md) · [protocol.md](../protocol.md) · [mobile.md](./mobile.md)
 
 ## 1. 定位与安全边界
 
-免安装网页端面向**未安装 OmniDrop 客户端的临时对端设备**，以标准现代浏览器作为零安装访客（`DeviceKind = web_guest`），与运行着本地运行时引擎并已开启 `WebSession` 的宿主设备（桌面端或移动端）完成一次性或短时双向传输。
+免安装网页端面向**未安装 DazzDrop 客户端的临时对端设备**，以标准现代浏览器作为零安装访客（`DeviceKind = web_guest`），与运行着本地运行时引擎并已开启 `WebSession` 的宿主设备（桌面端或移动端）完成一次性或短时双向传输。
 
-**协议专属边界**：所有 `WebSession` 与 `DeviceKind = web_guest` 会话及传输**恒定且仅运行在 OmniDrop 协议（`protocol = omnidrop`）之上**（`ProtocolAdapterCapabilities.supports_web_session == true`，承载通道仅限 `web_local` 或 `web_relay`，详见 [adapters.md](../adapters.md)），不暴露、也不经由任何第三方互通协议适配器（`quick_share`、`airdrop`、`localsend`）运行；会话内全部 `Transfer.protocol` 均永久锁定为 `omnidrop`。
+**协议专属边界**：所有 `WebSession` 与 `DeviceKind = web_guest` 会话及传输**恒定且仅运行在 DazzDrop 协议（`protocol = dazzdrop`）之上**（`ProtocolAdapterCapabilities.supports_web_session == true`，承载通道仅限 `web_local` 或 `web_relay`，详见 [adapters.md](../adapters.md)），不暴露、也不经由任何第三方互通协议适配器（`quick_share`、`airdrop`、`localsend`）运行；会话内全部 `Transfer.protocol` 均永久锁定为 `dazzdrop`。
 
 ### 核心安全与架构边界
 
@@ -21,13 +21,13 @@
 
 - **非云端文件分享站或网盘**：不支持宿主关闭后继续下载，不提供可长期传播的公开下载链接。
 - **非多访客群发房间**：一个 `WebSession` 严格 1-to-1 配对，不面向多名浏览器访客同时广播或多人互传。
-- **非独立端到端发现节点，亦不参与第三方互通协议**：浏览器访客不参与局域网 mDNS 广播，不运行 `quick_share`、`airdrop` 或 `localsend` 等第三方协议适配器，也不与其他未安装客户端的浏览器独立组网，必须依附于开启了 `omnidrop` `WebSession` 的原生宿主。
+- **非独立端到端发现节点，亦不参与第三方互通协议**：浏览器访客不参与局域网 mDNS 广播，不运行 `quick_share`、`airdrop` 或 `localsend` 等第三方协议适配器，也不与其他未安装客户端的浏览器独立组网，必须依附于开启了 `dazzdrop` `WebSession` 的原生宿主。
 
 ---
 
 ## 2. 连接路径、回落规则与密钥隔离
 
-免安装网页端严格运行在 OmniDrop 协议（`omnidrop`）内，遵循 [transport.md](../transport.md) 第 5 节与 [adapters.md](../adapters.md) 定义的通道优先级与零知识保障：`web_local` 优先，跨网或局域网受限时自动回落至 `web_relay`（通道回落仅发生在 `omnidrop` 协议内部，不涉及任何第三方协议）。
+免安装网页端严格运行在 DazzDrop 协议（`dazzdrop`）内，遵循 [transport.md](../transport.md) 第 5 节与 [adapters.md](../adapters.md) 定义的通道优先级与零知识保障：`web_local` 优先，跨网或局域网受限时自动回落至 `web_relay`（通道回落仅发生在 `dazzdrop` 协议内部，不涉及任何第三方协议）。
 
 ### 2.1 双路径接入与入口模式
 
@@ -36,7 +36,7 @@
 | 入口模式 / 连接路径 | 适用场景 | 接入地址结构 | 探测与回落语义 |
 | --- | --- | --- | --- |
 | **纯局域网直连（`web_local`）** | 宿主关闭中继（`allow_encrypted_relay == false`）、中继离线或显式锁定 `preferred_channel == web_local` | `https://<lan_host>:<port>/s/<session_token>#k=<session_secret>` | 浏览器直接连接宿主局域网临时端点，完全离线于公网；若与宿主不在同一局域网则无法连通，不会回落中继。 |
-| **中继辅助双路径（`web_local` 优先 -> `web_relay` 回落）** | 默认开启中继（`allow_encrypted_relay == true` 且未锁定 `web_local`） | `https://omnidrop.dazzlabs.io/s/<rendezvous_token>#k=<session_secret>&pk=<host_key_fingerprint>&lan=<lan_hints>`（或等效 `pairing_code`） | 浏览器加载页面后，先使用客户端独占 Fragment 中的 `lan_hints` 短超时探测宿主 `web_local` 端点；直连成功则锁定 `web_local`（流量不出局域网），不可达或跨网时无缝回落至 `web_relay` 建立零知识加密中继流，握手成功后锁定 `WebSession.channel` 并由宿主派发 `web_session.updated`。 |
+| **中继辅助双路径（`web_local` 优先 -> `web_relay` 回落）** | 默认开启中继（`allow_encrypted_relay == true` 且未锁定 `web_local`） | `https://dazzdrop.dazzlabs.io/s/<rendezvous_token>#k=<session_secret>&pk=<host_key_fingerprint>&lan=<lan_hints>`（或等效 `pairing_code`） | 浏览器加载页面后，先使用客户端独占 Fragment 中的 `lan_hints` 短超时探测宿主 `web_local` 端点；直连成功则锁定 `web_local`（流量不出局域网），不可达或跨网时无缝回落至 `web_relay` 建立零知识加密中继流，握手成功后锁定 `WebSession.channel` 并由宿主派发 `web_session.updated`。 |
 
 ### 2.2 客户端独占密钥材料（Client-Only Secret Material）
 
@@ -62,7 +62,7 @@ flowchart TD
     ProbeLocal --> ProbeRes{"web_local 是否可达？"}
     ProbeRes -- "是" --> LockLocal["锁定 web_local 直连通道"]
     LockLocal --> Handshake
-    ProbeRes -- "否（跨网或局域网隔离）" --> ConnRelay["2. 回落至 web_relay（连接 omnidrop.dazzlabs.io 零知识中继，不发送 Fragment 密钥）"]
+    ProbeRes -- "否（跨网或局域网隔离）" --> ConnRelay["2. 回落至 web_relay（连接 dazzdrop.dazzlabs.io 零知识中继，不发送 Fragment 密钥）"]
     EntryMode -- "手动输入 pairing_code" --> ConnRelay
     ConnRelay --> Handshake
     Handshake --> HandshakeRes{"握手与令牌校验"}
@@ -84,7 +84,7 @@ flowchart TD
 
 1. **接入与配对阶段（`active`）**：
    - **直接入口**：扫码或点击完整 `access_url` 后自动解析并发起加密连接，向访客展示宿主名称（经清洗的 `display_name`）与“正在等待宿主确认接入”状态；
-   - **手动入口**：访问根入口页（如 `omnidrop.dazzlabs.io`）时呈现极简的 `pairing_code` 输入表单；连续校验失败超过阈值时立即终止并返回 `PAIRING_VERIFICATION_FAILED`；
+   - **手动入口**：访问根入口页（如 `dazzdrop.dazzlabs.io`）时呈现极简的 `pairing_code` 输入表单；连续校验失败超过阈值时立即终止并返回 `PAIRING_VERIFICATION_FAILED`；
    - **等待批准期间**：页面提供“取消连接”按钮，并展示当前连接路径（局域网直连或加密中继）；收到宿主 `web_session.approve_peer` 后平滑过渡至活动工作区，收到 `web_session.reject_peer` 则立刻断开并提示 `WEB_SESSION_NOT_APPROVED`。
 
 2. **活动会话阶段（`paired`）— 按 `WebSessionMode` 声明式裁剪界面**：
@@ -194,7 +194,7 @@ flowchart TD
 - **为什么一个 `WebSession` 不允许多个浏览器访客同时加入？**  
   多访客共享同一二维码或短码会模糊身份归属与接收审批边界，且一旦链接被旁人截屏即可在宿主不知情的情况下混入同一通道。严格 1-to-1 绑定并在配对后立即作废令牌，能以最小认知负担保证排他性。
 - **为什么免安装网页端不暴露或运行第三方互通协议适配器（`quick_share`、`airdrop`、`localsend`）？**  
-  标准浏览器安全沙箱缺乏原始 UDP 组播、低功耗蓝牙（BLE）广播与近场点对点无线直连等底层网络与射频控制能力，无法可靠驱动第三方局域网或近场协议栈；同时，基于 OmniDrop 协议（`omnidrop`）的 `WebSession`（`web_local` / `web_relay`）已通过扫码和浏览器链接提供了跨平台、零安装的通用直连与中继可达性，将浏览器访客严格收口在 `omnidrop` 内可维持统一的端到端加密与单次审批安全模型。
+  标准浏览器安全沙箱缺乏原始 UDP 组播、低功耗蓝牙（BLE）广播与近场点对点无线直连等底层网络与射频控制能力，无法可靠驱动第三方局域网或近场协议栈；同时，基于 DazzDrop 协议（`dazzdrop`）的 `WebSession`（`web_local` / `web_relay`）已通过扫码和浏览器链接提供了跨平台、零安装的通用直连与中继可达性，将浏览器访客严格收口在 `dazzdrop` 内可维持统一的端到端加密与单次审批安全模型。
 
 ---
 

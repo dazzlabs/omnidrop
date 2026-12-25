@@ -1,4 +1,4 @@
-//! OmniDrop protocol crate: wire framing, E2E AEAD/pairing cryptography,
+//! DazzDrop protocol crate: wire framing, E2E AEAD/pairing cryptography,
 //! 41 canonical Control API DTOs, and 16 structured runtime event stream
 //! definitions (`specs/protocol.md`, `specs/transport.md` §6).
 
@@ -35,7 +35,7 @@ pub use wire::{
 mod tests {
     use std::collections::HashSet;
 
-    use omnidrop_core::{CoreError, ErrorCode};
+    use dazzdrop_core::{CoreError, ErrorCode};
     use serde_json::json;
 
     use super::*;
@@ -171,14 +171,14 @@ mod tests {
             ok_resp
         );
 
-        let core_err = CoreError::new(ErrorCode::InvalidArgument, "omnidrop cannot be disabled")
-            .with_details(json!({ "protocol": "omnidrop" }));
+        let core_err = CoreError::new(ErrorCode::InvalidArgument, "dazzdrop cannot be disabled")
+            .with_details(json!({ "protocol": "dazzdrop" }));
         let err_resp = ControlResponse::err("req-2", core_err.clone());
         let err_val = serde_json::to_value(&err_resp).unwrap();
         assert_eq!(err_val["ok"], false);
         assert_eq!(err_val["error"]["error_code"], "INVALID_ARGUMENT");
         assert_eq!(err_val["error"]["retryable"], false);
-        assert_eq!(err_val["error"]["details"]["protocol"], "omnidrop");
+        assert_eq!(err_val["error"]["details"]["protocol"], "dazzdrop");
 
         let err_back: ControlResponse = serde_json::from_value(err_val).unwrap();
         assert_eq!(err_back, err_resp);

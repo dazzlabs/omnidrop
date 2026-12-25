@@ -1,15 +1,15 @@
-//! Lean 7-command clap command tree and argument validation for `omnidrop`.
+//! Lean 7-command clap command tree and argument validation for `dazzdrop`.
 
 use std::ffi::OsString;
 use std::sync::OnceLock;
 
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
-use omnidrop_core::{ChannelKind, ConflictPolicy, ProtocolKind, TrustLevel};
-use omnidrop_protocol::PROTOCOL_VERSION;
+use dazzdrop_core::{ChannelKind, ConflictPolicy, ProtocolKind, TrustLevel};
+use dazzdrop_protocol::PROTOCOL_VERSION;
 
 use crate::help::render_command_help;
 
-/// Formatted version banner printed by `omnidrop --version` / `-V`.
+/// Formatted version banner printed by `dazzdrop --version` / `-V`.
 pub fn version_banner() -> &'static str {
     static BANNER: OnceLock<String> = OnceLock::new();
     BANNER
@@ -17,17 +17,17 @@ pub fn version_banner() -> &'static str {
             format!(
                 "{} (engine {}, protocol v{})",
                 env!("CARGO_PKG_VERSION"),
-                omnidrop_engine::version(),
+                dazzdrop_engine::version(),
                 PROTOCOL_VERSION
             )
         })
         .as_str()
 }
 
-/// Top-level `omnidrop` CLI entrypoint.
+/// Top-level `dazzdrop` CLI entrypoint.
 #[derive(Debug, Parser)]
 #[command(
-    name = "omnidrop",
+    name = "dazzdrop",
     about = "Drop files, folders, and text across devices from the command line.",
     propagate_version = false,
     arg_required_else_help = true,
@@ -113,8 +113,8 @@ fn attach_custom_help(cmd: clap::Command, path: &[&str]) -> clap::Command {
     cmd
 }
 
-/// Hidden automation flags backed by environment variables (`OMNIDROP_IPC`,
-/// `OMNIDROP_PROMPT_DISABLED`). Never shown in visible help output.
+/// Hidden automation flags backed by environment variables (`DAZZDROP_IPC`,
+/// `DAZZDROP_PROMPT_DISABLED`). Never shown in visible help output.
 #[derive(Debug, Clone, Default, Args)]
 pub struct GlobalArgs {
     /// Override local runtime IPC endpoint.
@@ -189,8 +189,8 @@ pub enum JsonOutput {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ProtocolArg {
-    #[value(name = "omnidrop")]
-    Omnidrop,
+    #[value(name = "dazzdrop")]
+    Dazzdrop,
     #[value(name = "localsend")]
     Localsend,
     #[value(name = "quick_share", alias = "quick-share")]
@@ -202,7 +202,7 @@ pub enum ProtocolArg {
 impl From<ProtocolArg> for ProtocolKind {
     fn from(value: ProtocolArg) -> Self {
         match value {
-            ProtocolArg::Omnidrop => Self::Omnidrop,
+            ProtocolArg::Dazzdrop => Self::Dazzdrop,
             ProtocolArg::Localsend => Self::Localsend,
             ProtocolArg::QuickShare => Self::QuickShare,
             ProtocolArg::Airdrop => Self::Airdrop,
@@ -297,7 +297,7 @@ impl From<TrustLevelArg> for TrustLevel {
 // Core commands: send, receive, device, web
 // -----------------------------------------------------------------------------
 
-/// `omnidrop send [path...]`.
+/// `dazzdrop send [path...]`.
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct SendArgs {
     /// File or directory paths to send, or `-` to read UTF-8 text from stdin.
@@ -308,7 +308,7 @@ pub struct SendArgs {
     #[arg(short = 'd', long = "to", alias = "device", value_name = "string")]
     pub device: Option<String>,
 
-    /// Protocol: {omnidrop|localsend|quick_share|airdrop}.
+    /// Protocol: {dazzdrop|localsend|quick_share|airdrop}.
     #[arg(short = 'p', long, value_enum, value_name = "string")]
     pub protocol: Option<ProtocolArg>,
 
@@ -377,7 +377,7 @@ impl SendArgs {
     }
 }
 
-/// `omnidrop receive`.
+/// `dazzdrop receive`.
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct ReceiveArgs {
     /// Save incoming files to directory.
@@ -430,12 +430,12 @@ pub struct ReceiveArgs {
     #[arg(long, hide = true, value_name = "seconds")]
     pub timeout: Option<u64>,
 
-    /// Hidden: accept only the specified comma-separated item IDs (`omnidrop` only).
+    /// Hidden: accept only the specified comma-separated item IDs (`dazzdrop` only).
     #[arg(long, hide = true, value_delimiter = ',', value_name = "item-ids")]
     pub select: Option<Vec<String>>,
 }
 
-/// `omnidrop device [subcommand]` (omitting subcommand defaults to `list`).
+/// `dazzdrop device [subcommand]` (omitting subcommand defaults to `list`).
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 #[command(args_conflicts_with_subcommands = true)]
 pub struct DeviceArgs {
@@ -446,7 +446,7 @@ pub struct DeviceArgs {
     pub command: Option<DeviceCommand>,
 }
 
-/// `omnidrop device <subcommand>`.
+/// `dazzdrop device <subcommand>`.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum DeviceCommand {
     /// List nearby and trusted devices.
@@ -616,7 +616,7 @@ pub struct DeviceProbeArgs {
     #[arg(value_name = "endpoint")]
     pub endpoint: String,
 
-    /// Protocol adapter to probe (`omnidrop`, `localsend`, `quick_share`, or `airdrop`).
+    /// Protocol adapter to probe (`dazzdrop`, `localsend`, `quick_share`, or `airdrop`).
     #[arg(short = 'p', long, value_enum, value_name = "string")]
     pub protocol: Option<ProtocolArg>,
 
@@ -635,7 +635,7 @@ pub struct DeviceProbeArgs {
     pub expected_device_id: Option<String>,
 }
 
-/// `omnidrop web [path...] [subcommand]`.
+/// `dazzdrop web [path...] [subcommand]`.
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 #[command(args_conflicts_with_subcommands = true)]
 pub struct WebArgs {
@@ -646,7 +646,7 @@ pub struct WebArgs {
     pub command: Option<WebCommand>,
 }
 
-/// `omnidrop web <subcommand>`.
+/// `dazzdrop web <subcommand>`.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum WebCommand {
     /// List active or recently closed web sessions.
@@ -775,7 +775,7 @@ pub struct WebListArgs {
 // Additional commands: status, config, daemon
 // -----------------------------------------------------------------------------
 
-/// `omnidrop status`.
+/// `dazzdrop status`.
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct StatusArgs {
     /// Show recent transfer history.
@@ -829,7 +829,7 @@ pub struct StatusArgs {
     pub json: Option<String>,
 }
 
-/// `omnidrop config <subcommand>`.
+/// `dazzdrop config <subcommand>`.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum ConfigCommand {
     /// List all configuration keys and values.
@@ -902,7 +902,7 @@ pub struct ConfigSetArgs {
     pub unset: bool,
 }
 
-/// `omnidrop daemon <subcommand>`.
+/// `dazzdrop daemon <subcommand>`.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum DaemonCommand {
     /// Start the headless persistent local runtime.
@@ -1136,15 +1136,15 @@ mod tests {
 
     #[test]
     fn version_flag_prints_expected_banner() {
-        let err = Cli::try_parse_args(["omnidrop", "--version"]).unwrap_err();
+        let err = Cli::try_parse_args(["dazzdrop", "--version"]).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::DisplayVersion);
         let rendered = err.to_string();
         assert_eq!(
             rendered.trim(),
             format!(
-                "omnidrop {} (engine {}, protocol v{PROTOCOL_VERSION})",
+                "dazzdrop {} (engine {}, protocol v{PROTOCOL_VERSION})",
                 env!("CARGO_PKG_VERSION"),
-                omnidrop_engine::version()
+                dazzdrop_engine::version()
             )
         );
     }
@@ -1153,7 +1153,7 @@ mod tests {
     fn parses_all_lean_7_commands_and_aliases() {
         let cases: &[&[&str]] = &[
             &[
-                "omnidrop",
+                "dazzdrop",
                 "send",
                 "./report.pdf",
                 "-d",
@@ -1165,11 +1165,11 @@ mod tests {
                 "--detach",
                 "--json",
             ],
-            &["omnidrop", "send", "--to", "dev-1", "--text", "hello"],
-            &["omnidrop", "send", "--device", "dev-1", "--clipboard"],
-            &["omnidrop", "send", "--json", "./file.txt", "-d", "dev-1"],
+            &["dazzdrop", "send", "--to", "dev-1", "--text", "hello"],
+            &["dazzdrop", "send", "--device", "dev-1", "--clipboard"],
+            &["dazzdrop", "send", "--json", "./file.txt", "-d", "dev-1"],
             &[
-                "omnidrop",
+                "dazzdrop",
                 "send",
                 "./file.txt",
                 "-d",
@@ -1177,7 +1177,7 @@ mod tests {
                 "--json=transfer_id,state",
             ],
             &[
-                "omnidrop",
+                "dazzdrop",
                 "receive",
                 "-o",
                 "/tmp/drops",
@@ -1187,25 +1187,25 @@ mod tests {
                 "-w",
                 "--json",
             ],
-            &["omnidrop", "receive", "--dir", "/tmp/drops", "--json=state"],
-            &["omnidrop", "device"],
-            &["omnidrop", "device", "--all", "-p", "omnidrop", "--json"],
-            &["omnidrop", "device", "list", "-w", "-p", "quick_share"],
-            &["omnidrop", "device", "ls", "--all", "--json"],
-            &["omnidrop", "device", "pair"],
-            &["omnidrop", "device", "pair", "--no-wait", "--json"],
-            &["omnidrop", "device", "pair", "123-456", "-y"],
-            &["omnidrop", "device", "pair", "--confirm", "pair-1"],
-            &["omnidrop", "device", "pair", "--reject", "pair-1"],
-            &["omnidrop", "device", "trust"],
-            &["omnidrop", "device", "trust", "dev-1"],
-            &["omnidrop", "device", "trust", "dev-1", "--trust"],
-            &["omnidrop", "device", "trust", "dev-1", "--untrust"],
-            &["omnidrop", "device", "trust", "dev-1", "--block"],
-            &["omnidrop", "device", "trust", "dev-1", "--remove"],
-            &["omnidrop", "device", "probe", "192.168.1.5:43210"],
+            &["dazzdrop", "receive", "--dir", "/tmp/drops", "--json=state"],
+            &["dazzdrop", "device"],
+            &["dazzdrop", "device", "--all", "-p", "dazzdrop", "--json"],
+            &["dazzdrop", "device", "list", "-w", "-p", "quick_share"],
+            &["dazzdrop", "device", "ls", "--all", "--json"],
+            &["dazzdrop", "device", "pair"],
+            &["dazzdrop", "device", "pair", "--no-wait", "--json"],
+            &["dazzdrop", "device", "pair", "123-456", "-y"],
+            &["dazzdrop", "device", "pair", "--confirm", "pair-1"],
+            &["dazzdrop", "device", "pair", "--reject", "pair-1"],
+            &["dazzdrop", "device", "trust"],
+            &["dazzdrop", "device", "trust", "dev-1"],
+            &["dazzdrop", "device", "trust", "dev-1", "--trust"],
+            &["dazzdrop", "device", "trust", "dev-1", "--untrust"],
+            &["dazzdrop", "device", "trust", "dev-1", "--block"],
+            &["dazzdrop", "device", "trust", "dev-1", "--remove"],
+            &["dazzdrop", "device", "probe", "192.168.1.5:43210"],
             &[
-                "omnidrop",
+                "dazzdrop",
                 "device",
                 "probe",
                 "192.168.1.5:53317",
@@ -1214,7 +1214,7 @@ mod tests {
                 "--json",
             ],
             &[
-                "omnidrop",
+                "dazzdrop",
                 "device",
                 "probe",
                 "192.168.1.5:54321",
@@ -1223,7 +1223,7 @@ mod tests {
                 "--json",
             ],
             &[
-                "omnidrop",
+                "dazzdrop",
                 "device",
                 "probe",
                 "https://192.168.1.5:8770",
@@ -1232,7 +1232,7 @@ mod tests {
                 "--json",
             ],
             &[
-                "omnidrop",
+                "dazzdrop",
                 "device",
                 "probe",
                 "192.168.1.5:8770",
@@ -1241,7 +1241,7 @@ mod tests {
                 "--json",
             ],
             &[
-                "omnidrop",
+                "dazzdrop",
                 "send",
                 "./file.txt",
                 "-d",
@@ -1251,38 +1251,38 @@ mod tests {
                 "--json",
             ],
             &[
-                "omnidrop",
+                "dazzdrop",
                 "send",
                 "--link",
-                "https://omnidrop.dazzlabs.io",
+                "https://dazzdrop.dazzlabs.io",
                 "-d",
                 "192.168.1.5:8770",
                 "-p",
                 "airdrop",
             ],
-            &["omnidrop", "web"],
-            &["omnidrop", "web", "--receive-only", "-y"],
+            &["dazzdrop", "web"],
+            &["dazzdrop", "web", "--receive-only", "-y"],
             &[
-                "omnidrop", "web", "./a.txt", "./b.txt", "--detach", "--json",
+                "dazzdrop", "web", "./a.txt", "./b.txt", "--detach", "--json",
             ],
-            &["omnidrop", "web", "--detach", "./a.txt"],
-            &["omnidrop", "web", "list", "--all", "--json"],
-            &["omnidrop", "web", "ls"],
-            &["omnidrop", "web", "approve", "ws-1", "guest-1"],
-            &["omnidrop", "web", "reject", "ws-1", "guest-1"],
-            &["omnidrop", "web", "close", "ws-1"],
-            &["omnidrop", "status", "--json"],
-            &["omnidrop", "status", "--history", "-L", "10", "--json"],
-            &["omnidrop", "status", "--cancel", "tr-1"],
-            &["omnidrop", "status", "--clear", "-f"],
-            &["omnidrop", "status", "-w"],
-            &["omnidrop", "config", "list", "--json"],
-            &["omnidrop", "config", "ls"],
-            &["omnidrop", "config", "get", "display_name", "--json"],
-            &["omnidrop", "config", "set", "localsend.enabled", "false"],
-            &["omnidrop", "daemon", "start", "--json"],
-            &["omnidrop", "daemon", "stop", "-f", "--json"],
-            &["omnidrop", "daemon", "status", "--json"],
+            &["dazzdrop", "web", "--detach", "./a.txt"],
+            &["dazzdrop", "web", "list", "--all", "--json"],
+            &["dazzdrop", "web", "ls"],
+            &["dazzdrop", "web", "approve", "ws-1", "guest-1"],
+            &["dazzdrop", "web", "reject", "ws-1", "guest-1"],
+            &["dazzdrop", "web", "close", "ws-1"],
+            &["dazzdrop", "status", "--json"],
+            &["dazzdrop", "status", "--history", "-L", "10", "--json"],
+            &["dazzdrop", "status", "--cancel", "tr-1"],
+            &["dazzdrop", "status", "--clear", "-f"],
+            &["dazzdrop", "status", "-w"],
+            &["dazzdrop", "config", "list", "--json"],
+            &["dazzdrop", "config", "ls"],
+            &["dazzdrop", "config", "get", "display_name", "--json"],
+            &["dazzdrop", "config", "set", "localsend.enabled", "false"],
+            &["dazzdrop", "daemon", "start", "--json"],
+            &["dazzdrop", "daemon", "stop", "-f", "--json"],
+            &["dazzdrop", "daemon", "status", "--json"],
         ];
 
         for argv in cases {
@@ -1296,19 +1296,19 @@ mod tests {
 
     #[test]
     fn plain_json_and_field_projection_both_work() {
-        let full_cli = Cli::try_parse_args(["omnidrop", "status", "--json"]).unwrap();
+        let full_cli = Cli::try_parse_args(["dazzdrop", "status", "--json"]).unwrap();
         assert_eq!(
             full_cli.parse_json_output(&["mode", "epoch"]).unwrap(),
             Some(JsonOutput::Full(vec!["mode".into(), "epoch".into()]))
         );
 
-        let proj_cli = Cli::try_parse_args(["omnidrop", "status", "--json=mode"]).unwrap();
+        let proj_cli = Cli::try_parse_args(["dazzdrop", "status", "--json=mode"]).unwrap();
         assert_eq!(
             proj_cli.parse_json_output(&["mode", "epoch"]).unwrap(),
             Some(JsonOutput::Fields(vec!["mode".into()]))
         );
 
-        let bad_cli = Cli::try_parse_args(["omnidrop", "status", "--json=bogus"]).unwrap();
+        let bad_cli = Cli::try_parse_args(["dazzdrop", "status", "--json=bogus"]).unwrap();
         let err = bad_cli.parse_json_output(&["mode", "epoch"]).unwrap_err();
         assert!(err.message.contains("bogus"));
         assert!(err.message.contains("mode, epoch"));
@@ -1316,21 +1316,21 @@ mod tests {
 
     #[test]
     fn rejects_invalid_flag_combinations() {
-        let pin_stdin = Cli::try_parse_args(["omnidrop", "send", "-", "--pin-stdin"]).unwrap();
+        let pin_stdin = Cli::try_parse_args(["dazzdrop", "send", "-", "--pin-stdin"]).unwrap();
         assert!(pin_stdin
             .validate()
             .unwrap_err()
             .message
             .contains("--pin-stdin"));
 
-        let limit_without_history = Cli::try_parse_args(["omnidrop", "status", "-L", "5"]).unwrap();
+        let limit_without_history = Cli::try_parse_args(["dazzdrop", "status", "-L", "5"]).unwrap();
         assert!(limit_without_history
             .validate()
             .unwrap_err()
             .message
             .contains("--history"));
 
-        let force_without_clear = Cli::try_parse_args(["omnidrop", "status", "-f"]).unwrap();
+        let force_without_clear = Cli::try_parse_args(["dazzdrop", "status", "-f"]).unwrap();
         assert!(force_without_clear
             .validate()
             .unwrap_err()
@@ -1338,7 +1338,7 @@ mod tests {
             .contains("--clear"));
 
         let trust_flag_without_id =
-            Cli::try_parse_args(["omnidrop", "device", "trust", "--block"]).unwrap();
+            Cli::try_parse_args(["dazzdrop", "device", "trust", "--block"]).unwrap();
         assert!(trust_flag_without_id
             .validate()
             .unwrap_err()

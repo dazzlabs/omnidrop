@@ -3,8 +3,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use omnidrop_core::{CoreError, CoreResult, ErrorCode};
-use omnidrop_protocol::sha256_hex;
+use dazzdrop_core::{CoreError, CoreResult, ErrorCode};
+use dazzdrop_protocol::sha256_hex;
 use rcgen::{CertificateParams, DnType, KeyPair, PKCS_ECDSA_P256_SHA256};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{ring, verify_tls12_signature, verify_tls13_signature, CryptoProvider};
@@ -61,7 +61,7 @@ impl LocalSendTlsIdentity {
         })?;
         params
             .distinguished_name
-            .push(DnType::CommonName, "OmniDrop LocalSend");
+            .push(DnType::CommonName, "DazzDrop LocalSend");
 
         let key_pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).map_err(|e| {
             CoreError::new(

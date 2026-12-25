@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use omnidrop_core::{
+use dazzdrop_core::{
     CoreError, CoreResult, ErrorCode, ItemKind, TransferDirection, TransferState, WebSessionMode,
     WebSessionState,
 };
-use omnidrop_protocol::sha256_hex;
-use omnidrop_transport::{
+use dazzdrop_protocol::sha256_hex;
+use dazzdrop_transport::{
     compute_web_guest_proof, constant_time_eq, map_core_error_to_http_status,
     verify_web_guest_proof, WebDownloadSource, WebGuestDownloadPayload, WebGuestEvent,
     WebGuestJoinRequest, WebGuestJoinResponse, WebGuestOfferItem, WebGuestOfferRequest,
@@ -1114,7 +1114,7 @@ fn guest_proof_and_http_error_status_mapping_are_exact() {
     assert_eq!(proof.len(), 64);
     assert_eq!(
         proof,
-        sha256_hex(b"omnidrop-web-v1:tok-1:nonce-abc:sec-xyz")
+        sha256_hex(b"dazzdrop-web-v1:tok-1:nonce-abc:sec-xyz")
     );
     assert!(verify_web_guest_proof(
         "tok-1",

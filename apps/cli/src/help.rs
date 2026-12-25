@@ -1,4 +1,4 @@
-//! Uniform custom help renderer for all `omnidrop` command levels
+//! Uniform custom help renderer for all `dazzdrop` command levels
 //! (root, command groups, and leaf commands).
 
 use std::fmt::Write as _;
@@ -14,7 +14,7 @@ struct HelpDoc {
 }
 
 /// Renders the custom help page for a command path (e.g. `&[]` for root,
-/// `&["send"]` for `omnidrop send`, `&["device", "pair"]` for `omnidrop device pair`).
+/// `&["send"]` for `dazzdrop send`, `&["device", "pair"]` for `dazzdrop device pair`).
 pub fn render_command_help(path: &[&str]) -> String {
     let doc = lookup_help_doc(path);
     render_doc(doc)
@@ -123,7 +123,7 @@ fn render_doc(doc: &HelpDoc) -> String {
 
 const ROOT_HELP: HelpDoc = HelpDoc {
     summary: "Drop files, folders, and text across devices from the command line.",
-    usage: &["omnidrop <command> [subcommand] [flags]"],
+    usage: &["dazzdrop <command> [subcommand] [flags]"],
     command_groups: &[
         (
             "CORE COMMANDS",
@@ -145,17 +145,17 @@ const ROOT_HELP: HelpDoc = HelpDoc {
     ],
     flags: &[
         ("-h, --help", "Show help for command"),
-        ("-V, --version", "Show omnidrop version"),
+        ("-V, --version", "Show dazzdrop version"),
     ],
     examples: &[
-        "$ omnidrop send ./report.pdf -d \"MacBook Pro\"",
-        "$ echo \"hello\" | omnidrop send -d \"MacBook Pro\"",
-        "$ omnidrop receive -o ~/Downloads -y",
-        "$ omnidrop web ./photos.zip",
+        "$ dazzdrop send ./report.pdf -d \"MacBook Pro\"",
+        "$ echo \"hello\" | dazzdrop send -d \"MacBook Pro\"",
+        "$ dazzdrop receive -o ~/Downloads -y",
+        "$ dazzdrop web ./photos.zip",
     ],
     learn_more: &[
-        "Use `omnidrop <command> --help` for more information about a command.",
-        "Environment: OMNIDROP_IPC, OMNIDROP_DATA_DIR, OMNIDROP_PROMPT_DISABLED, NO_COLOR",
+        "Use `dazzdrop <command> --help` for more information about a command.",
+        "Environment: DAZZDROP_IPC, DAZZDROP_DATA_DIR, DAZZDROP_PROMPT_DISABLED, NO_COLOR",
     ],
 };
 
@@ -165,13 +165,13 @@ const ROOT_HELP: HelpDoc = HelpDoc {
 
 const SEND_HELP: HelpDoc = HelpDoc {
     summary: "Send files, folders, or text to a device.",
-    usage: &["omnidrop send [path...] [flags]"],
+    usage: &["dazzdrop send [path...] [flags]"],
     command_groups: &[],
     flags: &[
         ("-d, --to <string>", "Target device name, ID, or host:port"),
         (
             "-p, --protocol <string>",
-            "Protocol: {omnidrop|localsend|quick_share|airdrop}",
+            "Protocol: {dazzdrop|localsend|quick_share|airdrop}",
         ),
         ("--text <string>", "Send text or link instead of files"),
         ("--clipboard", "Send current clipboard content"),
@@ -181,10 +181,10 @@ const SEND_HELP: HelpDoc = HelpDoc {
         ("-h, --help", "Show help for command"),
     ],
     examples: &[
-        "$ omnidrop send ./report.pdf -d \"MacBook Pro\"",
-        "$ omnidrop send ./notes.txt -d 192.168.1.20:53317 -p localsend",
-        "$ echo \"hello\" | omnidrop send -d \"MacBook Pro\"",
-        "$ omnidrop send ./archive.zip -d \"MacBook Pro\" --detach",
+        "$ dazzdrop send ./report.pdf -d \"MacBook Pro\"",
+        "$ dazzdrop send ./notes.txt -d 192.168.1.20:53317 -p localsend",
+        "$ echo \"hello\" | dazzdrop send -d \"MacBook Pro\"",
+        "$ dazzdrop send ./archive.zip -d \"MacBook Pro\" --detach",
     ],
     learn_more: &[
         "Omit `-d/--to` in an interactive terminal to pick from nearby devices.",
@@ -194,7 +194,7 @@ const SEND_HELP: HelpDoc = HelpDoc {
 
 const RECEIVE_HELP: HelpDoc = HelpDoc {
     summary: "Listen for and receive incoming transfers.",
-    usage: &["omnidrop receive [flags]"],
+    usage: &["dazzdrop receive [flags]"],
     command_groups: &[],
     flags: &[
         ("-o, --dir <path>", "Save incoming files to directory"),
@@ -208,9 +208,9 @@ const RECEIVE_HELP: HelpDoc = HelpDoc {
         ("-h, --help", "Show help for command"),
     ],
     examples: &[
-        "$ omnidrop receive",
-        "$ omnidrop receive -o ~/Downloads -y",
-        "$ omnidrop receive -f \"MacBook Pro\" -w",
+        "$ dazzdrop receive",
+        "$ dazzdrop receive -o ~/Downloads -y",
+        "$ dazzdrop receive -f \"MacBook Pro\" -w",
     ],
     learn_more: &["`-y/--yes` applies only to this command and does not change saved settings."],
 };
@@ -218,8 +218,8 @@ const RECEIVE_HELP: HelpDoc = HelpDoc {
 const DEVICE_HELP: HelpDoc = HelpDoc {
     summary: "Discover, pair, trust, and probe devices.",
     usage: &[
-        "omnidrop device [flags]",
-        "omnidrop device <command> [flags]",
+        "dazzdrop device [flags]",
+        "dazzdrop device <command> [flags]",
     ],
     command_groups: &[(
         "COMMANDS",
@@ -236,7 +236,7 @@ const DEVICE_HELP: HelpDoc = HelpDoc {
     flags: &[
         (
             "-p, --protocol <string>",
-            "Filter by protocol: {omnidrop|localsend|quick_share|airdrop}",
+            "Filter by protocol: {dazzdrop|localsend|quick_share|airdrop}",
         ),
         ("-w, --watch", "Watch for device updates continuously"),
         ("--all", "Include offline trusted devices"),
@@ -244,22 +244,22 @@ const DEVICE_HELP: HelpDoc = HelpDoc {
         ("-h, --help", "Show help for command"),
     ],
     examples: &[
-        "$ omnidrop device",
-        "$ omnidrop device ls -p localsend -w",
-        "$ omnidrop device pair",
-        "$ omnidrop device probe 192.168.1.20:53317 -p localsend",
+        "$ dazzdrop device",
+        "$ dazzdrop device ls -p localsend -w",
+        "$ dazzdrop device pair",
+        "$ dazzdrop device probe 192.168.1.20:53317 -p localsend",
     ],
-    learn_more: &["Use `omnidrop device <command> --help` for more information about a command."],
+    learn_more: &["Use `dazzdrop device <command> --help` for more information about a command."],
 };
 
 const DEVICE_LIST_HELP: HelpDoc = HelpDoc {
     summary: "List nearby and trusted devices.",
-    usage: &["omnidrop device list [flags]"],
+    usage: &["dazzdrop device list [flags]"],
     command_groups: &[],
     flags: &[
         (
             "-p, --protocol <string>",
-            "Filter by protocol: {omnidrop|localsend|quick_share|airdrop}",
+            "Filter by protocol: {dazzdrop|localsend|quick_share|airdrop}",
         ),
         ("-w, --watch", "Watch for device updates continuously"),
         ("--all", "Include offline trusted devices"),
@@ -267,16 +267,16 @@ const DEVICE_LIST_HELP: HelpDoc = HelpDoc {
         ("-h, --help", "Show help for command"),
     ],
     examples: &[
-        "$ omnidrop device list",
-        "$ omnidrop device ls --all --json",
-        "$ omnidrop device ls -p omnidrop -w",
+        "$ dazzdrop device list",
+        "$ dazzdrop device ls --all --json",
+        "$ dazzdrop device ls -p dazzdrop -w",
     ],
     learn_more: &[],
 };
 
 const DEVICE_PAIR_HELP: HelpDoc = HelpDoc {
     summary: "Create a pairing invitation or join an existing pairing.",
-    usage: &["omnidrop device pair [qr-or-code] [flags]"],
+    usage: &["dazzdrop device pair [qr-or-code] [flags]"],
     command_groups: &[],
     flags: &[
         ("--confirm <string>", "Confirm a pending pairing by ID"),
@@ -287,10 +287,10 @@ const DEVICE_PAIR_HELP: HelpDoc = HelpDoc {
         ("-h, --help", "Show help for command"),
     ],
     examples: &[
-        "$ omnidrop device pair",
-        "$ omnidrop device pair 123-456",
-        "$ omnidrop device pair --no-wait --json",
-        "$ omnidrop device pair --confirm pair_123",
+        "$ dazzdrop device pair",
+        "$ dazzdrop device pair 123-456",
+        "$ dazzdrop device pair --no-wait --json",
+        "$ dazzdrop device pair --confirm pair_123",
     ],
     learn_more: &[
         "Omit `[qr-or-code]` to create a new pairing invitation; pass a QR payload, code, or device ID to join.",
@@ -299,7 +299,7 @@ const DEVICE_PAIR_HELP: HelpDoc = HelpDoc {
 
 const DEVICE_TRUST_HELP: HelpDoc = HelpDoc {
     summary: "View or manage trusted devices.",
-    usage: &["omnidrop device trust [device-id] [flags]"],
+    usage: &["dazzdrop device trust [device-id] [flags]"],
     command_groups: &[],
     flags: &[
         (
@@ -313,31 +313,31 @@ const DEVICE_TRUST_HELP: HelpDoc = HelpDoc {
         ("-h, --help", "Show help for command"),
     ],
     examples: &[
-        "$ omnidrop device trust",
-        "$ omnidrop device trust dev_123 --block",
-        "$ omnidrop device trust dev_123 --remove",
+        "$ dazzdrop device trust",
+        "$ dazzdrop device trust dev_123 --block",
+        "$ dazzdrop device trust dev_123 --remove",
     ],
     learn_more: &["Omit `[device-id]` to list all saved trust records."],
 };
 
 const DEVICE_PROBE_HELP: HelpDoc = HelpDoc {
     summary: "Probe a device endpoint directly by address.",
-    usage: &["omnidrop device probe <endpoint> [flags]"],
+    usage: &["dazzdrop device probe <endpoint> [flags]"],
     command_groups: &[],
     flags: &[
         (
             "-p, --protocol <string>",
-            "Protocol: {omnidrop|localsend|quick_share|airdrop}",
+            "Protocol: {dazzdrop|localsend|quick_share|airdrop}",
         ),
         ("--json", "Output result as JSON"),
         ("-h, --help", "Show help for command"),
     ],
     examples: &[
-        "$ omnidrop device probe 192.168.1.20:43210",
-        "$ omnidrop device probe 192.168.1.20:53317 -p localsend",
-        "$ omnidrop device probe 192.168.1.20:54321 -p quick_share",
-        "$ omnidrop device probe https://192.168.1.20:8770 -p airdrop",
-        "$ omnidrop device probe https://192.168.1.20:53317",
+        "$ dazzdrop device probe 192.168.1.20:43210",
+        "$ dazzdrop device probe 192.168.1.20:53317 -p localsend",
+        "$ dazzdrop device probe 192.168.1.20:54321 -p quick_share",
+        "$ dazzdrop device probe https://192.168.1.20:8770 -p airdrop",
+        "$ dazzdrop device probe https://192.168.1.20:53317",
     ],
     learn_more: &[],
 };
@@ -345,8 +345,8 @@ const DEVICE_PROBE_HELP: HelpDoc = HelpDoc {
 const WEB_HELP: HelpDoc = HelpDoc {
     summary: "Share with a browser using a temporary web session.",
     usage: &[
-        "omnidrop web [path...] [flags]",
-        "omnidrop web <command> [flags]",
+        "dazzdrop web [path...] [flags]",
+        "dazzdrop web <command> [flags]",
     ],
     command_groups: &[(
         "COMMANDS",
@@ -368,60 +368,60 @@ const WEB_HELP: HelpDoc = HelpDoc {
         ("-h, --help", "Show help for command"),
     ],
     examples: &[
-        "$ omnidrop web",
-        "$ omnidrop web ./report.pdf --detach",
-        "$ omnidrop web --receive-only -y",
-        "$ omnidrop web ls",
+        "$ dazzdrop web",
+        "$ dazzdrop web ./report.pdf --detach",
+        "$ dazzdrop web --receive-only -y",
+        "$ dazzdrop web ls",
     ],
-    learn_more: &["Use `omnidrop web <command> --help` for more information about a command."],
+    learn_more: &["Use `dazzdrop web <command> --help` for more information about a command."],
 };
 
 const WEB_LIST_HELP: HelpDoc = HelpDoc {
     summary: "List active or recently closed web sessions.",
-    usage: &["omnidrop web list [flags]"],
+    usage: &["dazzdrop web list [flags]"],
     command_groups: &[],
     flags: &[
         ("--all", "Include closed and expired sessions"),
         ("--json", "Output result as JSON"),
         ("-h, --help", "Show help for command"),
     ],
-    examples: &["$ omnidrop web ls", "$ omnidrop web list --all --json"],
+    examples: &["$ dazzdrop web ls", "$ dazzdrop web list --all --json"],
     learn_more: &[],
 };
 
 const WEB_APPROVE_HELP: HelpDoc = HelpDoc {
     summary: "Approve a pending browser guest for a web session.",
-    usage: &["omnidrop web approve <session-id> <peer-id> [flags]"],
+    usage: &["dazzdrop web approve <session-id> <peer-id> [flags]"],
     command_groups: &[],
     flags: &[
         ("--json", "Output result as JSON"),
         ("-h, --help", "Show help for command"),
     ],
-    examples: &["$ omnidrop web approve ws_123 guest_456"],
+    examples: &["$ dazzdrop web approve ws_123 guest_456"],
     learn_more: &[],
 };
 
 const WEB_REJECT_HELP: HelpDoc = HelpDoc {
     summary: "Reject a pending browser guest for a web session.",
-    usage: &["omnidrop web reject <session-id> <peer-id> [flags]"],
+    usage: &["dazzdrop web reject <session-id> <peer-id> [flags]"],
     command_groups: &[],
     flags: &[
         ("--json", "Output result as JSON"),
         ("-h, --help", "Show help for command"),
     ],
-    examples: &["$ omnidrop web reject ws_123 guest_456"],
+    examples: &["$ dazzdrop web reject ws_123 guest_456"],
     learn_more: &[],
 };
 
 const WEB_CLOSE_HELP: HelpDoc = HelpDoc {
     summary: "Close an active web session and revoke its access token.",
-    usage: &["omnidrop web close <session-id> [flags]"],
+    usage: &["dazzdrop web close <session-id> [flags]"],
     command_groups: &[],
     flags: &[
         ("--json", "Output result as JSON"),
         ("-h, --help", "Show help for command"),
     ],
-    examples: &["$ omnidrop web close ws_123"],
+    examples: &["$ dazzdrop web close ws_123"],
     learn_more: &[],
 };
 
@@ -431,7 +431,7 @@ const WEB_CLOSE_HELP: HelpDoc = HelpDoc {
 
 const STATUS_HELP: HelpDoc = HelpDoc {
     summary: "Show runtime status, protocol adapters, and transfers.",
-    usage: &["omnidrop status [flags]"],
+    usage: &["dazzdrop status [flags]"],
     command_groups: &[],
     flags: &[
         ("--history", "Show recent transfer history"),
@@ -447,17 +447,17 @@ const STATUS_HELP: HelpDoc = HelpDoc {
         ("-h, --help", "Show help for command"),
     ],
     examples: &[
-        "$ omnidrop status",
-        "$ omnidrop status --history -L 10",
-        "$ omnidrop status --cancel tr_123",
-        "$ omnidrop status --clear -f",
+        "$ dazzdrop status",
+        "$ dazzdrop status --history -L 10",
+        "$ dazzdrop status --cancel tr_123",
+        "$ dazzdrop status --clear -f",
     ],
     learn_more: &[],
 };
 
 const CONFIG_HELP: HelpDoc = HelpDoc {
     summary: "View and update local identity, receive settings, and protocol controls.",
-    usage: &["omnidrop config <command> [flags]"],
+    usage: &["dazzdrop config <command> [flags]"],
     command_groups: &[(
         "COMMANDS",
         &[
@@ -468,61 +468,61 @@ const CONFIG_HELP: HelpDoc = HelpDoc {
     )],
     flags: &[("-h, --help", "Show help for command")],
     examples: &[
-        "$ omnidrop config ls",
-        "$ omnidrop config get display_name",
-        "$ omnidrop config set display_name \"Workstation\"",
-        "$ omnidrop config set localsend.enabled false",
+        "$ dazzdrop config ls",
+        "$ dazzdrop config get display_name",
+        "$ dazzdrop config set display_name \"Workstation\"",
+        "$ dazzdrop config set localsend.enabled false",
     ],
-    learn_more: &["Use `omnidrop config <command> --help` for more information about a command."],
+    learn_more: &["Use `dazzdrop config <command> --help` for more information about a command."],
 };
 
 const CONFIG_LIST_HELP: HelpDoc = HelpDoc {
     summary: "List all configuration keys and values.",
-    usage: &["omnidrop config list [flags]"],
+    usage: &["dazzdrop config list [flags]"],
     command_groups: &[],
     flags: &[
         ("--json", "Output result as JSON"),
         ("-h, --help", "Show help for command"),
     ],
-    examples: &["$ omnidrop config ls", "$ omnidrop config list --json"],
+    examples: &["$ dazzdrop config ls", "$ dazzdrop config list --json"],
     learn_more: &[],
 };
 
 const CONFIG_GET_HELP: HelpDoc = HelpDoc {
     summary: "Read a single configuration key.",
-    usage: &["omnidrop config get <key> [flags]"],
+    usage: &["dazzdrop config get <key> [flags]"],
     command_groups: &[],
     flags: &[
         ("--json", "Output result as JSON"),
         ("-h, --help", "Show help for command"),
     ],
     examples: &[
-        "$ omnidrop config get display_name",
-        "$ omnidrop config get localsend.pin_configured",
+        "$ dazzdrop config get display_name",
+        "$ dazzdrop config get localsend.pin_configured",
     ],
     learn_more: &[],
 };
 
 const CONFIG_SET_HELP: HelpDoc = HelpDoc {
     summary: "Update a configuration key or protocol control.",
-    usage: &["omnidrop config set <key> <value> [flags]"],
+    usage: &["dazzdrop config set <key> <value> [flags]"],
     command_groups: &[],
     flags: &[
         ("--json", "Output result as JSON"),
         ("-h, --help", "Show help for command"),
     ],
     examples: &[
-        "$ omnidrop config set display_name \"Workstation\"",
-        "$ omnidrop config set receive_directory ~/Downloads",
-        "$ omnidrop config set localsend.enabled false",
-        "$ omnidrop config set localsend.require_pin true",
+        "$ dazzdrop config set display_name \"Workstation\"",
+        "$ dazzdrop config set receive_directory ~/Downloads",
+        "$ dazzdrop config set localsend.enabled false",
+        "$ dazzdrop config set localsend.require_pin true",
     ],
     learn_more: &["Protocol keys: <protocol>.enabled, <protocol>.require_pin, <protocol>.pin."],
 };
 
 const DAEMON_HELP: HelpDoc = HelpDoc {
     summary: "Manage the background persistent local runtime daemon.",
-    usage: &["omnidrop daemon <command> [flags]"],
+    usage: &["dazzdrop daemon <command> [flags]"],
     command_groups: &[(
         "COMMANDS",
         &[
@@ -533,49 +533,49 @@ const DAEMON_HELP: HelpDoc = HelpDoc {
     )],
     flags: &[("-h, --help", "Show help for command")],
     examples: &[
-        "$ omnidrop daemon start",
-        "$ omnidrop daemon status",
-        "$ omnidrop daemon stop",
+        "$ dazzdrop daemon start",
+        "$ dazzdrop daemon status",
+        "$ dazzdrop daemon stop",
     ],
-    learn_more: &["Use `omnidrop daemon <command> --help` for more information about a command."],
+    learn_more: &["Use `dazzdrop daemon <command> --help` for more information about a command."],
 };
 
 const DAEMON_START_HELP: HelpDoc = HelpDoc {
     summary: "Start the headless persistent local runtime daemon.",
-    usage: &["omnidrop daemon start [flags]"],
+    usage: &["dazzdrop daemon start [flags]"],
     command_groups: &[],
     flags: &[
         ("--json", "Output startup info as JSON"),
         ("-h, --help", "Show help for command"),
     ],
-    examples: &["$ omnidrop daemon start"],
+    examples: &["$ dazzdrop daemon start"],
     learn_more: &[],
 };
 
 const DAEMON_STOP_HELP: HelpDoc = HelpDoc {
     summary: "Stop the running headless local runtime daemon.",
-    usage: &["omnidrop daemon stop [flags]"],
+    usage: &["dazzdrop daemon stop [flags]"],
     command_groups: &[],
     flags: &[
         ("-f, --force", "Abort active transfers and stop immediately"),
         ("--json", "Output result as JSON"),
         ("-h, --help", "Show help for command"),
     ],
-    examples: &["$ omnidrop daemon stop", "$ omnidrop daemon stop -f"],
+    examples: &["$ dazzdrop daemon stop", "$ dazzdrop daemon stop -f"],
     learn_more: &[],
 };
 
 const DAEMON_STATUS_HELP: HelpDoc = HelpDoc {
-    summary: "Check whether a local OmniDrop runtime host is active.",
-    usage: &["omnidrop daemon status [flags]"],
+    summary: "Check whether a local DazzDrop runtime host is active.",
+    usage: &["dazzdrop daemon status [flags]"],
     command_groups: &[],
     flags: &[
         ("--json", "Output runtime info as JSON"),
         ("-h, --help", "Show help for command"),
     ],
     examples: &[
-        "$ omnidrop daemon status",
-        "$ omnidrop daemon status --json",
+        "$ dazzdrop daemon status",
+        "$ dazzdrop daemon status --json",
     ],
     learn_more: &[],
 };
@@ -626,12 +626,12 @@ mod tests {
                 "found default clap section header in {path:?}:\n{rendered}"
             );
             assert!(
-                !rendered.contains("(omnidrop only)"),
-                "found jargon '(omnidrop only)' in {path:?}:\n{rendered}"
+                !rendered.contains("(dazzdrop only)"),
+                "found jargon '(dazzdrop only)' in {path:?}:\n{rendered}"
             );
             assert!(
-                !rendered.contains("(overrides OMNIDROP_IPC)"),
-                "found jargon '(overrides OMNIDROP_IPC)' in {path:?}:\n{rendered}"
+                !rendered.contains("(overrides DAZZDROP_IPC)"),
+                "found jargon '(overrides DAZZDROP_IPC)' in {path:?}:\n{rendered}"
             );
             assert!(
                 !rendered.contains("--ipc") && !rendered.contains("--non-interactive"),

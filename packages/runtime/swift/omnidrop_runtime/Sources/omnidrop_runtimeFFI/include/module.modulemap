@@ -1,4 +1,0 @@
-module omnidrop_runtimeFFI {
-    header "omnidrop_runtimeFFI.h"
-    export *
-}

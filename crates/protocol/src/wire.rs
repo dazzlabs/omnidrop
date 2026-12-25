@@ -1,15 +1,15 @@
-//! OmniDrop peer-to-peer wire framing, handshake payloads, and binary chunk
+//! DazzDrop peer-to-peer wire framing, handshake payloads, and binary chunk
 //! codecs (`specs/protocol.md` §4).
 
 use std::fmt;
 
-use omnidrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode, ItemKind, ItemThumbnail};
+use dazzdrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode, ItemKind, ItemThumbnail};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::{AeadChannel, Sha256Hasher};
 
-/// Current OmniDrop wire protocol version negotiated during `HELLO` / `HELLO_ACK`.
+/// Current DazzDrop wire protocol version negotiated during `HELLO` / `HELLO_ACK`.
 pub const PROTOCOL_VERSION: u16 = 1;
 
 /// Recommended default maximum chunk size (256 KiB) per `specs/protocol.md` §4.2.
@@ -33,9 +33,9 @@ pub const ENCRYPTED_FRAME_HEADER_LEN: usize = 1 + 8 + 4;
 /// Poly1305 AEAD authentication tag overhead in bytes.
 pub const AEAD_TAG_LEN: usize = 16;
 
-const HANDSHAKE_TRANSCRIPT_DOMAIN: &[u8] = b"omnidrop-v1-handshake-transcript";
+const HANDSHAKE_TRANSCRIPT_DOMAIN: &[u8] = b"dazzdrop-v1-handshake-transcript";
 
-/// Wire frame kinds exchanged over an OmniDrop peer-to-peer stream.
+/// Wire frame kinds exchanged over an DazzDrop peer-to-peer stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum WireFrameKind {
@@ -179,7 +179,7 @@ impl WireFrameHeader {
     }
 }
 
-/// Purpose declared in an OmniDrop v1 `HELLO` handshake frame.
+/// Purpose declared in an DazzDrop v1 `HELLO` handshake frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HandshakePurpose {
@@ -229,7 +229,7 @@ pub struct WireOfferItem {
 }
 
 /// Verified partial-staging resume state reported by a receiver for a single item
-/// during an `omnidrop` short-TTL resume handshake.
+/// during an `dazzdrop` short-TTL resume handshake.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireItemResumeState {
     pub item_id: String,

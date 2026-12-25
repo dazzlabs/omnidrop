@@ -4,11 +4,11 @@ use std::path::Path;
 use std::sync::Once;
 use std::time::Duration;
 
-use omnidrop_core::{ClientKind, ErrorCode, RuntimeOwnerKind, WebSessionState};
-use omnidrop_engine::{HostedRuntime, HostedRuntimeOptions};
-use omnidrop_protocol::{ControlMethod, ControlRequest, EventEnvelope, EventKind};
-use omnidrop_storage::{DataDirLayout, SqliteStateStore, StateStore};
-use omnidrop_transport::compute_web_guest_proof;
+use dazzdrop_core::{ClientKind, ErrorCode, RuntimeOwnerKind, WebSessionState};
+use dazzdrop_engine::{HostedRuntime, HostedRuntimeOptions};
+use dazzdrop_protocol::{ControlMethod, ControlRequest, EventEnvelope, EventKind};
+use dazzdrop_storage::{DataDirLayout, SqliteStateStore, StateStore};
+use dazzdrop_transport::compute_web_guest_proof;
 use serde_json::{json, Value};
 use tempfile::tempdir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 fn disable_mdns_for_isolated_tests() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
-        std::env::set_var("OMNIDROP_DISABLE_MDNS", "1");
+        std::env::set_var("DAZZDROP_DISABLE_MDNS", "1");
     });
 }
 
@@ -40,7 +40,7 @@ async fn start_test_host(
         HostedRuntimeOptions {
             bind_ipc: false,
             default_receive_dir: Some(recv_dir.clone()),
-            device_kind: omnidrop_core::DeviceKind::Desktop,
+            device_kind: dazzdrop_core::DeviceKind::Desktop,
         },
     )
     .await
@@ -251,7 +251,7 @@ async fn localsend_e2e_file_and_text_mandatory_confirmation_under_trusted_only()
         .map(|i| ((i * 17 + 5) % 251) as u8)
         .collect();
     fs::write(&src_file, &file_bytes).unwrap();
-    let text_payload = "OmniDrop <-> LocalSend v2 UTF-8 text message 🌍!";
+    let text_payload = "DazzDrop <-> LocalSend v2 UTF-8 text message 🌍!";
 
     // Send both file + text over `localsend`.
     let send_resp = sender
@@ -746,7 +746,7 @@ async fn web_session_e2e_bidirectional_preset_download_upload_and_disconnect_aud
         .contains("text/html"));
     let html_body = String::from_utf8_lossy(&html_resp.body);
     assert!(html_body.to_ascii_lowercase().contains("<!doctype html>"));
-    assert!(html_body.contains("OmniDrop"));
+    assert!(html_body.contains("DazzDrop"));
 
     // 4. `POST /join` with invalid proof fails 401 (`WEB_SESSION_TOKEN_INVALID`).
     let bad_join_body = serde_json::to_vec(&json!({
@@ -921,7 +921,7 @@ async fn web_session_e2e_bidirectional_preset_download_upload_and_disconnect_aud
             && ev.payload["transfer"]["transfer_id"] == upload_tid
     })
     .await;
-    assert_eq!(offer_ev.payload["protocol"], "omnidrop");
+    assert_eq!(offer_ev.payload["protocol"], "dazzdrop");
     assert_eq!(offer_ev.payload["channel"], "web_local");
     assert_eq!(offer_ev.payload["auto_accepted"], false);
 
@@ -1126,7 +1126,7 @@ async fn localsend_e2e_auto_creates_missing_receive_directory_and_handles_unicod
 
     // Configure receiver with a nested `default_receive_dir` that does NOT exist yet on disk.
     let recv_data_dir = tmp.path().join("MissingDirReceiver-data");
-    let missing_recv_dir = tmp.path().join("missing").join("nested").join("OmniDrop");
+    let missing_recv_dir = tmp.path().join("missing").join("nested").join("DazzDrop");
     assert!(!missing_recv_dir.exists());
 
     let receiver = HostedRuntime::start_with_options(
@@ -1135,7 +1135,7 @@ async fn localsend_e2e_auto_creates_missing_receive_directory_and_handles_unicod
         HostedRuntimeOptions {
             bind_ipc: false,
             default_receive_dir: Some(missing_recv_dir.clone()),
-            device_kind: omnidrop_core::DeviceKind::Desktop,
+            device_kind: dazzdrop_core::DeviceKind::Desktop,
         },
     )
     .await
@@ -1228,7 +1228,7 @@ async fn localsend_e2e_auto_creates_missing_receive_directory_and_handles_unicod
     assert_eq!(fs::read(&committed).unwrap(), file_bytes);
 
     // 2. Accept a second file with an explicit non-existent override `receive_directory`
-    //    (matching `omnidrop receive -o ~/Downloads/MyDrop`).
+    //    (matching `dazzdrop receive -o ~/Downloads/MyDrop`).
     let override_dir = tmp.path().join("explicit-override").join("MyDrop");
     assert!(!override_dir.exists());
 

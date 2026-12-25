@@ -4,9 +4,9 @@
 
 use std::io::{self, Read, Write};
 
+use dazzdrop_core::{sanitize_relative_path, CoreError, CoreResult, ErrorCode};
 use flate2::write::GzEncoder;
 use flate2::{Compression, Crc, Decompress, FlushDecompress, Status};
-use omnidrop_core::{sanitize_relative_path, CoreError, CoreResult, ErrorCode};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::airdrop::protocol::AIRDROP_MAX_ARCHIVE_ITEMS;
@@ -71,7 +71,7 @@ impl Default for CpioExtractLimits {
 
 /// Pure-Rust streaming CPIO `newc` (`070701`) + gzip archive writer.
 ///
-/// Normalizes every entry path through [`omnidrop_core::sanitize_relative_path`]
+/// Normalizes every entry path through [`dazzdrop_core::sanitize_relative_path`]
 /// before writing and emits the canonical `TRAILER!!!` terminator on [`Self::finish`].
 pub struct CpioArchiveWriter<W: Write> {
     encoder: Box<GzEncoder<W>>,
@@ -272,7 +272,7 @@ pub fn write_odc_entry<W: Write>(
 /// - Enforces [`CpioExtractLimits`] at both header and decompressed-stream levels
 ///   (defends against gzip decompression bombs and entry floods).
 /// - Strips a single leading `"./"` only, then validates every entry path through
-///   [`omnidrop_core::sanitize_relative_path`].
+///   [`dazzdrop_core::sanitize_relative_path`].
 /// - Immediately rejects symbolic links (`0o120000`) with [`ErrorCode::PathSymlinkRejected`]
 ///   and special device/FIFO/socket nodes with [`ErrorCode::PathInvalidName`].
 pub async fn extract_cpio_gzip_stream<R>(

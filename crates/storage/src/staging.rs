@@ -6,7 +6,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use omnidrop_core::{
+use dazzdrop_core::{
     resolve_conflict_name, sanitize_relative_path, ConflictPolicy, ConflictResolution, CoreError,
     CoreResult, ErrorCode,
 };
@@ -17,9 +17,9 @@ use crate::paths::{
 
 /// Hidden directory name created inside `receive_directory` so staged `.part`
 /// files live on the same volume as final commit targets.
-pub const STAGING_DIR_NAME: &str = ".omnidrop-staging";
+pub const STAGING_DIR_NAME: &str = ".dazzdrop-staging";
 
-/// Default short-TTL window (10 minutes) for resuming interrupted `omnidrop`
+/// Default short-TTL window (10 minutes) for resuming interrupted `dazzdrop`
 /// transfers before partial staging files are garbage-collected.
 pub const DEFAULT_RESUME_TTL_MS: u64 = 10 * 60 * 1000;
 
@@ -59,18 +59,18 @@ impl StagingPaths {
         &self.receive_directory
     }
 
-    /// Returns `<receive_directory>/.omnidrop-staging`.
+    /// Returns `<receive_directory>/.dazzdrop-staging`.
     pub fn staging_root(&self) -> PathBuf {
         self.receive_directory.join(STAGING_DIR_NAME)
     }
 
-    /// Returns `<receive_directory>/.omnidrop-staging/<transfer_id>`.
+    /// Returns `<receive_directory>/.dazzdrop-staging/<transfer_id>`.
     pub fn transfer_dir(&self, transfer_id: &str) -> CoreResult<PathBuf> {
         let safe_transfer = validate_single_segment("transfer_id", transfer_id)?;
         Ok(self.staging_root().join(safe_transfer))
     }
 
-    /// Returns `<receive_directory>/.omnidrop-staging/<transfer_id>/<item_id>.part`.
+    /// Returns `<receive_directory>/.dazzdrop-staging/<transfer_id>/<item_id>.part`.
     pub fn item_part_path(&self, transfer_id: &str, item_id: &str) -> CoreResult<PathBuf> {
         let safe_item = validate_single_segment("item_id", item_id)?;
         Ok(self
@@ -79,7 +79,7 @@ impl StagingPaths {
     }
 
     /// Resolves a sanitized inbound relative path under `receive_directory`,
-    /// rejecting traversal, absolute paths, and invalid names via `omnidrop-core`.
+    /// rejecting traversal, absolute paths, and invalid names via `dazzdrop-core`.
     pub fn resolve_target_path(&self, relative_path: &str) -> CoreResult<PathBuf> {
         let sanitized = sanitize_relative_path(relative_path)?;
         let mut target = self.receive_directory.clone();
@@ -89,7 +89,7 @@ impl StagingPaths {
         Ok(target)
     }
 
-    /// Creates `<receive_directory>/.omnidrop-staging/<transfer_id>/` (`0700` on Unix)
+    /// Creates `<receive_directory>/.dazzdrop-staging/<transfer_id>/` (`0700` on Unix)
     /// and initializes `<item_id>.part` (`0600` on Unix), returning the path to
     /// the prepared `.part` file.
     pub fn prepare_part_file(&self, transfer_id: &str, item_id: &str) -> CoreResult<PathBuf> {
@@ -116,7 +116,7 @@ impl StagingPaths {
         let canonical = self.ensure_receive_directory()?;
         let suffix = &generate_random_token_hex()[..16];
         let probe_path = canonical.join(format!(
-            ".omnidrop-write-probe-{}-{suffix}",
+            ".dazzdrop-write-probe-{}-{suffix}",
             std::process::id()
         ));
         match OpenOptions::new()
@@ -139,7 +139,7 @@ impl StagingPaths {
         }
     }
 
-    /// Creates `<receive_directory>/.omnidrop-staging/<transfer_id>/` (`0700` on Unix)
+    /// Creates `<receive_directory>/.dazzdrop-staging/<transfer_id>/` (`0700` on Unix)
     /// and opens `<item_id>.part` (`0600` on Unix) for writing.
     pub fn prepare_part_file_handle(
         &self,
@@ -186,7 +186,7 @@ impl StagingPaths {
     }
 
     /// Opens an existing staged `.part` file without truncating for a short-TTL
-    /// `omnidrop` resume handshake, enforcing symlink rejection and confinement.
+    /// `dazzdrop` resume handshake, enforcing symlink rejection and confinement.
     ///
     /// Returns `(part_path, file_opened_read_write_at_end, current_byte_len)`.
     pub fn open_part_file_for_resume(
@@ -286,7 +286,7 @@ impl StagingPaths {
         commit_atomic_with_resolution(part_path, receive_dir, sanitized_rel_path, conflict_policy)
     }
 
-    /// Removes the staging directory `<receive_directory>/.omnidrop-staging/<transfer_id>`
+    /// Removes the staging directory `<receive_directory>/.dazzdrop-staging/<transfer_id>`
     /// if present, returning `true` if removed.
     pub fn cleanup_transfer_staging(&self, transfer_id: &str) -> CoreResult<bool> {
         let staging_root = self.staging_root();
@@ -348,10 +348,10 @@ impl StagingPaths {
         }
     }
 
-    /// Garbage-collects stale transfer staging entries under `.omnidrop-staging/`
+    /// Garbage-collects stale transfer staging entries under `.dazzdrop-staging/`
     /// whose directory names are not in `active_transfer_ids`.
     ///
-    /// NEVER touches committed files outside `.omnidrop-staging/` inside `receive_directory`.
+    /// NEVER touches committed files outside `.dazzdrop-staging/` inside `receive_directory`.
     pub fn gc_orphan_staging(&self, active_transfer_ids: &HashSet<String>) -> CoreResult<usize> {
         let staging_root = self.staging_root();
         match fs::symlink_metadata(&staging_root) {

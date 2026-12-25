@@ -1,23 +1,23 @@
-//! OmniDrop Protocol v1 pairing invitation QR URI encoding, short pairing
+//! DazzDrop Protocol v1 pairing invitation QR URI encoding, short pairing
 //! codes, and deterministic SAS derivation (`specs/transport.md` §6.2).
 
 use std::collections::HashMap;
 use std::fmt;
 
-use omnidrop_core::{CoreError, CoreResult, ErrorCode, TimestampMs};
+use dazzdrop_core::{CoreError, CoreResult, ErrorCode, TimestampMs};
 use rand::rngs::OsRng;
 use rand::Rng as _;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::{format_sas_from_u32, Sha256Hasher};
 
-/// Canonical URI prefix for OmniDrop v1 client-to-client pairing QR payloads.
-pub const PAIRING_URI_PREFIX: &str = "omnidrop://pair?";
+/// Canonical URI prefix for DazzDrop v1 client-to-client pairing QR payloads.
+pub const PAIRING_URI_PREFIX: &str = "dazzdrop://pair?";
 
 /// Current pairing QR schema version.
 pub const PAIRING_URI_VERSION: &str = "1";
 
-const SAS_DOMAIN_SEPARATOR: &[u8] = b"omnidrop-v1-pairing-sas";
+const SAS_DOMAIN_SEPARATOR: &[u8] = b"dazzdrop-v1-pairing-sas";
 
 /// One-time pairing invitation payload embedded in a QR URI (`specs/transport.md` §6.2).
 ///
@@ -51,7 +51,7 @@ impl fmt::Debug for PairingInvitation {
     }
 }
 
-/// Encodes a [`PairingInvitation`] into a canonical `omnidrop://pair?v=1&...`
+/// Encodes a [`PairingInvitation`] into a canonical `dazzdrop://pair?v=1&...`
 /// URI with RFC 3986 percent-encoded query parameters.
 pub fn encode_qr_payload(invitation: &PairingInvitation) -> String {
     let mut uri = String::from(PAIRING_URI_PREFIX);
@@ -70,7 +70,7 @@ pub fn encode_qr_payload(invitation: &PairingInvitation) -> String {
     uri
 }
 
-/// Parses and validates an `omnidrop://pair?v=1&...` QR pairing URI.
+/// Parses and validates an `dazzdrop://pair?v=1&...` QR pairing URI.
 ///
 /// Rejects invalid scheme, unsupported version, malformed query encoding,
 /// duplicate parameters, missing required fields, or invalid expiration
@@ -82,7 +82,7 @@ pub fn decode_qr_payload(payload: &str) -> CoreResult<PairingInvitation> {
         .ok_or_else(|| {
             CoreError::new(
                 ErrorCode::PairingInvalidPayload,
-                "pairing URI must begin with omnidrop://pair?",
+                "pairing URI must begin with dazzdrop://pair?",
             )
         })?;
 
@@ -301,7 +301,7 @@ mod tests {
     fn qr_payload_roundtrip_with_special_chars_and_optional_hint() {
         let inv = sample_invitation();
         let uri = encode_qr_payload(&inv);
-        assert!(uri.starts_with("omnidrop://pair?v=1&"));
+        assert!(uri.starts_with("dazzdrop://pair?v=1&"));
         assert!(!uri.contains(' '));
         let decoded = decode_qr_payload(&uri).unwrap();
         assert_eq!(decoded, inv);
@@ -324,17 +324,17 @@ mod tests {
         let valid = encode_qr_payload(&sample_invitation());
 
         let invalid_cases = [
-            "https://omnidrop.dazzlabs.io/pair?v=1",
-            "omnidrop://pair?",
-            "omnidrop://pair?v=2&pid=1&id=2&name=n&pk=k&fp=f&sec=s&exp=100",
-            "omnidrop://pair?pid=1&id=2&name=n&pk=k&fp=f&sec=s&exp=100",
-            "omnidrop://pair?v=1&pid=1&id=2&name=n&pk=k&fp=f&exp=100",
-            "omnidrop://pair?v=1&pid=1&id=2&name=n&pk=k&fp=f&sec=s&exp=not-a-num",
-            "omnidrop://pair?v=1&pid=1&id=2&name=n&pk=k&fp=f&sec=s&exp=0",
-            "omnidrop://pair?v=1&pid=1&id=2&name=%ZZ&pk=k&fp=f&sec=s&exp=100",
-            "omnidrop://pair?v=1&pid=1&id=2&name=abc%2&pk=k&fp=f&sec=s&exp=100",
-            "omnidrop://pair?v=1&pid=1&id=2&name=n&pk=k&fp=f&sec=s&exp=100&hint=",
-            "omnidrop://pair?v=1&malformed_pair",
+            "https://dazzdrop.dazzlabs.io/pair?v=1",
+            "dazzdrop://pair?",
+            "dazzdrop://pair?v=2&pid=1&id=2&name=n&pk=k&fp=f&sec=s&exp=100",
+            "dazzdrop://pair?pid=1&id=2&name=n&pk=k&fp=f&sec=s&exp=100",
+            "dazzdrop://pair?v=1&pid=1&id=2&name=n&pk=k&fp=f&exp=100",
+            "dazzdrop://pair?v=1&pid=1&id=2&name=n&pk=k&fp=f&sec=s&exp=not-a-num",
+            "dazzdrop://pair?v=1&pid=1&id=2&name=n&pk=k&fp=f&sec=s&exp=0",
+            "dazzdrop://pair?v=1&pid=1&id=2&name=%ZZ&pk=k&fp=f&sec=s&exp=100",
+            "dazzdrop://pair?v=1&pid=1&id=2&name=abc%2&pk=k&fp=f&sec=s&exp=100",
+            "dazzdrop://pair?v=1&pid=1&id=2&name=n&pk=k&fp=f&sec=s&exp=100&hint=",
+            "dazzdrop://pair?v=1&malformed_pair",
         ];
 
         for bad in invalid_cases {

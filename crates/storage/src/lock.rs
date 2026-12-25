@@ -8,8 +8,8 @@ use std::sync::{Mutex, RwLock};
 use std::thread;
 use std::time::Duration;
 
+use dazzdrop_core::{CoreError, CoreResult, ErrorCode, RuntimeOwnerKind, TimestampMs};
 use fs2::FileExt;
-use omnidrop_core::{CoreError, CoreResult, ErrorCode, RuntimeOwnerKind, TimestampMs};
 use serde::{Deserialize, Serialize};
 
 use crate::paths::{ensure_private_dir_at, set_file_permissions_0600};

@@ -58,12 +58,12 @@ impl fmt::Display for ClientKind {
     }
 }
 
-/// Transfer protocol category. `Omnidrop` is built-in and cannot be disabled;
+/// Transfer protocol category. `Dazzdrop` is built-in and cannot be disabled;
 /// the remaining protocols are pluggable third-party interoperability adapters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProtocolKind {
-    Omnidrop,
+    Dazzdrop,
     QuickShare,
     Airdrop,
     Localsend,
@@ -72,15 +72,15 @@ pub enum ProtocolKind {
 impl ProtocolKind {
     /// All canonical protocols in specification order.
     pub const ALL: [Self; 4] = [
-        Self::Omnidrop,
+        Self::Dazzdrop,
         Self::QuickShare,
         Self::Airdrop,
         Self::Localsend,
     ];
 
-    /// Returns `true` for the native OmniDrop protocol.
+    /// Returns `true` for the native DazzDrop protocol.
     pub const fn is_native(self) -> bool {
-        matches!(self, Self::Omnidrop)
+        matches!(self, Self::Dazzdrop)
     }
 
     /// Returns `true` for pluggable third-party interoperability protocols.
@@ -90,7 +90,7 @@ impl ProtocolKind {
 
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Omnidrop => "omnidrop",
+            Self::Dazzdrop => "dazzdrop",
             Self::QuickShare => "quick_share",
             Self::Airdrop => "airdrop",
             Self::Localsend => "localsend",
@@ -193,7 +193,7 @@ impl fmt::Display for DeviceKind {
     }
 }
 
-/// Peer trust level, strictly scoped to native `omnidrop` identities.
+/// Peer trust level, strictly scoped to native `dazzdrop` identities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrustLevel {

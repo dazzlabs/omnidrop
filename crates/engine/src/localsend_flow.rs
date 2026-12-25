@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use omnidrop_adapters::localsend::{
+use dazzdrop_adapters::localsend::{
     map_kind_to_device_type, LocalSendBodyStream, LocalSendClient, LocalSendDiscoveryEvent,
     LocalSendEndpoint, LocalSendFileDto, LocalSendInfoDto, LocalSendMulticastConfig,
     LocalSendMulticastDiscovery, LocalSendPeer, LocalSendServer, LocalSendServerConfig,
@@ -16,15 +16,15 @@ use omnidrop_adapters::localsend::{
     DEFAULT_SERVER_REQUEST_TIMEOUT, LOCALSEND_DEFAULT_PORT, LOCALSEND_MAX_MANIFEST_ITEMS,
     LOCALSEND_PROTOCOL_VERSION,
 };
-use omnidrop_core::{
+use dazzdrop_core::{
     sanitize_relative_path, validate_outgoing_route, AutoAcceptPolicy, ChannelKind, ConflictPolicy,
     ConflictResolution, CoreError, CoreResult, Device, DeviceEndpoint, ErrorCode, ItemKind,
     LocalIdentity, ProtocolAdapterCapabilities, ProtocolKind, TimestampMs, Transfer,
     TransferDirection, TransferItem, TransferState, TrustLevel,
 };
-use omnidrop_protocol::{sha256_hex, EventKind, Sha256Hasher};
-use omnidrop_storage::{generate_random_token_hex, CredentialStore, StagingPaths, StateStore};
-use omnidrop_transport::{constant_time_eq, TransferProgressTick};
+use dazzdrop_protocol::{sha256_hex, EventKind, Sha256Hasher};
+use dazzdrop_storage::{generate_random_token_hex, CredentialStore, StagingPaths, StateStore};
+use dazzdrop_transport::{constant_time_eq, TransferProgressTick};
 use serde_json::{json, Value};
 use tokio::fs::File as TokioFile;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -104,12 +104,12 @@ pub(crate) struct LocalSendIncomingSession {
 // -----------------------------------------------------------------------------
 
 pub(crate) fn resolve_localsend_bind_addr() -> CoreResult<(SocketAddr, bool)> {
-    match std::env::var("OMNIDROP_LOCALSEND_BIND") {
+    match std::env::var("DAZZDROP_LOCALSEND_BIND") {
         Ok(raw) if !raw.trim().is_empty() => {
             let parsed = raw.trim().parse::<SocketAddr>().map_err(|err| {
                 CoreError::new(
                     ErrorCode::InvalidArgument,
-                    format!("invalid OMNIDROP_LOCALSEND_BIND '{}': {err}", raw.trim()),
+                    format!("invalid DAZZDROP_LOCALSEND_BIND '{}': {err}", raw.trim()),
                 )
             })?;
             let fallback = parsed.port() == LOCALSEND_DEFAULT_PORT;
@@ -127,7 +127,7 @@ pub(crate) fn resolve_localsend_bind_addr() -> CoreResult<(SocketAddr, bool)> {
 
 pub(crate) fn resolve_localsend_use_tls() -> bool {
     !matches!(
-        std::env::var("OMNIDROP_LOCALSEND_PROTOCOL"),
+        std::env::var("DAZZDROP_LOCALSEND_PROTOCOL"),
         Ok(raw) if raw.trim().eq_ignore_ascii_case("http")
     )
 }
@@ -156,7 +156,7 @@ pub(crate) fn build_local_info(
     LocalSendInfoDto {
         alias: identity.display_name.clone(),
         version: LOCALSEND_PROTOCOL_VERSION.to_string(),
-        device_model: Some("OmniDrop".to_string()),
+        device_model: Some("DazzDrop".to_string()),
         device_type: Some(map_kind_to_device_type(identity.device_kind).to_string()),
         fingerprint,
         port,
@@ -660,7 +660,7 @@ pub(crate) async fn start_outgoing_localsend_transfer(
     //    hand the in-flight prepare future off to the background driver so the caller never deadlocks.
     let offer_timeout = Duration::from_secs(u64::from(offer_timeout_secs.max(1)));
     let client =
-        LocalSendClient::with_config(omnidrop_adapters::localsend::LocalSendClientConfig {
+        LocalSendClient::with_config(dazzdrop_adapters::localsend::LocalSendClientConfig {
             connect_timeout: Duration::from_secs(10),
             request_timeout: offer_timeout.saturating_add(Duration::from_secs(5)),
             upload_idle_timeout: Duration::from_secs(60),

@@ -13,11 +13,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
-use omnidrop_core::{
+use dazzdrop_core::{
     ChannelKind, CoreError, CoreResult, DeviceEndpoint, DeviceKind, ErrorCode, ProtocolKind,
     TimestampMs, TrustLevel,
 };
+use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -275,7 +275,7 @@ impl QuickSharePeer {
 
     /// Maps this peer into a [`DiscoveredEndpoint`] suitable for
     /// [`crate::deduplicate_devices`], carrying `LocalUnicastIp` correlation and
-    /// strictly zero OmniDrop identity/trust metadata.
+    /// strictly zero DazzDrop identity/trust metadata.
     pub fn to_discovered_endpoint(&self) -> DiscoveredEndpoint {
         DiscoveredEndpoint {
             display_name: self.display_name.clone(),
@@ -358,7 +358,7 @@ impl QuickShareMdnsDiscovery {
         let filter_id = local_endpoint_id.clone();
 
         let bridge_handle = thread::Builder::new()
-            .name("omnidrop-qs-mdns-bridge".to_string())
+            .name("dazzdrop-qs-mdns-bridge".to_string())
             .spawn(move || {
                 run_browse_bridge(browse_rx, event_tx, &filter_id);
             })
@@ -418,7 +418,7 @@ impl QuickShareMdnsDiscovery {
         let instance_name = encode_endpoint_name(&self.local_endpoint_id)?;
         let txt_n = encode_txt_endpoint_info(display_name, device_kind);
         let host_name = format!(
-            "omnidrop-qs-{}.local.",
+            "dazzdrop-qs-{}.local.",
             self.local_endpoint_id.to_ascii_lowercase()
         );
         let properties = [("n", txt_n.as_str())];

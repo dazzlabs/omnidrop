@@ -1,4 +1,4 @@
-//! OmniDrop transport crate: channel traits, mDNS/relay configuration,
+//! DazzDrop transport crate: channel traits, mDNS/relay configuration,
 //! strictly local-only IPC abstractions, and `WebSession` host contracts
 //! (`specs/transport.md`, `specs/protocol.md` §6.6).
 
@@ -23,10 +23,9 @@ pub use ipc_local::{probe_local_ipc, LocalIpcTransportClient, LocalIpcTransportS
 pub use lan::{
     connect_lan_peer, expand_last_octet_host, probe_lan_peer, receive_incoming_bytes,
     receive_incoming_file, receive_incoming_file_with_resume, stream_outgoing_bytes,
-    stream_outgoing_file, stream_outgoing_file_from_offset, EncryptedPeerReader,
-    EncryptedPeerStream, EncryptedPeerWriter, LocalLanPeerInfo, OmniDropLanServer,
-    PeerIdentityInfo, TransferProgressTick, DEFAULT_LAN_HANDSHAKE_TIMEOUT,
-    DEFAULT_OMNIDROP_LAN_PORT,
+    stream_outgoing_file, stream_outgoing_file_from_offset, DazzDropLanServer, EncryptedPeerReader,
+    EncryptedPeerStream, EncryptedPeerWriter, LocalLanPeerInfo, PeerIdentityInfo,
+    TransferProgressTick, DEFAULT_DAZZDROP_LAN_PORT, DEFAULT_LAN_HANDSHAKE_TIMEOUT,
 };
 pub use mdns::{DiscoveredLanPeer, LanAdvertiseInfo, MdnsDiscoveryEvent, MdnsLanDiscovery};
 pub use web::{
@@ -45,18 +44,18 @@ pub use web_local::{
 mod tests {
     use std::path::PathBuf;
 
-    use omnidrop_core::{ChannelKind, ErrorCode, RuntimeOwnerKind};
+    use dazzdrop_core::{ChannelKind, ErrorCode, RuntimeOwnerKind};
 
     use super::*;
 
     #[test]
     fn relay_constants_and_config_validation() {
-        assert_eq!(DEFAULT_RELAY_HOST, "omnidrop.dazzlabs.io");
-        assert_eq!(MDNS_SERVICE_TYPE, "_omnidrop._tcp.local.");
+        assert_eq!(DEFAULT_RELAY_HOST, "dazzdrop.dazzlabs.io");
+        assert_eq!(MDNS_SERVICE_TYPE, "_dazzdrop._tcp.local.");
 
         let default_cfg = RelayConfig::default();
         assert!(default_cfg.enabled);
-        assert_eq!(default_cfg.endpoint, "omnidrop.dazzlabs.io");
+        assert_eq!(default_cfg.endpoint, "dazzdrop.dazzlabs.io");
         assert!(default_cfg.validate_for_use().is_ok());
 
         let disabled = RelayConfig::with_endpoint(DEFAULT_RELAY_HOST, false);
@@ -75,8 +74,8 @@ mod tests {
     #[test]
     fn local_ipc_descriptor_rejects_tcp_and_accepts_unix_or_named_pipe() {
         let unix_desc = LocalIpcDescriptor {
-            endpoint: "/tmp/omnidrop/ipc.sock".into(),
-            token_path: PathBuf::from("/tmp/omnidrop/ipc.token"),
+            endpoint: "/tmp/dazzdrop/ipc.sock".into(),
+            token_path: PathBuf::from("/tmp/dazzdrop/ipc.token"),
             epoch: 1,
             owner_kind: RuntimeOwnerKind::Daemon,
             pid: 4242,
@@ -84,8 +83,8 @@ mod tests {
         assert!(unix_desc.validate_local_only().is_ok());
 
         let pipe_desc = LocalIpcDescriptor {
-            endpoint: r"\\.\pipe\omnidrop-user".into(),
-            token_path: PathBuf::from(r"C:\Users\alice\AppData\Local\OmniDrop\ipc.token"),
+            endpoint: r"\\.\pipe\dazzdrop-user".into(),
+            token_path: PathBuf::from(r"C:\Users\alice\AppData\Local\DazzDrop\ipc.token"),
             epoch: 1,
             owner_kind: RuntimeOwnerKind::Desktop,
             pid: 4242,
@@ -168,8 +167,8 @@ mod tests {
     #[tokio::test]
     async fn local_ipc_and_channel_traits_work_under_tokio_runtime() {
         use async_trait::async_trait;
-        use omnidrop_core::CoreResult;
-        use omnidrop_protocol::{ControlMethod, ControlRequest, ControlResponse};
+        use dazzdrop_core::CoreResult;
+        use dazzdrop_protocol::{ControlMethod, ControlRequest, ControlResponse};
         use serde_json::json;
 
         struct StubChannel;
@@ -228,8 +227,8 @@ mod tests {
 
         let server = StubIpcServer {
             descriptor: LocalIpcDescriptor {
-                endpoint: "/tmp/omnidrop-test.sock".into(),
-                token_path: PathBuf::from("/tmp/omnidrop-test.token"),
+                endpoint: "/tmp/dazzdrop-test.sock".into(),
+                token_path: PathBuf::from("/tmp/dazzdrop-test.token"),
                 epoch: 3,
                 owner_kind: RuntimeOwnerKind::Daemon,
                 pid: 1234,

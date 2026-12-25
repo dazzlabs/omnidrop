@@ -1,16 +1,16 @@
 [package]
-name = "omnidrop-engine"
+name = "dazzdrop-engine"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
 async-trait = { workspace = true }
 hex = { workspace = true }
-omnidrop-adapters = { path = "../adapters" }
-omnidrop-core = { path = "../core" }
-omnidrop-protocol = { path = "../protocol" }
-omnidrop-storage = { path = "../storage" }
-omnidrop-transport = { path = "../transport" }
+dazzdrop-adapters = { path = "../adapters" }
+dazzdrop-core = { path = "../core" }
+dazzdrop-protocol = { path = "../protocol" }
+dazzdrop-storage = { path = "../storage" }
+dazzdrop-transport = { path = "../transport" }
 rand = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

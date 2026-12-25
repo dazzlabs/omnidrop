@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use omnidrop_core::{CoreError, CoreResult, ErrorCode, TimestampMs};
+use dazzdrop_core::{CoreError, CoreResult, ErrorCode, TimestampMs};
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;

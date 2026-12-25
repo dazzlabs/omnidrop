@@ -1,4 +1,4 @@
-"""Shared helpers for OmniDrop code and native artifact generators."""
+"""Shared helpers for DazzDrop code and native artifact generators."""
 
 from __future__ import annotations
 

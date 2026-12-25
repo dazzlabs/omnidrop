@@ -7,7 +7,7 @@ body:
       value: |
         This form applies the `enhancement` label. Dropdown selections appear only in the issue body.
 
-        If you can manage labels, follow the [label guidelines](https://github.com/dazzlabs/omnidrop/blob/main/AGENTS.md#github-issue--pr-labels) to add the affected areas and platforms. Choose one priority for backlog items. Add `spec`, `security`, and `accessibility` as appropriate.
+        If you can manage labels, follow the [label guidelines](https://github.com/dazzlabs/dazzdrop/blob/main/AGENTS.md#github-issue--pr-labels) to add the affected areas and platforms. Choose one priority for backlog items. Add `spec`, `security`, and `accessibility` as appropriate.
 
         Keep sensitive data and exploit details for unpatched vulnerabilities out of public issues.
   - type: textarea

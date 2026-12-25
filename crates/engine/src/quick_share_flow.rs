@@ -8,22 +8,22 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use omnidrop_adapters::quick_share::{
+use dazzdrop_adapters::quick_share::{
     generate_endpoint_id, QuickShareAcceptDecision, QuickShareClient, QuickShareDiscoveryEvent,
     QuickShareIncomingOffer, QuickShareLocalInfo, QuickShareMdnsDiscovery, QuickShareOutgoingItem,
     QuickSharePayloadSink, QuickSharePeer, QuickShareProgress, QuickShareServer,
     QuickShareServerHandler, DEFAULT_QS_HANDSHAKE_TIMEOUT, DEFAULT_QS_IO_TIMEOUT,
     MAX_QS_MANIFEST_ITEMS,
 };
-use omnidrop_core::{
+use dazzdrop_core::{
     sanitize_relative_path, validate_outgoing_route, AutoAcceptPolicy, ChannelKind, ConflictPolicy,
     ConflictResolution, CoreError, CoreResult, Device, DeviceEndpoint, ErrorCode, ItemKind,
     LocalIdentity, ProtocolAdapterCapabilities, ProtocolKind, TimestampMs, Transfer,
     TransferDirection, TransferItem, TransferState, TrustLevel,
 };
-use omnidrop_protocol::{sha256_hex, EventKind, Sha256Hasher};
-use omnidrop_storage::{StagingPaths, StateStore};
-use omnidrop_transport::TransferProgressTick;
+use dazzdrop_protocol::{sha256_hex, EventKind, Sha256Hasher};
+use dazzdrop_storage::{StagingPaths, StateStore};
+use dazzdrop_transport::TransferProgressTick;
 use serde_json::{json, Value};
 use tokio::fs::File as TokioFile;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -74,11 +74,11 @@ impl std::fmt::Debug for QuickShareRuntimeHandle {
 // -----------------------------------------------------------------------------
 
 pub(crate) fn resolve_quick_share_bind_addr() -> CoreResult<SocketAddr> {
-    match std::env::var("OMNIDROP_QUICKSHARE_BIND") {
+    match std::env::var("DAZZDROP_QUICKSHARE_BIND") {
         Ok(raw) if !raw.trim().is_empty() => raw.trim().parse::<SocketAddr>().map_err(|err| {
             CoreError::new(
                 ErrorCode::InvalidArgument,
-                format!("invalid OMNIDROP_QUICKSHARE_BIND '{}': {err}", raw.trim()),
+                format!("invalid DAZZDROP_QUICKSHARE_BIND '{}': {err}", raw.trim()),
             )
         }),
         _ => Ok(SocketAddr::from(([0, 0, 0, 0], 0))),
@@ -1670,7 +1670,7 @@ impl QuickSharePayloadSink for EngineQuickSharePayloadSink {
     }
 
     async fn on_cancel(&self) {
-        // Close all open staged file handles before removing `.omnidrop-staging/<transfer_id>`.
+        // Close all open staged file handles before removing `.dazzdrop-staging/<transfer_id>`.
         {
             let mut inner = self.inner.lock().await;
             inner.open_files.clear();

@@ -2,16 +2,16 @@
 //! relay configuration (`specs/transport.md` §2–§4).
 
 use async_trait::async_trait;
-use omnidrop_core::{
+use dazzdrop_core::{
     ChannelCapabilities, ChannelKind, CoreError, CoreResult, ErrorCode, DEFAULT_RELAY_ENDPOINT,
 };
 use serde::{Deserialize, Serialize};
 
-/// Canonical default zero-knowledge live relay host (`omnidrop.dazzlabs.io`).
+/// Canonical default zero-knowledge live relay host (`dazzdrop.dazzlabs.io`).
 pub const DEFAULT_RELAY_HOST: &str = DEFAULT_RELAY_ENDPOINT;
 
-/// Canonical mDNS / DNS-SD service type for OmniDrop LAN presence discovery.
-pub const MDNS_SERVICE_TYPE: &str = "_omnidrop._tcp.local.";
+/// Canonical mDNS / DNS-SD service type for DazzDrop LAN presence discovery.
+pub const MDNS_SERVICE_TYPE: &str = "_dazzdrop._tcp.local.";
 
 /// Default rendezvous room TTL in seconds before unpaired expiry (`specs/transport.md` §4.3).
 pub const DEFAULT_RELAY_ROOM_TTL_SECONDS: u32 = 300;
@@ -20,7 +20,7 @@ pub const DEFAULT_RELAY_ROOM_TTL_SECONDS: u32 = 300;
 pub const DEFAULT_RELAY_IDLE_TIMEOUT_SECONDS: u32 = 60;
 
 /// Configuration for the stateless zero-knowledge live relay client
-/// (`omnidrop` protocol only).
+/// (`dazzdrop` protocol only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayConfig {
     pub enabled: bool,

@@ -1,21 +1,21 @@
 //! Local runtime attachment, 3-branch startup routing, path canonicalization,
-//! and unified Control API transport for `omnidrop` (`specs/clients/cli.md` §2).
+//! and unified Control API transport for `dazzdrop` (`specs/clients/cli.md` §2).
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use omnidrop_core::{
+use dazzdrop_core::{
     ClientKind, CoreError, CoreResult, ErrorCode, RuntimeInstanceInfo, RuntimeOwnerKind,
 };
-use omnidrop_engine::{connect_hosted_ipc, HostedRuntime};
-use omnidrop_protocol::{ControlMethod, ControlRequest, ControlResponse, EventEnvelope};
-use omnidrop_storage::DataDirLayout;
-use omnidrop_transport::{validate_local_ipc_endpoint, LocalIpcTransportClient};
+use dazzdrop_engine::{connect_hosted_ipc, HostedRuntime};
+use dazzdrop_protocol::{ControlMethod, ControlRequest, ControlResponse, EventEnvelope};
+use dazzdrop_storage::DataDirLayout;
+use dazzdrop_transport::{validate_local_ipc_endpoint, LocalIpcTransportClient};
 use serde_json::{json, Value};
 
 /// Environment variable overriding the local IPC socket/pipe endpoint.
-pub const OMNIDROP_IPC_ENV: &str = "OMNIDROP_IPC";
+pub const DAZZDROP_IPC_ENV: &str = "DAZZDROP_IPC";
 
 const ATTACH_RETRY_ATTEMPTS: usize = 6;
 const ATTACH_RETRY_DELAY: Duration = Duration::from_millis(50);
@@ -27,12 +27,12 @@ fn next_request_id() -> String {
     format!("cli-{n}")
 }
 
-/// Resolves the effective explicit local IPC endpoint (`--ipc` > `OMNIDROP_IPC`)
+/// Resolves the effective explicit local IPC endpoint (`--ipc` > `DAZZDROP_IPC`)
 /// and validates that it is strictly local-only (never TCP/UDP/HTTP/WS).
 pub fn resolve_explicit_ipc(cli_ipc: Option<&str>) -> CoreResult<Option<PathBuf>> {
     let raw = match cli_ipc {
         Some(flag) => Some(flag.to_string()),
-        None => std::env::var(OMNIDROP_IPC_ENV)
+        None => std::env::var(DAZZDROP_IPC_ENV)
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty()),
@@ -48,7 +48,7 @@ pub fn resolve_explicit_ipc(cli_ipc: Option<&str>) -> CoreResult<Option<PathBuf>
 }
 
 /// Resolves the active [`DataDirLayout`] using an optional explicit override
-/// (used by isolated in-process tests) or `OMNIDROP_DATA_DIR` / OS default.
+/// (used by isolated in-process tests) or `DAZZDROP_DATA_DIR` / OS default.
 pub fn resolve_data_dir(explicit: Option<&Path>) -> CoreResult<DataDirLayout> {
     DataDirLayout::resolve(explicit)
 }
@@ -128,7 +128,7 @@ impl CliRuntime {
 
         Err(CoreError::new(
             ErrorCode::RuntimeLockBusy,
-            "local OmniDrop runtime lock is busy",
+            "local DazzDrop runtime lock is busy",
         ))
     }
 

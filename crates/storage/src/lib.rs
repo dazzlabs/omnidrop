@@ -1,4 +1,4 @@
-//! OmniDrop storage crate: OS credential store contract, SQLite WAL persistent
+//! DazzDrop storage crate: OS credential store contract, SQLite WAL persistent
 //! state store, per-user private data directory layout, single-instance OS
 //! advisory `runtime.lock`, and same-volume atomic staging pipeline
 //! (`docs/architecture.md` §6.2–§6.4).
@@ -19,8 +19,8 @@ pub use lock::{
 };
 pub use paths::{
     generate_random_token_hex, write_private_file, DataDirLayout, CREDENTIALS_FILE_NAME,
-    IPC_DESCRIPTOR_FILE_NAME, IPC_SOCKET_FILE_NAME, IPC_TOKEN_FILE_NAME, IPC_WINDOWS_PIPE_NAME,
-    OMNIDROP_DATA_DIR_ENV, RUNTIME_LOCK_FILE_NAME,
+    DAZZDROP_DATA_DIR_ENV, IPC_DESCRIPTOR_FILE_NAME, IPC_SOCKET_FILE_NAME, IPC_TOKEN_FILE_NAME,
+    IPC_WINDOWS_PIPE_NAME, RUNTIME_LOCK_FILE_NAME,
 };
 pub use sqlite::{SqliteStateStore, CURRENT_SCHEMA_VERSION};
 pub use staging::{
@@ -41,7 +41,7 @@ mod tests {
     use std::pin::Pin;
     use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
 
-    use omnidrop_core::{
+    use dazzdrop_core::{
         AutoAcceptPolicy, ChannelKind, ConflictPolicy, ConflictResolution, DeviceKind, ErrorCode,
         ItemKind, LocalIdentity, ProtocolAdapterConfig, ProtocolKind, ReceiveSettings,
         RuntimeOwnerKind, Transfer, TransferDirection, TransferItem, TransferState, TrustLevel,
@@ -52,7 +52,7 @@ mod tests {
     use super::*;
 
     /// Minimal zero-dependency executor for running immediately-ready async
-    /// unit tests without pulling an async runtime into `omnidrop-storage`.
+    /// unit tests without pulling an async runtime into `dazzdrop-storage`.
     fn block_on<F: Future>(future: F) -> F::Output {
         fn raw_waker() -> RawWaker {
             fn no_op(_: *const ()) {}
@@ -76,7 +76,7 @@ mod tests {
             transfer_id: id.into(),
             direction: TransferDirection::Incoming,
             state,
-            protocol: Some(ProtocolKind::Omnidrop),
+            protocol: Some(ProtocolKind::Dazzdrop),
             target_protocol: None,
             peer_device_id: Some("peer-1".into()),
             peer_display_name: Some("Alice MacBook".into()),
@@ -135,7 +135,7 @@ mod tests {
     fn memory_credential_store_crud_and_debug_redaction() {
         let store = MemoryCredentialStore::new();
         assert_eq!(store.namespace(), CREDENTIAL_NAMESPACE);
-        assert_eq!(store.namespace(), "io.dazzlabs.omnidrop");
+        assert_eq!(store.namespace(), "io.dazzlabs.dazzdrop");
 
         block_on(async {
             assert_eq!(store.get_secret("identity/ed25519").await.unwrap(), None);
@@ -148,7 +148,7 @@ mod tests {
             // Debug output must NEVER contain the secret value or key contents.
             let debug_repr = format!("{store:?}");
             assert!(!debug_repr.contains("super-secret-private-key"));
-            assert!(debug_repr.contains("io.dazzlabs.omnidrop"));
+            assert!(debug_repr.contains("io.dazzlabs.dazzdrop"));
 
             assert_eq!(
                 store.get_secret("identity/ed25519").await.unwrap(),
@@ -199,7 +199,7 @@ mod tests {
             assert!(!debug_repr.contains("ed25519-priv-secret-material"));
             assert!(!debug_repr.contains("pin-secret-8472"));
             assert!(!debug_repr.contains("identity/ed25519"));
-            assert!(debug_repr.contains("io.dazzlabs.omnidrop"));
+            assert!(debug_repr.contains("io.dazzlabs.dazzdrop"));
             assert!(debug_repr.contains("<redacted>"));
 
             // Verify 0600 permissions on Unix.
@@ -244,7 +244,7 @@ mod tests {
     #[test]
     fn data_dir_layout_paths_permissions_and_random_token() {
         let tmp = tempdir().unwrap();
-        let data_dir = tmp.path().join("omnidrop-data");
+        let data_dir = tmp.path().join("dazzdrop-data");
         let layout = DataDirLayout::resolve(Some(&data_dir)).unwrap();
 
         assert_eq!(layout.data_dir(), data_dir.as_path());
@@ -259,7 +259,7 @@ mod tests {
             layout
                 .ipc_socket_path()
                 .to_string_lossy()
-                .starts_with(r"\\.\pipe\omnidrop-ipc-"),
+                .starts_with(r"\\.\pipe\dazzdrop-ipc-"),
             "unexpected Windows IPC pipe path: {}",
             layout.ipc_socket_path().display()
         );
@@ -308,14 +308,14 @@ mod tests {
         };
 
         let staging = StagingPaths::new(&root).unwrap();
-        assert_eq!(staging.staging_root(), root.join(".omnidrop-staging"));
+        assert_eq!(staging.staging_root(), root.join(".dazzdrop-staging"));
         assert_eq!(
             staging.transfer_dir("tr-123").unwrap(),
-            root.join(".omnidrop-staging").join("tr-123")
+            root.join(".dazzdrop-staging").join("tr-123")
         );
         assert_eq!(
             staging.item_part_path("tr-123", "item-1").unwrap(),
-            root.join(".omnidrop-staging")
+            root.join(".dazzdrop-staging")
                 .join("tr-123")
                 .join("item-1.part")
         );
@@ -616,7 +616,7 @@ mod tests {
     }
 
     #[test]
-    fn state_store_enforces_omnidrop_only_trust_and_monotonic_epoch() {
+    fn state_store_enforces_dazzdrop_only_trust_and_monotonic_epoch() {
         let store = MemoryStateStore::new();
         block_on(async {
             assert_eq!(store.next_runtime_epoch().await.unwrap(), 1);
@@ -637,7 +637,7 @@ mod tests {
                 last_lan_endpoints: Vec::new(),
             };
 
-            // Reject non-omnidrop protocols.
+            // Reject non-dazzdrop protocols.
             for third_party in [
                 ProtocolKind::Localsend,
                 ProtocolKind::QuickShare,
@@ -653,21 +653,21 @@ mod tests {
                 );
             }
 
-            // Reject web_guest even under omnidrop.
+            // Reject web_guest even under dazzdrop.
             let mut guest_trust = trust.clone();
             guest_trust.device_kind = DeviceKind::WebGuest;
             assert_eq!(
                 store
-                    .upsert_trust_record(ProtocolKind::Omnidrop, &guest_trust)
+                    .upsert_trust_record(ProtocolKind::Dazzdrop, &guest_trust)
                     .await
                     .unwrap_err()
                     .code,
                 ErrorCode::InvalidArgument
             );
 
-            // Accept omnidrop desktop/mobile.
+            // Accept dazzdrop desktop/mobile.
             store
-                .upsert_trust_record(ProtocolKind::Omnidrop, &trust)
+                .upsert_trust_record(ProtocolKind::Dazzdrop, &trust)
                 .await
                 .unwrap();
             assert_eq!(
@@ -739,7 +739,7 @@ mod tests {
         settings.conflict_policy = ConflictPolicy::Overwrite;
         settings.max_auto_accept_bytes = Some(50 * 1024 * 1024);
         settings.protocol_configs = vec![
-            ProtocolAdapterConfig::default_for(ProtocolKind::Omnidrop),
+            ProtocolAdapterConfig::default_for(ProtocolKind::Dazzdrop),
             ProtocolAdapterConfig {
                 protocol: ProtocolKind::QuickShare,
                 enabled: false,
@@ -795,7 +795,7 @@ mod tests {
             state: WebSessionState::Active,
             channel: ChannelKind::WebLocal,
             access_url: "http://192.168.1.10:8080/s/secret".into(),
-            qr_payload: "omnidrop://web#secret-fragment".into(),
+            qr_payload: "dazzdrop://web#secret-fragment".into(),
             pairing_code: "123456".into(),
             session_secret_ref: "mem/ws-1".into(),
             paired_guest_id: None,
@@ -825,7 +825,7 @@ mod tests {
                 store.save_identity(&identity).await.unwrap();
                 store.save_settings(&settings).await.unwrap();
 
-                // Reject non-omnidrop trust records and trusted without pinned_public_key.
+                // Reject non-dazzdrop trust records and trusted without pinned_public_key.
                 assert_eq!(
                     store
                         .upsert_trust_record(ProtocolKind::Localsend, &trusted)
@@ -838,7 +838,7 @@ mod tests {
                 invalid_trusted.pinned_public_key = None;
                 assert_eq!(
                     store
-                        .upsert_trust_record(ProtocolKind::Omnidrop, &invalid_trusted)
+                        .upsert_trust_record(ProtocolKind::Dazzdrop, &invalid_trusted)
                         .await
                         .unwrap_err()
                         .code,
@@ -846,11 +846,11 @@ mod tests {
                 );
 
                 store
-                    .upsert_trust_record(ProtocolKind::Omnidrop, &trusted)
+                    .upsert_trust_record(ProtocolKind::Dazzdrop, &trusted)
                     .await
                     .unwrap();
                 store
-                    .upsert_trust_record(ProtocolKind::Omnidrop, &blocked)
+                    .upsert_trust_record(ProtocolKind::Dazzdrop, &blocked)
                     .await
                     .unwrap();
 
@@ -1188,7 +1188,7 @@ mod tests {
 
         // 1. Deeply nested non-existent receive_directory is auto-created by
         //    `ensure_receive_directory_writable`, `prepare_part_file`, and `commit_atomic`.
-        let missing_dir = tmp.path().join("auto").join("nested").join("OmniDrop");
+        let missing_dir = tmp.path().join("auto").join("nested").join("DazzDrop");
         assert!(!missing_dir.exists());
         let staging = StagingPaths::new(&missing_dir).unwrap();
         let canonical = staging.ensure_receive_directory_writable().unwrap();

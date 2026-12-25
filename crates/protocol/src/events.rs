@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use omnidrop_core::TimestampMs;
+use dazzdrop_core::TimestampMs;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

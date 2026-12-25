@@ -9,14 +9,14 @@ use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 use async_trait::async_trait;
-use omnidrop_core::{CoreError, CoreResult, ErrorCode};
+use dazzdrop_core::{CoreError, CoreResult, ErrorCode};
 use serde::{Deserialize, Serialize};
 
 use crate::paths::{write_private_file, DataDirLayout};
 
 /// Canonical OS credential store namespace across Keychain, Credential Manager,
 /// and Secret Service (`docs/architecture.md` §2).
-pub const CREDENTIAL_NAMESPACE: &str = "io.dazzlabs.omnidrop";
+pub const CREDENTIAL_NAMESPACE: &str = "io.dazzlabs.dazzdrop";
 
 const CREDENTIAL_VAULT_VERSION: u32 = 1;
 
