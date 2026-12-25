@@ -1,6 +1,6 @@
 import Foundation
 
-#if canImport(omnidrop_runtime)
+#if os(iOS) && canImport(omnidrop_runtime)
   import omnidrop_runtime
 #endif
 
@@ -64,7 +64,7 @@ public struct MobileStartInfo: Equatable, Sendable {
 
 /// Thin typed wrapper over the UniFFI-generated `omnidrop_runtime` Swift bindings.
 public final class MobileRuntimeClient: @unchecked Sendable {
-  #if canImport(omnidrop_runtime)
+  #if os(iOS) && canImport(omnidrop_runtime)
     private let handle: OmniDropRuntimeHandle
   #endif
 
@@ -74,7 +74,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
   // MARK: - Preserved Static Smoke Helpers
 
   public static func runtimeVersion() -> String {
-    #if canImport(omnidrop_runtime)
+    #if os(iOS) && canImport(omnidrop_runtime)
       return omnidrop_runtime.runtimeVersion()
     #else
       return "unavailable"
@@ -82,7 +82,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
   }
 
   public static func ping() -> String {
-    #if canImport(omnidrop_runtime)
+    #if os(iOS) && canImport(omnidrop_runtime)
       return omnidrop_runtime.ping()
     #else
       return "unavailable"
@@ -90,7 +90,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
   }
 
   public static func greet(name: String) -> String {
-    #if canImport(omnidrop_runtime)
+    #if os(iOS) && canImport(omnidrop_runtime)
       return omnidrop_runtime.greet(name: name)
     #else
       return "OmniDrop runtime unavailable"
@@ -99,7 +99,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
 
   // MARK: - Live Runtime Handle Lifecycle
 
-  #if canImport(omnidrop_runtime)
+  #if os(iOS) && canImport(omnidrop_runtime)
     private init(handle: OmniDropRuntimeHandle) {
       self.handle = handle
       self.encoder = JSONEncoder()
@@ -116,7 +116,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
     dataDir: String,
     defaultReceiveDir: String
   ) async throws -> MobileRuntimeClient {
-    #if canImport(omnidrop_runtime)
+    #if os(iOS) && canImport(omnidrop_runtime)
       do {
         let handle = try await omnidrop_runtime.startMobile(
           dataDir: dataDir,
@@ -135,7 +135,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
   }
 
   public func startInfo() -> MobileStartInfo {
-    #if canImport(omnidrop_runtime)
+    #if os(iOS) && canImport(omnidrop_runtime)
       let info = handle.startInfo()
       return MobileStartInfo(
         mode: info.mode,
@@ -162,7 +162,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
   }
 
   public func callRaw(method: String, paramsJson: String = "") async throws -> String {
-    #if canImport(omnidrop_runtime)
+    #if os(iOS) && canImport(omnidrop_runtime)
       do {
         return try await handle.call(method: method, paramsJson: paramsJson)
       } catch {
@@ -201,7 +201,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
   }
 
   public func nextEvent() async throws -> RuntimeEventEnvelope? {
-    #if canImport(omnidrop_runtime)
+    #if os(iOS) && canImport(omnidrop_runtime)
       do {
         guard let raw = try await handle.nextEvent() else {
           return nil
@@ -224,7 +224,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
   }
 
   public func shutdown() async throws {
-    #if canImport(omnidrop_runtime)
+    #if os(iOS) && canImport(omnidrop_runtime)
       do {
         try await handle.shutdown()
       } catch {
@@ -252,7 +252,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
     }
   }
 
-  #if canImport(omnidrop_runtime)
+  #if os(iOS) && canImport(omnidrop_runtime)
     private static func mapFfiError(_ error: Error) -> MobileRuntimeError {
       if let ffiError = error as? RuntimeFfiError {
         switch ffiError {

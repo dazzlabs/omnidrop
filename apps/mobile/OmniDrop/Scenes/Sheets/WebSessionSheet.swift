@@ -1,288 +1,234 @@
 import SwiftUI
 
-struct WebSessionSheet: View {
-  @ObservedObject var store: MobileRuntimeStore
+/// Clientless Web Guest session host sheet (QR code + 6-digit code + guest approval, locked to OmniDrop).
+public struct WebSessionSheet: View {
+  @EnvironmentObject private var appState: AppState
+  @Environment(\.mobilePalette) private var palette
   @Environment(\.dismiss) private var dismiss
 
-  @State private var selectedMode: WebSessionMode = .bidirectional
-  @State private var includeStagedItems = true
-  @State private var isCreating = false
+  public init() {}
 
-  private var liveSession: WebSessionDTO? {
-    store.webSessions.first(where: { $0.state.isLive })
-  }
-
-  var body: some View {
+  public var body: some View {
     NavigationStack {
       ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          if let session = liveSession {
+        VStack(spacing: 16) {
+          if let session = appState.activeWebSession {
             activeSessionView(session)
           } else {
-            createSessionView
+            emptyStartView
           }
         }
         .padding(16)
       }
-      .background(MobileTheme.pageBackground)
-      .navigationTitle("免安装网页会话")
-      .navigationBarTitleDisplayMode(.inline)
+      .background(palette.grouped.ignoresSafeArea())
+      .navigationTitle("免安装网页分享")
+      .toolbarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("关闭") { dismiss() }
-        }
-      }
-    }
-  }
-
-  private var createSessionView: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      VStack(alignment: .leading, spacing: 8) {
-        HStack(spacing: 8) {
-          MobileBadge(
-            text: "仅限 OmniDrop 协议",
-            systemImage: ProtocolKind.omnidrop.systemImage,
-            foreground: .white,
-            background: MobileTheme.primary
-          )
-        }
-        Text("免安装网页会话可让对方通过任意浏览器与本机安全收发文件，访客仅在本次会话内有效。")
-          .font(.footnote)
-          .foregroundStyle(.secondary)
-      }
-      .padding(16)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(
-        MobileTheme.cardBackground,
-        in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusCard)
-      )
-
-      if store.settings?.allowWebSessions == false {
-        VStack(alignment: .leading, spacing: 10) {
-          Label("网页会话功能已在设置中停用", systemImage: "exclamationmark.triangle.fill")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(MobileTheme.warning)
-          Button("前往设置开启") {
+          MobileSheetCloseButton {
+            appState.showingWebSessionSheet = false
             dismiss()
-            store.selectedTab = .settings
           }
-          .font(.subheadline.weight(.semibold))
-          .foregroundStyle(MobileTheme.primaryDeep)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-          MobileTheme.warningTint,
-          in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusControl)
-        )
       }
-
-      VStack(alignment: .leading, spacing: 12) {
-        Text("传输方向")
-          .font(.subheadline.weight(.semibold))
-
-        Picker("传输方向", selection: $selectedMode) {
-          ForEach(WebSessionMode.allCases) { mode in
-            Text(mode.displayName).tag(mode)
-          }
-        }
-        .pickerStyle(.segmented)
-
-        if !store.stagedItems.isEmpty && selectedMode != .receiveFromWeb {
-          Toggle(isOn: $includeStagedItems) {
-            Text("附带当前待发的 \(store.stagedItems.count) 项内容")
-              .font(.subheadline)
-          }
-          .tint(MobileTheme.primary)
-        }
-
-        Button {
-          Task {
-            isCreating = true
-            let itemsToAttach: [DraftItemInput]? =
-              (includeStagedItems && selectedMode != .receiveFromWeb && !store.stagedItems.isEmpty)
-              ? store.stagedItems
-              : nil
-            _ = await store.createWebSession(mode: selectedMode, presetItems: itemsToAttach)
-            isCreating = false
-          }
-        } label: {
-          if isCreating {
-            ProgressView()
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 6)
-          } else {
-            Text("开启网页会话")
-              .font(.headline)
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 6)
-          }
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(MobileTheme.primary)
-        .disabled(isCreating || store.settings?.allowWebSessions == false)
-      }
-      .padding(16)
-      .background(
-        MobileTheme.cardBackground,
-        in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusCard)
-      )
     }
+    .mobileSheetDetents(isLarge: false)
   }
 
-  private func activeSessionView(_ session: WebSessionDTO) -> some View {
-    VStack(alignment: .leading, spacing: 16) {
-      HStack(spacing: 8) {
-        MobileBadge(
-          text: session.channel.displayName,
-          systemImage: session.channel.systemImage,
-          foreground: MobileTheme.primaryDeep,
-          background: MobileTheme.tint
-        )
-        MobileBadge(
-          text: session.state.displayName,
-          foreground: .white,
-          background: session.state == .paired ? MobileTheme.primary : MobileTheme.primaryDeep
-        )
-        Spacer()
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-          Text(MobileFormatters.countdownString(until: session.expiresAt, now: context.date))
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
+  private func activeSessionView(_ session: MockWebSession) -> some View {
+    VStack(spacing: 16) {
+      MobileConcentricCard {
+        VStack(spacing: 16) {
+          HStack {
+            MobileProtocolBadge(.omnidrop)
+            MobileStatusPill(
+              session.channel.displayName,
+              icon: .wifi,
+              foreground: palette.fgSecondary,
+              background: palette.fill
+            )
+            Spacer()
+            MobileStatusPill(
+              session.state.displayName,
+              foreground: session.state == .paired ? palette.successFg : palette.accentText,
+              background: session.state == .paired ? palette.successSurface : palette.accentSurface
+            )
+          }
+
+          if let qr = PlatformQRCode.makeImage(from: session.qrPayload) {
+            qr
+              .interpolation(.none)
+              .resizable()
+              .scaledToFit()
+              .frame(width: 184, height: 184)
+              .padding(12)
+              .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+          } else {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+              .fill(palette.fill)
+              .frame(width: 184, height: 184)
+              .overlay {
+                MobileIcon(.qrCode, size: 54)
+                  .foregroundColor(palette.fg)
+              }
+          }
+
+          VStack(spacing: 4) {
+            Text(session.pairingCode)
+              .font(.title2.weight(.bold).monospacedDigit())
+              .tracking(3)
+              .foregroundColor(palette.fg)
+
+            Text(session.accessUrl)
+              .font(.caption.monospaced())
+              .foregroundColor(palette.fgMuted)
+              .lineLimit(1)
+
+            Text(
+              session.mode == .receiveFromWeb
+                ? "用手机或电脑浏览器扫码即可向本机上传文件"
+                : "用浏览器扫码即可直接下载已选的 \(max(1, session.presetItemCount)) 项内容"
+            )
+            .font(.caption)
+            .foregroundColor(palette.fgSecondary)
+            .multilineTextAlignment(.center)
+            .padding(.top, 2)
+          }
+
+          HStack(spacing: 10) {
+            Button {
+              PlatformClipboard.copy(session.accessUrl)
+              appState.showToast("已复制网页访问链接", icon: .copy)
+            } label: {
+              Label("复制链接", systemImage: "doc.on.doc")
+                .font(.footnote.weight(.semibold))
+                .frame(maxWidth: .infinity)
+            }
+            .mobileGlassButtonStyle(prominent: false)
+
+            Button {
+              PlatformSystemActions.shareText(session.accessUrl)
+            } label: {
+              Label("分享链接", systemImage: "square.and.arrow.up")
+                .font(.footnote.weight(.semibold))
+                .frame(maxWidth: .infinity)
+            }
+            .mobileGlassButtonStyle(prominent: false)
+          }
         }
+        .padding(18)
       }
 
-      if let pendingPeer = store.pendingWebPeers[session.sessionId] {
-        VStack(alignment: .leading, spacing: 10) {
-          Label("有浏览器访客请求加入", systemImage: "person.badge.clock.fill")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(MobileTheme.primaryDeep)
-          Text(pendingPeer.pairedGuestLabel ?? "浏览器访客")
-            .font(.headline)
-          if let hint = pendingPeer.remoteHint, !hint.isEmpty {
-            Text("来源：\(hint)")
+      if let pendingGuest = session.pendingGuestLabel {
+        MobileConcentricCard(backgroundColor: palette.warnSurface) {
+          VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+              MobileIcon(.globe, size: 18)
+                .foregroundColor(palette.warnFg)
+              Text("临时浏览器访客请求接入")
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(palette.fg)
+            }
+
+            Text("访客：\(pendingGuest)（仅限本次会话有效，不会加入长期信任设备）")
               .font(.caption)
-              .foregroundStyle(.secondary)
-          }
-          HStack(spacing: 12) {
-            Button("拒绝") {
-              Task {
-                await store.rejectWebPeer(
-                  sessionId: session.sessionId,
-                  pendingPeerId: pendingPeer.pendingPeerId
-                )
+              .foregroundColor(palette.fgSecondary)
+
+            HStack(spacing: 10) {
+              Button {
+                appState.rejectWebGuest()
+              } label: {
+                Text("拒绝")
+                  .font(.footnote.weight(.semibold))
+                  .foregroundColor(palette.fg)
+                  .frame(maxWidth: .infinity, minHeight: 38)
+                  .background(palette.cell, in: Capsule())
               }
-            }
-            .buttonStyle(.bordered)
-            .frame(maxWidth: .infinity)
+              .buttonStyle(.plain)
 
-            Button("批准连接") {
-              Task {
-                await store.approveWebPeer(
-                  sessionId: session.sessionId,
-                  pendingPeerId: pendingPeer.pendingPeerId
-                )
+              Button {
+                appState.approveWebGuest()
+              } label: {
+                Text("批准接入")
+                  .font(.footnote.weight(.semibold))
+                  .foregroundColor(palette.onAccent)
+                  .frame(maxWidth: .infinity, minHeight: 38)
+                  .background(palette.accent, in: Capsule())
               }
+              .buttonStyle(.plain)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(MobileTheme.primary)
-            .frame(maxWidth: .infinity)
           }
+          .padding(16)
         }
-        .padding(14)
-        .background(
-          MobileTheme.tint,
-          in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusControl)
-        )
-      }
-
-      VStack(spacing: 12) {
-        if let qrImage = PlatformQRCode.makeImage(from: session.qrPayload) {
-          qrImage
-            .interpolation(.none)
-            .resizable()
-            .scaledToFit()
-            .frame(width: 200, height: 200)
-            .padding(12)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
-        }
-
-        VStack(spacing: 4) {
-          Text("会话短码")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-          Text(session.pairingCode)
-            .font(.system(size: 24, weight: .bold, design: .monospaced))
-            .tracking(4)
-        }
-
-        Text(session.accessUrl)
-          .font(.caption.monospaced())
-          .foregroundStyle(.secondary)
-          .multilineTextAlignment(.center)
-          .lineLimit(2)
-
-        HStack(spacing: 12) {
-          Button {
-            PlatformClipboard.copy(session.accessUrl)
-            store.showToast(title: "已复制访问链接")
-          } label: {
-            Label("复制链接", systemImage: "doc.on.doc")
-              .frame(maxWidth: .infinity)
+      } else if let connected = session.connectedGuestLabel {
+        MobileConcentricCard(backgroundColor: palette.successSurface) {
+          HStack(spacing: 10) {
+            MobileIcon(.checkmarkCircleFilled, size: 20)
+              .foregroundColor(palette.successFg)
+            VStack(alignment: .leading, spacing: 2) {
+              Text("已连接临时访客：\(connected)")
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(palette.fg)
+              Text("会话结束后二维码与一次性密钥将立即作废")
+                .font(.caption)
+                .foregroundColor(palette.fgMuted)
+            }
+            Spacer()
           }
-          .buttonStyle(.bordered)
-
-          Button {
-            PlatformSystemActions.shareText(session.accessUrl)
-          } label: {
-            Label("分享链接", systemImage: "square.and.arrow.up")
-              .frame(maxWidth: .infinity)
-          }
-          .buttonStyle(.bordered)
+          .padding(16)
         }
-      }
-      .frame(maxWidth: .infinity)
-      .padding(16)
-      .background(
-        MobileTheme.cardBackground,
-        in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusCard)
-      )
-
-      if session.state == .paired {
-        VStack(alignment: .leading, spacing: 6) {
-          Label(
-            "已连接：\(session.pairedGuestLabel ?? "浏览器临时访客")",
-            systemImage: "globe"
-          )
-          .font(.subheadline.weight(.semibold))
-          Text("临时网页访客仅在本次会话内有效，不会被添加到长期信任列表。")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+      } else {
+        Button {
+          appState.simulateWebGuestJoinRequest()
+        } label: {
+          Label("模拟浏览器访客扫码接入", systemImage: "sparkles")
+            .font(.footnote.weight(.semibold))
+            .foregroundColor(palette.accentText)
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background(palette.accentSurface, in: Capsule())
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-          MobileTheme.cardBackground,
-          in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusControl)
-        )
+        .buttonStyle(.plain)
       }
-
-      Label("网页会话进行期间请保持应用在前台，屏幕将自动保持常亮。", systemImage: "sun.max")
-        .font(.caption)
-        .foregroundStyle(.secondary)
 
       Button(role: .destructive) {
-        Task {
-          await store.closeWebSession(sessionId: session.sessionId)
-          dismiss()
-        }
+        appState.closeWebSession()
+        dismiss()
       } label: {
-        Text("结束会话")
-          .font(.headline)
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 8)
+        Text("结束网页会话")
+          .font(.body.weight(.semibold))
+          .foregroundColor(palette.dangerFg)
+          .frame(maxWidth: .infinity, minHeight: 46)
+          .background(palette.dangerSurface, in: Capsule())
       }
-      .buttonStyle(.bordered)
+      .buttonStyle(.plain)
+    }
+  }
+
+  private var emptyStartView: some View {
+    MobileConcentricCard {
+      VStack(spacing: 14) {
+        MobileIcon(.globe, size: 32)
+          .foregroundColor(palette.accentText)
+        Text("免安装网页分享")
+          .font(.headline)
+          .foregroundColor(palette.fg)
+        Text("生成临时二维码与 6 位短码，对方无需安装客户端即可通过浏览器互传。")
+          .font(.footnote)
+          .foregroundColor(palette.fgMuted)
+          .multilineTextAlignment(.center)
+
+        Button {
+          appState.startMockWebSession(mode: .bidirectional)
+        } label: {
+          Text("立即创建会话")
+            .font(.body.weight(.semibold))
+            .foregroundColor(palette.onAccent)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(palette.accent, in: Capsule())
+        }
+        .buttonStyle(.plain)
+      }
+      .padding(20)
     }
   }
 }

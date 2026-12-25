@@ -1,196 +1,176 @@
 import SwiftUI
 
-/// Handles both outbound LocalSend PIN verification prompts and Settings write-only receive PIN setup.
-enum PinPromptMode {
-  case outboundTransfer(PendingPinRetryContext)
-  case configureReceivePin(protocolKind: ProtocolKind, requirePin: Bool, pinConfigured: Bool)
-}
-
-struct PinPromptSheet: View {
-  @ObservedObject var store: MobileRuntimeStore
-  let mode: PinPromptMode
-  @Environment(\.dismiss) private var dismiss
-
-  @State private var pinInput = ""
-  @State private var requirePinToggle: Bool
-  @State private var localValidationMessage: String?
-  @State private var isSubmitting = false
-
-  init(store: MobileRuntimeStore, mode: PinPromptMode) {
-    self.store = store
-    self.mode = mode
-    switch mode {
-    case .outboundTransfer:
-      self._requirePinToggle = State(initialValue: true)
-    case .configureReceivePin(_, let requirePin, _):
-      self._requirePinToggle = State(initialValue: requirePin)
-    }
+/// Handles both outbound LocalSend receive-PIN entry and local LocalSend PIN configuration.
+public struct PinPromptSheet: View {
+  public enum Mode {
+    case outboundTransfer(MockPinRetryContext)
+    case configureLocalSend
   }
 
-  var body: some View {
+  @EnvironmentObject private var appState: AppState
+  @Environment(\.mobilePalette) private var palette
+  @Environment(\.dismiss) private var dismiss
+
+  public let mode: Mode
+
+  @State private var pinInput = ""
+  @State private var requirePinToggle = false
+
+  public init(mode: Mode) {
+    self.mode = mode
+  }
+
+  public var body: some View {
     NavigationStack {
-      Form {
-        switch mode {
-        case .outboundTransfer(let context):
-          outboundFormContent(context)
-        case .configureReceivePin(let protocolKind, _, let pinConfigured):
-          configureFormContent(protocolKind: protocolKind, pinConfigured: pinConfigured)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          switch mode {
+          case .outboundTransfer(let context):
+            outboundContent(context)
+          case .configureLocalSend:
+            configureContent
+          }
         }
+        .padding(16)
       }
+      .background(palette.grouped.ignoresSafeArea())
       .navigationTitle(navigationTitle)
-      .navigationBarTitleDisplayMode(.inline)
+      .toolbarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("取消") {
+          MobileSheetCloseButton {
             if case .outboundTransfer = mode {
-              store.pendingPinRetry = nil
+              appState.pendingPinRetry = nil
             }
-            pinInput = ""
             dismiss()
           }
         }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("确认") {
-            Task { await handleSubmit() }
-          }
-          .disabled(isSubmitting || !canSubmit)
+      }
+      .onAppear {
+        if case .configureLocalSend = mode,
+          let localSend = appState.adapter(for: .localsend)
+        {
+          requirePinToggle = localSend.requirePin
         }
       }
     }
+    .mobileSheetDetents(isLarge: false)
   }
 
   private var navigationTitle: String {
     switch mode {
-    case .outboundTransfer:
-      return "输入接收验证码"
-    case .configureReceivePin(let protocolKind, _, _):
-      return "\(protocolKind.displayName) 接收 PIN"
+    case .outboundTransfer: "输入接收验证码"
+    case .configureLocalSend: "LocalSend 接收验证码"
     }
   }
 
-  private var canSubmit: Bool {
-    let trimmed = pinInput.trimmingCharacters(in: .whitespacesAndNewlines)
-    switch mode {
-    case .outboundTransfer:
-      return !trimmed.isEmpty
-    case .configureReceivePin(_, _, let pinConfigured):
-      if requirePinToggle && !pinConfigured {
-        return !trimmed.isEmpty
-      }
-      return true
-    }
-  }
+  private func outboundContent(_ context: MockPinRetryContext) -> some View {
+    VStack(alignment: .leading, spacing: 14) {
+      MobileConcentricCard {
+        VStack(alignment: .leading, spacing: 12) {
+          HStack(spacing: 10) {
+            MobileIcon(.lock, size: 19)
+              .foregroundColor(palette.accentText)
+            VStack(alignment: .leading, spacing: 2) {
+              Text("\(context.peer.displayName) 已开启验证码保护")
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(palette.fg)
+              Text("请输入对方设备上显示的 LocalSend 接收验证码（Mock 演示码：\(context.peer.expectedPin ?? "2026")）")
+                .font(.caption)
+                .foregroundColor(palette.fgMuted)
+            }
+          }
 
-  @ViewBuilder
-  private func outboundFormContent(_ context: PendingPinRetryContext) -> some View {
-    Section {
-      HStack {
-        Text("目标设备")
-        Spacer()
-        Text(context.peerDevice.displayName)
-          .foregroundStyle(.secondary)
-      }
-      HStack {
-        Text("传输协议")
-        Spacer()
-        MobileBadge(text: context.protocolKind.displayName)
-      }
-    }
+          SecureField("输入验证码", text: $pinInput)
+            .textFieldStyle(.roundedBorder)
+            .mobileNoAutocapitalization()
 
-    Section {
-      SecureField("请输入对方设备显示的验证码", text: $pinInput)
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled(true)
-    } header: {
-      Text("接收验证码")
-    } footer: {
-      if let err = context.errorMessage ?? localValidationMessage {
-        Text(err)
-          .foregroundStyle(MobileTheme.danger)
-      } else {
-        Text("对方已开启接收验证码保护，请输入后继续发送。客户端不会缓存明文验证码。")
-      }
-    }
-  }
-
-  @ViewBuilder
-  private func configureFormContent(protocolKind: ProtocolKind, pinConfigured: Bool) -> some View {
-    Section {
-      Toggle("接收时需要 PIN 校验", isOn: $requirePinToggle)
-        .tint(MobileTheme.primary)
-
-      HStack {
-        Text("当前 PIN 状态")
-        Spacer()
-        Text(pinConfigured ? "已设置" : "未设置")
-          .foregroundStyle(pinConfigured ? MobileTheme.primaryDeep : .secondary)
-      }
-    }
-
-    Section {
-      SecureField(
-        pinConfigured ? "输入新 PIN（留空保持当前 PIN）" : "请输入新的接收 PIN",
-        text: $pinInput
-      )
-      .textInputAutocapitalization(.never)
-      .autocorrectionDisabled(true)
-    } header: {
-      Text("设置接收 PIN")
-    } footer: {
-      if let localValidationMessage {
-        Text(localValidationMessage)
-          .foregroundStyle(MobileTheme.danger)
-      } else {
-        Text("PIN 将仅安全保存于系统凭据存储中，不会以明文形式展示或写入日志。")
-      }
-    }
-  }
-
-  private func handleSubmit() async {
-    let trimmed = pinInput.trimmingCharacters(in: .whitespacesAndNewlines)
-    localValidationMessage = nil
-
-    switch mode {
-    case .outboundTransfer(let context):
-      guard !trimmed.isEmpty else {
-        localValidationMessage = "请输入验证码"
-        return
-      }
-      isSubmitting = true
-      let ok = await store.sendItems(
-        context.items,
-        to: context.peerDevice,
-        protocol: context.protocolKind,
-        verificationPin: trimmed
-      )
-      pinInput = ""
-      isSubmitting = false
-      if ok {
-        dismiss()
+          if let error = context.errorMessage {
+            Text(error)
+              .font(.caption)
+              .foregroundColor(palette.dangerFg)
+          }
+        }
+        .padding(16)
       }
 
-    case .configureReceivePin(let protocolKind, _, let pinConfigured):
-      if requirePinToggle && !pinConfigured && trimmed.isEmpty {
-        localValidationMessage = "首次开启接收 PIN 校验时必须设置非空 PIN。"
-        return
-      }
-      isSubmitting = true
-      var params = SettingsUpdateParams()
-      params.protocolConfigs = [
-        ProtocolConfigUpdateInput(
-          protocolKind: protocolKind,
-          enabled: nil,
-          requirePin: requirePinToggle,
-          pin: trimmed.isEmpty ? nil : trimmed
+      Button {
+        let code = pinInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        pinInput = ""
+        appState.startMockSend(
+          to: context.peer,
+          protocolKind: context.protocolKind,
+          verificationPin: code
         )
-      ]
-      let ok = await store.updateSettings(params)
-      pinInput = ""
-      isSubmitting = false
-      if ok {
-        store.showToast(title: "已更新 \(protocolKind.displayName) 接收 PIN 设置")
-        dismiss()
+      } label: {
+        Text("提交并发送")
+          .font(.body.weight(.semibold))
+          .foregroundColor(
+            pinInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              ? palette.fgMuted : palette.onAccent
+          )
+          .frame(maxWidth: .infinity, minHeight: 48)
+          .background(
+            pinInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              ? palette.fillStrong : palette.accent,
+            in: Capsule()
+          )
       }
+      .buttonStyle(.plain)
+      .disabled(pinInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+  }
+
+  private var configureContent: some View {
+    let adapter = appState.adapter(for: .localsend)
+    let needsInitialPin =
+      requirePinToggle && !(adapter?.pinConfigured ?? false)
+      && pinInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+    return VStack(alignment: .leading, spacing: 14) {
+      MobileConcentricCard {
+        VStack(alignment: .leading, spacing: 14) {
+          Toggle(isOn: $requirePinToggle) {
+            VStack(alignment: .leading, spacing: 2) {
+              Text("接收时需要验证码")
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(palette.fg)
+              Text(adapter?.pinConfigured == true ? "当前状态：已设置验证码" : "当前状态：未设置")
+                .font(.caption)
+                .foregroundColor(palette.fgMuted)
+            }
+          }
+          .tint(palette.accent)
+
+          if requirePinToggle {
+            Divider()
+            SecureField(
+              adapter?.pinConfigured == true ? "输入新验证码（留空则沿用当前）" : "设置新的接收验证码",
+              text: $pinInput
+            )
+            .textFieldStyle(.roundedBorder)
+            .mobileNoAutocapitalization()
+
+            Text("验证码仅保存于系统安全钥匙串，不会出现在日志或数据库中。")
+              .font(.caption2)
+              .foregroundColor(palette.fgMuted)
+          }
+        }
+        .padding(16)
+      }
+
+      Button {
+        appState.updateLocalSendPin(requirePin: requirePinToggle, newPin: pinInput)
+        dismiss()
+      } label: {
+        Text("保存设置")
+          .font(.body.weight(.semibold))
+          .foregroundColor(needsInitialPin ? palette.fgMuted : palette.onAccent)
+          .frame(maxWidth: .infinity, minHeight: 48)
+          .background(needsInitialPin ? palette.fillStrong : palette.accent, in: Capsule())
+      }
+      .buttonStyle(.plain)
+      .disabled(needsInitialPin)
     }
   }
 }

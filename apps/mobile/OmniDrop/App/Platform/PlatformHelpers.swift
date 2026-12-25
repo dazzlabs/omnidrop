@@ -42,7 +42,6 @@ public enum PlatformPaths {
   public static let appContainerName = "io.dazzlabs.omnidrop"
   public static let defaultReceiveFolderName = "OmniDrop"
 
-  /// Resolves the canonical absolute data directory (`Application Support/io.dazzlabs.omnidrop`).
   public static func resolveDataDirectory() -> String {
     let fileManager = FileManager.default
     let baseURL: URL
@@ -58,7 +57,6 @@ public enum PlatformPaths {
     return baseURL.standardizedFileURL.resolvingSymlinksInPath().path
   }
 
-  /// Resolves the canonical absolute default receive directory (`Documents/OmniDrop`).
   public static func resolveDefaultReceiveDirectory() -> String {
     let fileManager = FileManager.default
     let baseURL: URL
@@ -70,31 +68,6 @@ public enum PlatformPaths {
     }
     try? fileManager.createDirectory(at: baseURL, withIntermediateDirectories: true)
     return baseURL.standardizedFileURL.resolvingSymlinksInPath().path
-  }
-
-  /// Copies an imported file URL (potentially security-scoped) into a staging area owned by the app
-  /// so the runtime engine can read it reliably via a canonical absolute path.
-  public static func stageImportedFile(from url: URL) throws -> URL {
-    let didAccess = url.startAccessingSecurityScopedResource()
-    defer {
-      if didAccess {
-        url.stopAccessingSecurityScopedResource()
-      }
-    }
-
-    let fileManager = FileManager.default
-    let stagingRoot = fileManager.temporaryDirectory
-      .appendingPathComponent("omnidrop-outgoing-staging", isDirectory: true)
-      .appendingPathComponent(UUID().uuidString, isDirectory: true)
-    try fileManager.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
-
-    let targetName = url.lastPathComponent.isEmpty ? "file" : url.lastPathComponent
-    let destination = stagingRoot.appendingPathComponent(targetName, isDirectory: false)
-    if fileManager.fileExists(atPath: destination.path) {
-      try fileManager.removeItem(at: destination)
-    }
-    try fileManager.copyItem(at: url, to: destination)
-    return destination.standardizedFileURL.resolvingSymlinksInPath()
   }
 }
 
@@ -112,6 +85,20 @@ public enum PlatformClipboard {
       return UIPasteboard.general.string
     #else
       return nil
+    #endif
+  }
+}
+
+public enum PlatformKeyboard {
+  @MainActor
+  public static func dismiss() {
+    #if os(iOS) && canImport(UIKit)
+      UIApplication.shared.sendAction(
+        #selector(UIResponder.resignFirstResponder),
+        to: nil,
+        from: nil,
+        for: nil
+      )
     #endif
   }
 }
@@ -156,17 +143,7 @@ public enum PlatformSystemActions {
     #if os(iOS) && canImport(UIKit)
       presentActivityController(items: [text])
     #else
-      _ = text
-    #endif
-  }
-
-  public static func shareFile(atPath path: String) {
-    #if os(iOS) && canImport(UIKit)
-      let url = URL(fileURLWithPath: path)
-      guard FileManager.default.fileExists(atPath: path) else { return }
-      presentActivityController(items: [url])
-    #else
-      _ = path
+      PlatformClipboard.copy(text)
     #endif
   }
 
@@ -201,7 +178,6 @@ public enum PlatformSystemActions {
 }
 
 public enum PlatformQRCode {
-  /// Generates a crisp QR code SwiftUI `Image` for the given payload, or `nil` when CoreImage is unavailable.
   public static func makeImage(from payload: String) -> Image? {
     #if os(iOS) && canImport(UIKit) && canImport(CoreImage)
       guard let data = payload.data(using: .utf8), !data.isEmpty else {
@@ -222,6 +198,152 @@ public enum PlatformQRCode {
     #else
       _ = payload
       return nil
+    #endif
+  }
+}
+
+// MARK: - Portable iOS 26/27 & CrossSwift View Modifiers
+
+extension View {
+  @ViewBuilder
+  public func mobilePreferredColorScheme(_ scheme: ColorScheme?) -> some View {
+    #if os(iOS)
+      self.preferredColorScheme(scheme)
+    #else
+      self
+    #endif
+  }
+
+  @ViewBuilder
+  public func mobileSheetDetents(isLarge: Bool = false) -> some View {
+    #if os(iOS)
+      if isLarge {
+        self.presentationDetents([.large])
+          .presentationDragIndicator(.visible)
+      } else {
+        self.presentationDetents([.medium, .large])
+          .presentationDragIndicator(.visible)
+      }
+    #else
+      self
+    #endif
+  }
+
+  @ViewBuilder
+  public func mobileNoAutocapitalization() -> some View {
+    #if os(iOS)
+      self.textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+    #else
+      self
+    #endif
+  }
+
+  @ViewBuilder
+  public func mobileGlassCapsule(
+    interactive: Bool = true,
+    fallbackFill: Color,
+    fallbackStroke: Color
+  ) -> some View {
+    #if os(iOS)
+      if #available(iOS 26.0, *) {
+        self.glassEffect(interactive ? .regular.interactive() : .regular, in: Capsule())
+      } else {
+        self
+          .background(fallbackFill, in: Capsule())
+          .overlay(Capsule().stroke(fallbackStroke, lineWidth: 0.5))
+      }
+    #else
+      self
+        .background(fallbackFill, in: Capsule())
+        .overlay(Capsule().stroke(fallbackStroke, lineWidth: 0.5))
+    #endif
+  }
+
+  @ViewBuilder
+  public func mobileGlassButtonStyle(prominent: Bool = false) -> some View {
+    #if os(iOS)
+      if #available(iOS 26.0, *) {
+        if prominent {
+          self.buttonStyle(.glassProminent)
+        } else {
+          self.buttonStyle(.glass)
+        }
+      } else {
+        if prominent {
+          self.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+        } else {
+          self.buttonStyle(.bordered).buttonBorderShape(.capsule)
+        }
+      }
+    #else
+      if prominent {
+        self.buttonStyle(.borderedProminent)
+      } else {
+        self.buttonStyle(.bordered)
+      }
+    #endif
+  }
+
+  @ViewBuilder
+  public func mobileConcentricClip(minimumRadius: CGFloat = MobileMetrics.cardCornerRadius)
+    -> some View
+  {
+    #if os(iOS)
+      if #available(iOS 26.0, *) {
+        self.clipShape(
+          ConcentricRectangle(
+            corners: .concentric(minimum: .fixed(minimumRadius)),
+            isUniform: true
+          )
+        )
+      } else {
+        self.clipShape(RoundedRectangle(cornerRadius: minimumRadius, style: .continuous))
+      }
+    #else
+      self.clipShape(RoundedRectangle(cornerRadius: minimumRadius, style: .continuous))
+    #endif
+  }
+
+  @ViewBuilder
+  public func mobileScrollEdgeSoft() -> some View {
+    #if os(iOS)
+      if #available(iOS 26.0, *) {
+        self.scrollEdgeEffectStyle(.soft, for: .all)
+      } else {
+        self
+      }
+    #else
+      self
+    #endif
+  }
+
+  @ViewBuilder
+  public func mobileGroupedListCanvas(_ color: Color) -> some View {
+    #if os(iOS)
+      self
+        .scrollContentBackground(.hidden)
+        .background(color.ignoresSafeArea())
+    #else
+      self.background(color)
+    #endif
+  }
+
+  @ViewBuilder
+  public func mobileHideTabBar() -> some View {
+    #if os(iOS)
+      self.toolbar(.hidden, for: .tabBar)
+    #else
+      self
+    #endif
+  }
+
+  @ViewBuilder
+  public func mobileInteractiveDismissDisabled(_ isDisabled: Bool = true) -> some View {
+    #if os(iOS)
+      self.interactiveDismissDisabled(isDisabled)
+    #else
+      self
     #endif
   }
 }

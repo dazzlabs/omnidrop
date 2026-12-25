@@ -1,408 +1,234 @@
 import SwiftUI
 
-#if os(iOS) && canImport(AVFoundation)
-  import AVFoundation
-#endif
-
-enum PairingSheetMode: String, CaseIterable, Identifiable {
-  case invite = "invite"
-  case join = "join"
-
-  var id: String { rawValue }
-
-  var title: String {
-    switch self {
-    case .invite: return "展示本机配对码"
-    case .join: return "输入或扫码加入"
-    }
-  }
-}
-
-struct PairingQRSheet: View {
-  @ObservedObject var store: MobileRuntimeStore
+/// OmniDrop QR pairing sheet: show my pairing QR, scan/enter pairing code, and confirm SAS verification.
+public struct PairingQRSheet: View {
+  @EnvironmentObject private var appState: AppState
+  @Environment(\.mobilePalette) private var palette
   @Environment(\.dismiss) private var dismiss
 
-  @State private var mode: PairingSheetMode
-  @State private var invitation: PairingInvitationResult?
-  @State private var activeChallenge: PairingChallengeDTO?
-  @State private var joinCodeInput = ""
-  @State private var isLoading = false
-  @State private var cameraPermissionDenied = false
+  private enum Tab: String, CaseIterable, Identifiable {
+    case myQR
+    case join
 
-  init(
-    store: MobileRuntimeStore,
-    initialMode: PairingSheetMode = .invite,
-    initialChallenge: PairingChallengeDTO? = nil
-  ) {
-    self.store = store
-    self._mode = State(initialValue: initialMode)
-    self._activeChallenge = State(initialValue: initialChallenge)
+    var id: String { rawValue }
+    var title: String {
+      switch self {
+      case .myQR: "我的配对码"
+      case .join: "输入配对码"
+      }
+    }
   }
 
-  var body: some View {
+  @State private var selectedTab: Tab = .myQR
+  @State private var pairingInput = ""
+
+  private let mockInviteCode = "OD-739-412"
+
+  public init() {}
+
+  private var mockInvitePayload: String {
+    "omnidrop://pair?code=\(mockInviteCode)&fp=\(appState.localFingerprint.replacingOccurrences(of: " ", with: ""))"
+  }
+
+  public var body: some View {
     NavigationStack {
       ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          if let challenge = activeChallenge ?? store.incomingPairingChallenge {
-            sasVerificationView(challenge: challenge)
+        VStack(spacing: 18) {
+          if let challenge = appState.activePairingChallenge {
+            sasVerificationCard(challenge)
           } else {
-            Picker("配对方式", selection: $mode) {
-              ForEach(PairingSheetMode.allCases) { item in
-                Text(item.title).tag(item)
+            Picker("配对方式", selection: $selectedTab) {
+              ForEach(Tab.allCases) { tab in
+                Text(tab.title).tag(tab)
               }
             }
             .pickerStyle(.segmented)
 
-            Text("配对与长期信任仅适用于 OmniDrop 协议设备，完成后可进行端到端身份钉扎。")
-              .font(.footnote)
-              .foregroundStyle(.secondary)
-
-            if mode == .invite {
-              inviteSection
+            if selectedTab == .myQR {
+              myQRView
             } else {
-              joinSection
+              joinPairingView
             }
           }
         }
         .padding(16)
       }
-      .background(MobileTheme.pageBackground)
+      .background(palette.grouped.ignoresSafeArea())
       .navigationTitle("OmniDrop 设备配对")
-      .navigationBarTitleDisplayMode(.inline)
+      .toolbarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("关闭") {
-            if let challenge = activeChallenge ?? store.incomingPairingChallenge {
-              Task { await store.rejectPairing(pairingId: challenge.pairingId) }
-            }
+          MobileSheetCloseButton {
+            appState.activePairingChallenge = nil
+            appState.showingPairingSheet = false
             dismiss()
           }
         }
       }
-      .task {
-        if activeChallenge == nil && store.incomingPairingChallenge == nil && mode == .invite {
-          await loadInvitation()
-        }
-      }
-      .onChange(of: mode) { _, newMode in
-        if newMode == .invite && invitation == nil {
-          Task { await loadInvitation() }
-        }
-      }
     }
+    .mobileSheetDetents(isLarge: false)
   }
 
-  private var inviteSection: some View {
-    VStack(spacing: 16) {
-      if isLoading && invitation == nil {
-        ProgressView("正在生成配对邀请...")
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 36)
-      } else if let invitation {
-        VStack(spacing: 14) {
-          if let qrImage = PlatformQRCode.makeImage(from: invitation.qrPayload) {
-            qrImage
-              .interpolation(.none)
-              .resizable()
-              .scaledToFit()
-              .frame(width: 210, height: 210)
-              .padding(14)
-              .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
-          } else {
-            VStack(spacing: 8) {
-              Image(systemName: "qrcode")
-                .font(.system(size: 56))
-                .foregroundStyle(MobileTheme.primary)
-              Text("请将下方短配对码输入到对方设备")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+  private var myQRView: some View {
+    MobileConcentricCard {
+      VStack(spacing: 16) {
+        if let qr = PlatformQRCode.makeImage(from: mockInvitePayload) {
+          qr
+            .interpolation(.none)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 184, height: 184)
+            .padding(12)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        } else {
+          RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(palette.fill)
+            .frame(width: 184, height: 184)
+            .overlay {
+              MobileIcon(.qrCode, size: 54)
+                .foregroundColor(palette.fg)
             }
-            .frame(width: 210, height: 140)
-            .background(MobileTheme.tint, in: RoundedRectangle(cornerRadius: 16))
-          }
-
-          VStack(spacing: 4) {
-            Text("一次性配对码")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-            Text(invitation.pairingCode)
-              .font(.system(size: 24, weight: .bold, design: .monospaced))
-              .tracking(4)
-              .foregroundStyle(MobileTheme.ink)
-          }
-
-          TimelineView(.periodic(from: .now, by: 1)) { context in
-            let remaining = MobileFormatters.countdownString(
-              until: invitation.expiresAt,
-              now: context.date
-            )
-            Label("有效期剩余：\(remaining)", systemImage: "clock")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-          }
-
-          HStack(spacing: 12) {
-            Button {
-              PlatformClipboard.copy(invitation.pairingCode)
-              store.showToast(title: "已复制配对码")
-            } label: {
-              Label("复制配对码", systemImage: "doc.on.doc")
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-
-            Button {
-              Task { await loadInvitation() }
-            } label: {
-              Label("重新生成", systemImage: "arrow.clockwise")
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(MobileTheme.primary)
-          }
         }
-        .frame(maxWidth: .infinity)
-        .padding(16)
-        .background(
-          MobileTheme.cardBackground,
-          in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusCard)
-        )
-      } else {
-        Button("生成配对邀请") {
-          Task { await loadInvitation() }
+
+        VStack(spacing: 4) {
+          Text(mockInviteCode)
+            .font(.title3.weight(.bold).monospacedDigit())
+            .tracking(2)
+            .foregroundColor(palette.fg)
+
+          Text("\(appState.deviceDisplayName) · 有效期 5 分钟")
+            .font(.caption)
+            .foregroundColor(palette.fgMuted)
         }
-        .buttonStyle(.borderedProminent)
-        .tint(MobileTheme.primary)
-        .frame(maxWidth: .infinity)
-      }
-    }
-  }
-
-  private var joinSection: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      if cameraPermissionDenied {
-        VStack(alignment: .leading, spacing: 8) {
-          Label("未获得相机权限，已切换为手动输入模式", systemImage: "camera.fill")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(MobileTheme.warning)
-          Button("前往系统设置开启相机") {
-            PlatformSystemActions.openSystemSettings()
-          }
-          .font(.footnote.weight(.semibold))
-          .foregroundStyle(MobileTheme.primaryDeep)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-          MobileTheme.warningTint,
-          in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusControl)
-        )
-      }
-
-      VStack(alignment: .leading, spacing: 10) {
-        Text("输入对方配对码或二维码内容")
-          .font(.subheadline.weight(.semibold))
-
-        TextField("例如：ABCD-1234 或 omnidrop://pair?...", text: $joinCodeInput)
-          .textInputAutocapitalization(.never)
-          .autocorrectionDisabled(true)
-          .padding(12)
-          .background(
-            MobileTheme.pageBackground,
-            in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusControl)
-          )
 
         HStack(spacing: 10) {
           Button {
-            if let clip = PlatformClipboard.paste(), !clip.isEmpty {
-              joinCodeInput = clip
-            } else {
-              store.showToast(title: "剪贴板为空")
-            }
+            PlatformClipboard.copy(mockInviteCode)
+            appState.showToast("已复制配对短码", icon: .copy)
           } label: {
-            Label("粘贴", systemImage: "doc.on.clipboard")
-          }
-          .buttonStyle(.bordered)
-
-          #if os(iOS) && canImport(AVFoundation)
-            Button {
-              checkCameraAvailability()
-            } label: {
-              Label("检查相机扫码", systemImage: "qrcode.viewfinder")
-            }
-            .buttonStyle(.bordered)
-          #endif
-        }
-
-        Button {
-          Task { await submitJoin() }
-        } label: {
-          if isLoading {
-            ProgressView()
+            Label("复制短码", systemImage: "doc.on.doc")
+              .font(.footnote.weight(.semibold))
               .frame(maxWidth: .infinity)
-              .padding(.vertical, 6)
-          } else {
-            Text("发起安全配对")
-              .font(.headline)
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 6)
           }
+          .mobileGlassButtonStyle(prominent: false)
+
+          Button {
+            appState.startMockPairing(codeOrPayload: mockInviteCode)
+          } label: {
+            Label("模拟对方扫码", systemImage: "sparkles")
+              .font(.footnote.weight(.semibold))
+              .frame(maxWidth: .infinity)
+          }
+          .mobileGlassButtonStyle(prominent: false)
         }
-        .buttonStyle(.borderedProminent)
-        .tint(MobileTheme.primary)
-        .disabled(
-          isLoading || joinCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
-      .padding(16)
-      .background(
-        MobileTheme.cardBackground,
-        in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusCard)
-      )
+      .padding(20)
     }
   }
 
-  private func sasVerificationView(challenge: PairingChallengeDTO) -> some View {
-    VStack(alignment: .leading, spacing: 16) {
-      HStack(spacing: 12) {
-        Image(systemName: challenge.resolvedDeviceKind.systemImage)
-          .font(.title2)
-          .foregroundStyle(MobileTheme.primaryDeep)
-          .frame(width: 44, height: 44)
-          .background(MobileTheme.tint, in: RoundedRectangle(cornerRadius: 12))
+  private var joinPairingView: some View {
+    VStack(spacing: 14) {
+      MobileConcentricCard {
+        VStack(alignment: .leading, spacing: 12) {
+          Text("输入对方设备显示的 6 位配对短码或链接")
+            .font(.subheadline.weight(.semibold))
+            .foregroundColor(palette.fg)
 
-        VStack(alignment: .leading, spacing: 4) {
-          Text(challenge.resolvedDisplayName)
-            .font(.headline)
-          Text("请与对方设备核对以下 6 位安全验证码是否完全一致")
+          TextField("例如：OD-739-412", text: $pairingInput)
+            .textFieldStyle(.roundedBorder)
+            .mobileNoAutocapitalization()
+
+          Text("配对完成后将在双方本机钉扎公钥，后续支持「仅信任设备自动接收」与端到端加密中继。")
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundColor(palette.fgMuted)
         }
+        .padding(16)
       }
 
-      VStack(spacing: 6) {
-        Text("安全验证码")
-          .font(.caption)
-          .foregroundStyle(.secondary)
-        Text(challenge.sasCode)
-          .font(.system(size: 32, weight: .bold, design: .monospaced))
-          .tracking(6)
-          .foregroundStyle(MobileTheme.ink)
+      Button {
+        appState.startMockPairing(
+          codeOrPayload: pairingInput.isEmpty ? mockInviteCode : pairingInput)
+      } label: {
+        Text("发起安全核验")
+          .font(.body.weight(.semibold))
+          .foregroundColor(palette.onAccent)
+          .frame(maxWidth: .infinity, minHeight: 48)
+          .background(palette.accent, in: Capsule())
       }
-      .frame(maxWidth: .infinity)
-      .padding(.vertical, 16)
-      .background(
-        MobileTheme.tint,
-        in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusControl)
-      )
+      .buttonStyle(.plain)
+    }
+  }
 
-      VStack(alignment: .leading, spacing: 4) {
-        Text("对方身份指纹")
-          .font(.caption)
-          .foregroundStyle(.secondary)
-        Text(challenge.keyFingerprint)
-          .font(.caption.monospaced())
-          .textSelection(.enabled)
+  private func sasVerificationCard(_ challenge: MockPairingChallenge) -> some View {
+    VStack(spacing: 16) {
+      MobileConcentricCard {
+        VStack(spacing: 14) {
+          Circle()
+            .fill(palette.accentSurface)
+            .frame(width: 52, height: 52)
+            .overlay {
+              MobileIcon(challenge.formFactor.symbol, size: 22, weight: .semibold)
+                .foregroundColor(palette.accentText)
+            }
+
+          VStack(spacing: 4) {
+            Text("核对安全验证码")
+              .font(.headline.weight(.bold))
+              .foregroundColor(palette.fg)
+            Text("请确认「\(challenge.peerName)」屏幕上也显示相同数字")
+              .font(.footnote)
+              .foregroundColor(palette.fgMuted)
+              .multilineTextAlignment(.center)
+          }
+
+          Text(challenge.sasCode)
+            .font(.largeTitle.weight(.bold).monospacedDigit())
+            .tracking(4)
+            .foregroundColor(palette.accentText)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+            .background(
+              palette.accentSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+          VStack(alignment: .leading, spacing: 6) {
+            Text("对端指纹：\(challenge.peerFingerprint)")
+              .font(.caption2.monospaced())
+              .foregroundColor(palette.fgMuted)
+            Text("本机指纹：\(challenge.localFingerprint)")
+              .font(.caption2.monospaced())
+              .foregroundColor(palette.fgMuted)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(12)
+          .background(palette.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .padding(18)
       }
-      .padding(12)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(
-        MobileTheme.pageBackground,
-        in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusControl)
-      )
 
       HStack(spacing: 12) {
         Button {
-          Task {
-            isLoading = true
-            await store.rejectPairing(pairingId: challenge.pairingId)
-            activeChallenge = nil
-            isLoading = false
-            dismiss()
-          }
+          appState.rejectPairing()
         } label: {
-          Text("不一致并取消")
-            .font(.headline)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+          Text("不一致 / 取消")
+            .font(.body.weight(.semibold))
+            .foregroundColor(palette.fg)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(palette.fill, in: Capsule())
         }
-        .buttonStyle(.bordered)
-        .disabled(isLoading)
+        .buttonStyle(.plain)
 
         Button {
-          Task {
-            isLoading = true
-            let ok = await store.confirmPairing(
-              pairingId: challenge.pairingId,
-              expectedFingerprint: challenge.keyFingerprint
-            )
-            isLoading = false
-            if ok {
-              activeChallenge = nil
-              dismiss()
-            }
-          }
+          appState.confirmPairing(challenge)
+          dismiss()
         } label: {
-          Text("确认一致并信任")
-            .font(.headline)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+          Text("一致并信任")
+            .font(.body.weight(.semibold))
+            .foregroundColor(palette.onAccent)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(palette.accent, in: Capsule())
         }
-        .buttonStyle(.borderedProminent)
-        .tint(MobileTheme.primary)
-        .disabled(isLoading)
+        .buttonStyle(.plain)
       }
     }
-    .padding(16)
-    .background(
-      MobileTheme.cardBackground,
-      in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusCard)
-    )
   }
-
-  private func loadInvitation() async {
-    isLoading = true
-    invitation = await store.createPairingInvitation()
-    isLoading = false
-  }
-
-  private func submitJoin() async {
-    let trimmed = joinCodeInput.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return }
-    isLoading = true
-    let isQR = trimmed.lowercased().hasPrefix("omnidrop://") || trimmed.contains("{")
-    let challenge = await store.joinPairing(
-      qrPayload: isQR ? trimmed : nil,
-      pairingCode: isQR ? nil : trimmed,
-      peerDeviceId: nil
-    )
-    isLoading = false
-    if let challenge {
-      activeChallenge = challenge
-    }
-  }
-
-  #if os(iOS) && canImport(AVFoundation)
-    private func checkCameraAvailability() {
-      let status = AVCaptureDevice.authorizationStatus(for: .video)
-      switch status {
-      case .denied, .restricted:
-        cameraPermissionDenied = true
-      case .notDetermined:
-        AVCaptureDevice.requestAccess(for: .video) { granted in
-          DispatchQueue.main.async {
-            if !granted {
-              cameraPermissionDenied = true
-            } else {
-              store.showToast(title: "相机权限已就绪", message: "可将扫描得到的配对码或链接粘贴到输入框中。")
-            }
-          }
-        }
-      case .authorized:
-        cameraPermissionDenied = false
-        store.showToast(title: "请使用手动配对码或粘贴链接", message: "在真机扫码场景中可直接填入扫描结果。")
-      @unknown default:
-        break
-      }
-    }
-  #endif
 }

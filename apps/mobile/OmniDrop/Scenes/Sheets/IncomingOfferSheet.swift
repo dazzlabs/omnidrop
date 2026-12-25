@@ -1,321 +1,242 @@
 import SwiftUI
 
-struct IncomingOfferSheet: View {
-  @ObservedObject var store: MobileRuntimeStore
-  let offer: IncomingOfferPayload
+/// High-priority incoming transfer confirmation sheet (`specs/clients/mobile.md` §7.2).
+public struct IncomingOfferSheet: View {
+  @EnvironmentObject private var appState: AppState
+  @Environment(\.mobilePalette) private var palette
+  @Environment(\.dismiss) private var dismiss
 
-  @State private var selectedConflictPolicy: ConflictPolicy
-  @State private var verificationCodeConfirmed = false
-  @State private var showBlockConfirmation = false
-  @State private var isSubmitting = false
+  public let offer: MockIncomingOffer
 
-  init(store: MobileRuntimeStore, offer: IncomingOfferPayload) {
-    self.store = store
+  @State private var verificationConfirmed = false
+  @State private var conflictOverride: ConflictPolicy
+  @State private var showingBlockConfirm = false
+
+  public init(offer: MockIncomingOffer) {
     self.offer = offer
-    self._selectedConflictPolicy = State(
-      initialValue: store.settings?.conflictPolicy ?? .autoRename
-    )
+    self._conflictOverride = State(initialValue: .autoRename)
   }
 
-  private var requiresCodeConfirmation: Bool {
-    offer.effectiveVerificationCode != nil
+  private var requiresVerification: Bool {
+    guard let code = offer.verificationCode else { return false }
+    return !code.isEmpty
   }
 
   private var canAccept: Bool {
-    !isSubmitting && (!requiresCodeConfirmation || verificationCodeConfirmed)
+    !requiresVerification || verificationConfirmed
   }
 
-  private var canQuickBlock: Bool {
-    offer.protocolKind == .omnidrop && offer.peerDevice.deviceKind != .webGuest
-  }
-
-  var body: some View {
+  public var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
-          headerCard
+          // Sender summary card
+          MobileConcentricCard {
+            VStack(alignment: .leading, spacing: 12) {
+              HStack(spacing: 12) {
+                Circle()
+                  .fill(palette.accentSurface)
+                  .frame(width: 46, height: 46)
+                  .overlay {
+                    MobileIcon(offer.senderFormFactor.symbol, size: 20, weight: .semibold)
+                      .foregroundColor(palette.accentText)
+                  }
 
-          if offer.protocolKind.isThirdParty {
-            HStack(spacing: 10) {
-              Image(systemName: "hand.raised.fill")
-                .foregroundStyle(MobileTheme.warning)
-              Text("通过外部互通协议发来，需手动确认后才会保存。")
-                .font(.footnote)
-                .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 3) {
+                  Text(offer.senderName)
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(palette.fg)
+
+                  HStack(spacing: 6) {
+                    MobileProtocolBadge(offer.protocolKind)
+                    MobileStatusPill(
+                      offer.channel.displayName,
+                      foreground: palette.fgSecondary,
+                      background: palette.fill
+                    )
+                    if offer.protocolKind == .omnidrop {
+                      MobileStatusPill(
+                        offer.trustLevel.displayName,
+                        foreground: offer.trustLevel == .trusted
+                          ? palette.successFg : palette.fgMuted,
+                        background: offer.trustLevel == .trusted
+                          ? palette.successSurface : palette.fill
+                      )
+                    }
+                  }
+                }
+
+                Spacer()
+              }
+
+              if offer.protocolKind.isThirdParty {
+                Text("通过外部互通协议发来，需手动确认后才会保存。")
+                  .font(.caption)
+                  .foregroundColor(palette.fgMuted)
+              }
+
+              Divider()
+
+              ForEach(offer.items) { item in
+                HStack(spacing: 10) {
+                  Image(systemName: item.symbolName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(Color.rgbHex(item.tintHex))
+                    .frame(width: 30, height: 30)
+                    .background(
+                      Color.rgbHex(item.tintHex, alpha: 0.14),
+                      in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                  VStack(alignment: .leading, spacing: 1) {
+                    Text(item.name)
+                      .font(.subheadline.weight(.medium))
+                      .foregroundColor(palette.fg)
+                    Text(item.subtitle)
+                      .font(.caption2)
+                      .foregroundColor(palette.fgMuted)
+                  }
+
+                  Spacer()
+
+                  Text(item.sizeDisplay)
+                    .font(.caption)
+                    .foregroundColor(palette.fgMuted)
+                }
+              }
+
+              HStack {
+                Text("总计 \(offer.items.count) 项")
+                  .font(.caption)
+                  .foregroundColor(palette.fgMuted)
+                Spacer()
+                Text(MobileFormatters.byteCount(offer.totalBytes))
+                  .font(.caption.weight(.semibold))
+                  .foregroundColor(palette.fg)
+              }
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-              MobileTheme.warningTint,
-              in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusControl)
-            )
+            .padding(16)
           }
 
-          if let code = offer.effectiveVerificationCode {
-            verificationCodeCard(code: code)
+          // Optional short verification code (`quick_share`)
+          if let code = offer.verificationCode, !code.isEmpty {
+            MobileConcentricCard(backgroundColor: palette.warnSurface) {
+              VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                  Text("请核对发送方短核验码")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(palette.warnFg)
+                  Spacer()
+                  Text(code)
+                    .font(.title2.weight(.bold).monospacedDigit())
+                    .tracking(4)
+                    .foregroundColor(palette.fg)
+                }
+
+                Button {
+                  verificationConfirmed.toggle()
+                } label: {
+                  HStack(spacing: 8) {
+                    MobileIcon(verificationConfirmed ? .checkmarkCircleFilled : .circle, size: 20)
+                      .foregroundColor(verificationConfirmed ? palette.accentText : palette.fgMuted)
+                    Text("已确认对方设备上的核验码与此处一致")
+                      .font(.footnote.weight(.medium))
+                      .foregroundColor(palette.fg)
+                    Spacer()
+                  }
+                }
+                .buttonStyle(.plain)
+              }
+              .padding(16)
+            }
           }
 
-          itemsSummaryCard
+          // Single-transfer conflict override
+          MobileConcentricCard {
+            VStack(alignment: .leading, spacing: 10) {
+              Text("本次同名文件处理")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(palette.fgMuted)
+              Picker("冲突处理", selection: $conflictOverride) {
+                ForEach(ConflictPolicy.allCases) { policy in
+                  Text(policy.displayName).tag(policy)
+                }
+              }
+              .pickerStyle(.segmented)
+            }
+            .padding(16)
+          }
 
-          conflictPolicyCard
+          // Action buttons
+          HStack(spacing: 12) {
+            Button {
+              appState.rejectIncomingOffer(offer)
+              dismiss()
+            } label: {
+              Text("拒绝")
+                .font(.body.weight(.semibold))
+                .foregroundColor(palette.fg)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(palette.fill, in: Capsule())
+            }
+            .buttonStyle(.plain)
 
-          secondaryActionSection
+            Button {
+              appState.acceptIncomingOffer(
+                offer,
+                conflictOverride: conflictOverride,
+                verificationConfirmed: canAccept
+              )
+              dismiss()
+            } label: {
+              Text(requiresVerification ? "核验码一致并接收" : "接收")
+                .font(.body.weight(.semibold))
+                .foregroundColor(canAccept ? palette.onAccent : palette.fgMuted)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(canAccept ? palette.accent : palette.fillStrong, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canAccept)
+          }
+
+          // Quick block strictly scoped to native OmniDrop peers (`specs/clients/mobile.md` §7.2)
+          if offer.protocolKind == .omnidrop && offer.senderFormFactor != .web {
+            Button(role: .destructive) {
+              showingBlockConfirm = true
+            } label: {
+              Text("屏蔽此 OmniDrop 设备")
+                .font(.footnote.weight(.medium))
+                .foregroundColor(palette.dangerFg)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.plain)
+          }
         }
         .padding(16)
       }
-      .background(MobileTheme.pageBackground)
-      .navigationTitle("收到传输请求")
-      .navigationBarTitleDisplayMode(.inline)
-      .safeAreaInset(edge: .bottom) {
-        actionBar
+      .background(palette.grouped.ignoresSafeArea())
+      .navigationTitle("收到分享请求")
+      .toolbarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          MobileSheetCloseButton { dismiss() }
+        }
       }
-      .alert("确定屏蔽此设备？", isPresented: $showBlockConfirmation) {
+      .onAppear {
+        conflictOverride = appState.conflictPolicy
+      }
+      .confirmationDialog(
+        "屏蔽「\(offer.senderName)」将拒绝当前请求并静默拒收其后续所有 OmniDrop 请求。",
+        isPresented: $showingBlockConfirm,
+        titleVisibility: .visible
+      ) {
+        Button("确认屏蔽", role: .destructive) {
+          appState.setTrustLevel(peerId: offer.peerId, level: .blocked)
+          dismiss()
+        }
         Button("取消", role: .cancel) {}
-        Button("屏蔽并拒绝", role: .destructive) {
-          Task {
-            isSubmitting = true
-            _ = await store.setTrustLevel(
-              deviceId: offer.peerDevice.deviceId,
-              level: .blocked,
-              displayName: offer.peerDevice.displayName,
-              deviceKind: offer.peerDevice.deviceKind
-            )
-            isSubmitting = false
-          }
-        }
-      } message: {
-        Text("将立即中断与 \(offer.peerDevice.displayName) 进行中的传输，并静默拒收其后续请求。")
       }
     }
-  }
-
-  private var headerCard: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(alignment: .top, spacing: 12) {
-        Image(systemName: offer.peerDevice.deviceKind.systemImage)
-          .font(.title2)
-          .foregroundStyle(MobileTheme.primaryDeep)
-          .frame(width: 44, height: 44)
-          .background(MobileTheme.tint, in: RoundedRectangle(cornerRadius: 12))
-
-        VStack(alignment: .leading, spacing: 4) {
-          Text(offer.peerDevice.displayName)
-            .font(.headline)
-          Text(offer.peerDevice.deviceKind.displayName)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-
-        Spacer()
-
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-          MobileBadge(
-            text: MobileFormatters.countdownString(until: offer.expiresAt, now: context.date),
-            systemImage: "clock",
-            foreground: MobileTheme.primaryDeep,
-            background: MobileTheme.tint
-          )
-        }
-      }
-
-      HStack(spacing: 8) {
-        MobileBadge(
-          text: offer.protocolKind.displayName,
-          systemImage: offer.protocolKind.systemImage,
-          foreground: offer.protocolKind.isNative ? .white : MobileTheme.ink,
-          background: offer.protocolKind.isNative ? MobileTheme.primary : MobileTheme.softSurface
-        )
-
-        MobileBadge(
-          text: offer.channel.displayName,
-          systemImage: offer.channel.systemImage,
-          foreground: MobileTheme.primaryDeep,
-          background: MobileTheme.tint
-        )
-
-        if offer.protocolKind == .omnidrop {
-          MobileBadge(
-            text: offer.peerDevice.trustLevel.displayName,
-            systemImage: offer.peerDevice.trustLevel == .trusted
-              ? "checkmark.shield.fill" : "shield",
-            foreground: offer.peerDevice.trustLevel == .trusted
-              ? MobileTheme.primaryDeep : MobileTheme.muted,
-            background: offer.peerDevice.trustLevel == .trusted
-              ? MobileTheme.tint : MobileTheme.softSurface
-          )
-        }
-      }
-    }
-    .padding(16)
-    .background(
-      MobileTheme.cardBackground,
-      in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusCard)
-    )
-  }
-
-  private func verificationCodeCard(code: String) -> some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("请核对设备屏幕上的短核验码")
-        .font(.subheadline.weight(.semibold))
-
-      Text(code)
-        .font(.system(size: 26, weight: .bold, design: .monospaced))
-        .tracking(5)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .background(
-          MobileTheme.tint,
-          in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusControl)
-        )
-        .foregroundStyle(MobileTheme.ink)
-
-      Toggle(isOn: $verificationCodeConfirmed) {
-        Text("我已确认核验码与发送方屏幕一致")
-          .font(.subheadline)
-      }
-      .tint(MobileTheme.primary)
-    }
-    .padding(16)
-    .background(
-      MobileTheme.cardBackground,
-      in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusCard)
-    )
-  }
-
-  private var itemsSummaryCard: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Text("待接收内容")
-          .font(.subheadline.weight(.semibold))
-        Spacer()
-        Text(
-          "\(offer.transfer.itemCount) 项 · \(MobileFormatters.byteCount(offer.transfer.totalBytes))"
-        )
-        .font(.caption)
-        .foregroundStyle(.secondary)
-      }
-
-      if let items = offer.transfer.items, !items.isEmpty {
-        ForEach(items.prefix(5)) { item in
-          HStack(spacing: 10) {
-            Image(systemName: item.kind.systemImage)
-              .foregroundStyle(MobileTheme.primary)
-              .frame(width: 22)
-            VStack(alignment: .leading, spacing: 2) {
-              Text(item.name)
-                .font(.subheadline)
-                .lineLimit(1)
-              if let text = item.inlineText, !text.isEmpty {
-                Text(text)
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-                  .lineLimit(2)
-              }
-            }
-            Spacer()
-            Text(MobileFormatters.byteCount(item.sizeBytes))
-              .font(.caption)
-              .foregroundStyle(.secondary)
-          }
-        }
-        if items.count > 5 {
-          Text("以及另外 \(items.count - 5) 项内容")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-      }
-    }
-    .padding(16)
-    .background(
-      MobileTheme.cardBackground,
-      in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusCard)
-    )
-  }
-
-  private var conflictPolicyCard: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("同名文件处理")
-        .font(.subheadline.weight(.semibold))
-      Picker("同名文件处理", selection: $selectedConflictPolicy) {
-        ForEach(ConflictPolicy.allCases) { policy in
-          Text(policy.displayName).tag(policy)
-        }
-      }
-      .pickerStyle(.segmented)
-    }
-    .padding(16)
-    .background(
-      MobileTheme.cardBackground,
-      in: RoundedRectangle(cornerRadius: MobileTheme.cornerRadiusCard)
-    )
-  }
-
-  private var secondaryActionSection: some View {
-    Group {
-      if canQuickBlock {
-        Button(role: .destructive) {
-          showBlockConfirmation = true
-        } label: {
-          Label("屏蔽此设备并拒绝", systemImage: "hand.raised.slash")
-            .font(.subheadline)
-            .frame(maxWidth: .infinity)
-        }
-        .padding(.vertical, 6)
-      } else if offer.protocolKind.isThirdParty {
-        Button {
-          Task {
-            await store.rejectIncomingOffer(offer)
-            store.selectedTab = .settings
-          }
-        } label: {
-          Label("拒绝并前往设置停用 \(offer.protocolKind.displayName)", systemImage: "gearshape")
-            .font(.subheadline)
-            .frame(maxWidth: .infinity)
-        }
-        .foregroundStyle(MobileTheme.primaryDeep)
-        .padding(.vertical, 6)
-      }
-    }
-  }
-
-  private var actionBar: some View {
-    HStack(spacing: 12) {
-      Button {
-        Task {
-          isSubmitting = true
-          await store.rejectIncomingOffer(offer)
-          isSubmitting = false
-        }
-      } label: {
-        Text("拒绝")
-          .font(.headline)
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 12)
-      }
-      .buttonStyle(.bordered)
-      .disabled(isSubmitting)
-
-      Button {
-        Task {
-          isSubmitting = true
-          await store.acceptIncomingOffer(
-            offer,
-            conflictPolicy: selectedConflictPolicy,
-            verificationCodeConfirmed: verificationCodeConfirmed
-          )
-          isSubmitting = false
-        }
-      } label: {
-        Text(requiresCodeConfirmation ? "核验码一致并接收" : "接收")
-          .font(.headline)
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 12)
-      }
-      .buttonStyle(.borderedProminent)
-      .tint(MobileTheme.primary)
-      .disabled(!canAccept)
-    }
-    .padding(16)
-    .background(.ultraThinMaterial)
+    .mobileSheetDetents(isLarge: false)
   }
 }
