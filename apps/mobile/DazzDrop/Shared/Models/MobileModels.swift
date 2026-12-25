@@ -75,6 +75,8 @@ public struct MockShareItem: Identifiable, Hashable, Codable, Sendable {
   public let symbol: MobileSymbol
   public let tintHex: UInt32
   public let inlineText: String?
+  public let sourcePath: String?
+  public let finalPath: String?
   public let isClipboardSnapshot: Bool
   public let folderItemCount: Int?
 
@@ -87,6 +89,8 @@ public struct MockShareItem: Identifiable, Hashable, Codable, Sendable {
     symbol: MobileSymbol,
     tintHex: UInt32,
     inlineText: String? = nil,
+    sourcePath: String? = nil,
+    finalPath: String? = nil,
     isClipboardSnapshot: Bool = false,
     folderItemCount: Int? = nil
   ) {
@@ -98,6 +102,8 @@ public struct MockShareItem: Identifiable, Hashable, Codable, Sendable {
     self.symbol = symbol
     self.tintHex = tintHex
     self.inlineText = inlineText
+    self.sourcePath = sourcePath
+    self.finalPath = finalPath
     self.isClipboardSnapshot = isClipboardSnapshot
     self.folderItemCount = folderItemCount
   }
@@ -120,6 +126,7 @@ public struct MockNearbyDevice: Identifiable, Hashable, Sendable {
   public let availableChannels: [ChannelKind]
   public var trustLevel: TrustLevel
   public let keyFingerprint: String?
+  public let publicKey: String?
   public var keyMismatch: Bool
   public let requiresPin: Bool
   public let expectedPin: String?
@@ -133,6 +140,7 @@ public struct MockNearbyDevice: Identifiable, Hashable, Sendable {
     availableChannels: [ChannelKind],
     trustLevel: TrustLevel = .untrusted,
     keyFingerprint: String? = nil,
+    publicKey: String? = nil,
     keyMismatch: Bool = false,
     requiresPin: Bool = false,
     expectedPin: String? = nil,
@@ -145,6 +153,7 @@ public struct MockNearbyDevice: Identifiable, Hashable, Sendable {
     self.availableChannels = availableChannels
     self.trustLevel = trustLevel
     self.keyFingerprint = keyFingerprint
+    self.publicKey = publicKey
     self.keyMismatch = keyMismatch
     self.requiresPin = requiresPin
     self.expectedPin = expectedPin
@@ -423,19 +432,22 @@ public struct MockKeyMismatchAlert: Identifiable, Equatable, Sendable {
   public let displayName: String
   public let pinnedFingerprint: String
   public let observedFingerprint: String
+  public let observedPublicKey: String?
 
   public init(
     id: String = UUID().uuidString,
     peerId: String,
     displayName: String,
     pinnedFingerprint: String,
-    observedFingerprint: String
+    observedFingerprint: String,
+    observedPublicKey: String? = nil
   ) {
     self.id = id
     self.peerId = peerId
     self.displayName = displayName
     self.pinnedFingerprint = pinnedFingerprint
     self.observedFingerprint = observedFingerprint
+    self.observedPublicKey = observedPublicKey
   }
 }
 
@@ -497,6 +509,7 @@ public struct MockWebSession: Identifiable, Equatable, Sendable {
   public let accessUrl: String
   public let pairingCode: String
   public let qrPayload: String
+  public var pendingPeerId: String?
   public var pendingGuestLabel: String?
   public var connectedGuestLabel: String?
   public let presetItemCount: Int
@@ -510,6 +523,7 @@ public struct MockWebSession: Identifiable, Equatable, Sendable {
     accessUrl: String,
     pairingCode: String,
     qrPayload: String,
+    pendingPeerId: String? = nil,
     pendingGuestLabel: String? = nil,
     connectedGuestLabel: String? = nil,
     presetItemCount: Int = 0,
@@ -522,6 +536,7 @@ public struct MockWebSession: Identifiable, Equatable, Sendable {
     self.accessUrl = accessUrl
     self.pairingCode = pairingCode
     self.qrPayload = qrPayload
+    self.pendingPeerId = pendingPeerId
     self.pendingGuestLabel = pendingGuestLabel
     self.connectedGuestLabel = connectedGuestLabel
     self.presetItemCount = presetItemCount

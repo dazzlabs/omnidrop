@@ -69,6 +69,34 @@ public enum PlatformPaths {
     try? fileManager.createDirectory(at: baseURL, withIntermediateDirectories: true)
     return baseURL.standardizedFileURL.resolvingSymlinksInPath().path
   }
+
+  public static func resolveStagingDirectory() -> URL {
+    let fileManager = FileManager.default
+    let baseURL = URL(fileURLWithPath: resolveDataDirectory(), isDirectory: true)
+      .appendingPathComponent("ui-staged", isDirectory: true)
+    try? fileManager.createDirectory(at: baseURL, withIntermediateDirectories: true)
+    return baseURL
+  }
+
+  public static func stagePickedFile(from url: URL) -> URL? {
+    let didAccess = url.startAccessingSecurityScopedResource()
+    defer {
+      if didAccess {
+        url.stopAccessingSecurityScopedResource()
+      }
+    }
+    let fileManager = FileManager.default
+    let destDir = resolveStagingDirectory()
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    do {
+      try fileManager.createDirectory(at: destDir, withIntermediateDirectories: true)
+      let destURL = destDir.appendingPathComponent(url.lastPathComponent)
+      try fileManager.copyItem(at: url, to: destURL)
+      return destURL.standardizedFileURL.resolvingSymlinksInPath()
+    } catch {
+      return nil
+    }
+  }
 }
 
 public enum PlatformClipboard {
@@ -144,6 +172,14 @@ public enum PlatformSystemActions {
       presentActivityController(items: [text])
     #else
       PlatformClipboard.copy(text)
+    #endif
+  }
+
+  public static func shareFileURL(_ url: URL) {
+    #if os(iOS) && canImport(UIKit)
+      presentActivityController(items: [url])
+    #else
+      PlatformClipboard.copy(url.path)
     #endif
   }
 

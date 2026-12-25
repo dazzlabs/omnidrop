@@ -26,8 +26,19 @@ public struct PairingQRSheet: View {
 
   public init() {}
 
-  private var mockInvitePayload: String {
-    "dazzdrop://pair?code=\(mockInviteCode)&fp=\(appState.localFingerprint.replacingOccurrences(of: " ", with: ""))"
+  private var activeInviteCode: String {
+    if appState.isUsingRuntime {
+      return appState.activePairingInvitation?.pairingCode ?? "···"
+    }
+    return mockInviteCode
+  }
+
+  private var activeInvitePayload: String {
+    if appState.isUsingRuntime {
+      return appState.activePairingInvitation?.qrPayload ?? ""
+    }
+    return
+      "dazzdrop://pair?code=\(mockInviteCode)&fp=\(appState.localFingerprint.replacingOccurrences(of: " ", with: ""))"
   }
 
   public var body: some View {
@@ -56,6 +67,13 @@ public struct PairingQRSheet: View {
       .background(palette.grouped.ignoresSafeArea())
       .navigationTitle(LocaleKeys.pairing.title.tr())
       .toolbarTitleDisplayMode(.inline)
+      .task {
+        if appState.isUsingRuntime && appState.activePairingInvitation == nil
+          && appState.activePairingChallenge == nil
+        {
+          await appState.createPairingInvitation()
+        }
+      }
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           MobileSheetCloseButton {
@@ -72,7 +90,9 @@ public struct PairingQRSheet: View {
   private var myQRView: some View {
     MobileConcentricCard {
       VStack(spacing: 16) {
-        if let qr = PlatformQRCode.makeImage(from: mockInvitePayload) {
+        if !activeInvitePayload.isEmpty,
+          let qr = PlatformQRCode.makeImage(from: activeInvitePayload)
+        {
           qr
             .interpolation(.none)
             .resizable()
@@ -85,13 +105,17 @@ public struct PairingQRSheet: View {
             .fill(palette.fill)
             .frame(width: 184, height: 184)
             .overlay {
-              MobileIcon(.qrCode, size: 54)
-                .foregroundColor(palette.fg)
+              if appState.isUsingRuntime && appState.activePairingInvitation == nil {
+                ProgressView()
+              } else {
+                MobileIcon(.qrCode, size: 54)
+                  .foregroundColor(palette.fg)
+              }
             }
         }
 
         VStack(spacing: 4) {
-          Text(mockInviteCode)
+          Text(activeInviteCode)
             .font(.title3.weight(.bold).monospacedDigit())
             .tracking(2)
             .foregroundColor(palette.fg)
@@ -102,7 +126,7 @@ public struct PairingQRSheet: View {
         }
 
         Button {
-          PlatformClipboard.copy(mockInviteCode)
+          PlatformClipboard.copy(activeInviteCode)
           appState.showToast(LocaleKeys.toast.pairingCodeCopied.tr(), icon: .copy)
         } label: {
           HStack(spacing: 6) {
@@ -138,8 +162,10 @@ public struct PairingQRSheet: View {
       }
 
       Button {
-        appState.startMockPairing(
-          codeOrPayload: pairingInput.isEmpty ? mockInviteCode : pairingInput)
+        let code =
+          appState.isUsingRuntime
+          ? pairingInput : (pairingInput.isEmpty ? mockInviteCode : pairingInput)
+        appState.startMockPairing(codeOrPayload: code)
       } label: {
         Text(LocaleKeys.pairing.join.start.tr())
           .font(.body.weight(.semibold))

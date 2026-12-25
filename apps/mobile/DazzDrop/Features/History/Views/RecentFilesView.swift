@@ -330,7 +330,15 @@ public struct RecentFilesView: View {
               .mobileGlassButtonStyle(prominent: false)
 
               Button {
-                PlatformSystemActions.shareText(record.primaryTitle)
+                let targetPath =
+                  record.direction == .incoming
+                  ? record.items.first?.finalPath
+                  : record.items.first?.sourcePath
+                if let path = targetPath, FileManager.default.fileExists(atPath: path) {
+                  PlatformSystemActions.shareFileURL(URL(fileURLWithPath: path))
+                } else {
+                  PlatformSystemActions.shareText(record.primaryTitle)
+                }
                 sheetFeedback.trigger("shared")
               } label: {
                 HStack(spacing: 6) {

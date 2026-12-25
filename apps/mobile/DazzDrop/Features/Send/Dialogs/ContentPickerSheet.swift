@@ -1,5 +1,13 @@
 import SwiftUI
 
+#if os(iOS) && canImport(PhotosUI)
+  import PhotosUI
+#endif
+
+#if os(iOS) && canImport(UniformTypeIdentifiers)
+  import UniformTypeIdentifiers
+#endif
+
 /// Content picker sheet for choosing photos, files, folders, text, or clipboard snapshots.
 public struct ContentPickerSheet: View {
   @EnvironmentObject private var appState: AppState
@@ -14,11 +22,16 @@ public struct ContentPickerSheet: View {
 private struct ContentPickerContentView: View {
   @EnvironmentObject private var appState: AppState
   @ObservedObject var sendController: SendTransferController
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.mobilePalette) private var palette
   @Environment(\.dismiss) private var dismiss
 
   @State private var customText = ""
   @State private var showingTextInput = false
+  @State private var showingFileImporter = false
+  #if os(iOS) && canImport(PhotosUI)
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
+  #endif
 
   private let catalog = SampleData.pickerCatalog()
 
@@ -39,10 +52,24 @@ private struct ContentPickerContentView: View {
   var body: some View {
     NavigationStack {
       List {
+        if appState.isUsingRuntime {
+          nativePickersSection
+        }
+
         Section(LocaleKeys.picker.section.quickAdd.tr()) {
           Button {
-            let clip = PlatformClipboard.paste() ?? "https://dazzdrop.dazzlabs.io/share-demo"
-            appState.addTextOrLinkItem(rawText: clip, isClipboard: true)
+            if let clip = PlatformClipboard.paste(),
+              !clip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+              appState.addTextOrLinkItem(rawText: clip, isClipboard: true)
+            } else if !appState.isUsingRuntime {
+              appState.addTextOrLinkItem(
+                rawText: "https://dazzdrop.dazzlabs.io/share-demo", isClipboard: true
+              )
+            } else {
+              appState.showToast(
+                LocaleKeys.toast.pickFilesFirst.tr(), icon: .clipboard, isError: true)
+            }
           } label: {
             HStack(spacing: 12) {
               MobileSettingsIconBadge(icon: .clipboard, background: Color.rgbHex(0x6366F1))
@@ -92,26 +119,28 @@ private struct ContentPickerContentView: View {
           .listRowBackground(palette.cell)
         }
 
-        Section(LocaleKeys.picker.section.media.tr()) {
-          ForEach(mediaItems) { item in
-            catalogRow(item)
+        if !appState.isUsingRuntime {
+          Section(LocaleKeys.picker.section.media.tr()) {
+            ForEach(mediaItems) { item in
+              catalogRow(item)
+            }
           }
-        }
 
-        Section(LocaleKeys.picker.section.files.tr()) {
-          ForEach(fileItems) { item in
-            catalogRow(item)
+          Section(LocaleKeys.picker.section.files.tr()) {
+            ForEach(fileItems) { item in
+              catalogRow(item)
+            }
           }
-        }
 
-        Section {
-          ForEach(folderItems) { item in
-            catalogRow(item)
+          Section {
+            ForEach(folderItems) { item in
+              catalogRow(item)
+            }
+          } header: {
+            Text(LocaleKeys.picker.section.folders.tr())
+          } footer: {
+            Text(LocaleKeys.picker.section.foldersFooter.tr())
           }
-        } header: {
-          Text(LocaleKeys.picker.section.folders.tr())
-        } footer: {
-          Text(LocaleKeys.picker.section.foldersFooter.tr())
         }
       }
       .listStyle(.insetGrouped)
@@ -132,9 +161,105 @@ private struct ContentPickerContentView: View {
           }
         }
       }
+      #if os(iOS) && canImport(UniformTypeIdentifiers)
+        .fileImporter(
+          isPresented: $showingFileImporter,
+          allowedContentTypes: [.item, .folder],
+          allowsMultipleSelection: true
+        ) { result in
+          if case .success(let urls) = result {
+            for url in urls {
+              if let staged = PlatformPaths.stagePickedFile(from: url) {
+                appState.addStagedFileURL(staged)
+              }
+            }
+          }
+        }
+      #endif
+      #if os(iOS) && canImport(PhotosUI)
+        .onChange(of: selectedPhotoItems) { _, newItems in
+          guard !newItems.isEmpty else { return }
+          let toLoad = newItems
+          selectedPhotoItems = []
+          Task {
+            for item in toLoad {
+              await importPhotoPickerItem(item)
+            }
+          }
+        }
+      #endif
     }
     .mobileSheetDetents(isLarge: true)
   }
+
+  @ViewBuilder
+  private var nativePickersSection: some View {
+    Section(LocaleKeys.picker.section.files.tr()) {
+      #if os(iOS) && canImport(PhotosUI)
+        PhotosPicker(
+          selection: $selectedPhotoItems,
+          maxSelectionCount: 20,
+          matching: .any(of: [.images, .videos])
+        ) {
+          HStack(spacing: 12) {
+            MobileSettingsIconBadge(icon: .photo, background: Color.rgbHex(0x008A79))
+            VStack(alignment: .leading, spacing: 2) {
+              Text(LocaleKeys.picker.section.media.tr())
+                .foregroundColor(palette.fg)
+              Text(LocaleKeys.common.select.tr())
+                .font(.caption)
+                .foregroundColor(palette.fgMuted)
+            }
+            Spacer()
+            MobileIcon(.add, size: 15)
+              .foregroundColor(palette.accentText)
+          }
+        }
+        .listRowBackground(palette.cell)
+      #endif
+
+      #if os(iOS) && canImport(UniformTypeIdentifiers)
+        Button {
+          showingFileImporter = true
+        } label: {
+          HStack(spacing: 12) {
+            MobileSettingsIconBadge(icon: .folder, background: Color.rgbHex(0x2563EB))
+            VStack(alignment: .leading, spacing: 2) {
+              Text(LocaleKeys.picker.section.files.tr())
+                .foregroundColor(palette.fg)
+              Text(LocaleKeys.picker.section.foldersFooter.tr())
+                .font(.caption)
+                .foregroundColor(palette.fgMuted)
+                .lineLimit(1)
+            }
+            Spacer()
+            MobileIcon(.add, size: 15)
+              .foregroundColor(palette.accentText)
+          }
+        }
+        .listRowBackground(palette.cell)
+      #endif
+    }
+  }
+
+  #if os(iOS) && canImport(PhotosUI)
+    private func importPhotoPickerItem(_ item: PhotosPickerItem) async {
+      guard let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty else {
+        return
+      }
+      let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
+      let filename =
+        "media_\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(6)).\(ext)"
+      let destDir = PlatformPaths.resolveStagingDirectory()
+      let destURL = destDir.appendingPathComponent(filename)
+      do {
+        try data.write(to: destURL, options: .atomic)
+        appState.addStagedFileURL(destURL)
+      } catch {
+        appState.showToast(LocaleKeys.toast.sendFailed.tr(), icon: .warningFilled, isError: true)
+      }
+    }
+  #endif
 
   private func catalogRow(_ item: MockShareItem) -> some View {
     let isSelected = sendController.stagedItems.contains(where: { $0.id == item.id })

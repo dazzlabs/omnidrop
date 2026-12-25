@@ -24,9 +24,13 @@ public struct TransferStorageSettingsView: View {
           Text(LocaleKeys.storage.defaultDir.tr())
             .foregroundColor(palette.fg)
           Spacer()
-          Text(LocaleKeys.storage.defaultDirValue.tr())
-            .font(.subheadline)
-            .foregroundColor(palette.fgMuted)
+          Text(
+            appState.isUsingRuntime
+              ? (appState.receiveDirectory as NSString).lastPathComponent
+              : LocaleKeys.storage.defaultDirValue.tr()
+          )
+          .font(.subheadline)
+          .foregroundColor(palette.fgMuted)
         }
         .listRowBackground(palette.cell)
       } header: {

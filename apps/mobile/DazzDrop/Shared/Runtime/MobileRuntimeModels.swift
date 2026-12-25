@@ -1093,10 +1093,11 @@ public struct PairingChallengeDTO: Decodable, Equatable, Identifiable, Sendable 
   public let peerDevice: DeviceDTO?
   public let peerDeviceId: String?
   public let peerDisplayName: String?
-  public let keyFingerprint: String
+  public let keyFingerprint: String?
+  public let peerKeyFingerprint: String?
   public let sasCode: String
   public let channel: ChannelKind?
-  public let expiresAt: UInt64
+  public let expiresAt: UInt64?
 
   public var id: String { pairingId }
 
@@ -1104,6 +1105,13 @@ public struct PairingChallengeDTO: Decodable, Equatable, Identifiable, Sendable 
     if let name = peerDevice?.displayName, !name.isEmpty { return name }
     if let name = peerDisplayName, !name.isEmpty { return name }
     return LocaleKeys.common.nearbyDevice.tr()
+  }
+
+  public var resolvedFingerprint: String {
+    if let fp = keyFingerprint, !fp.isEmpty { return fp }
+    if let fp = peerKeyFingerprint, !fp.isEmpty { return fp }
+    if let fp = peerDevice?.keyFingerprint, !fp.isEmpty { return fp }
+    return ""
   }
 
   public var resolvedDeviceKind: DeviceKind {
@@ -1116,6 +1124,7 @@ public struct PairingChallengeDTO: Decodable, Equatable, Identifiable, Sendable 
     case peerDeviceId = "peer_device_id"
     case peerDisplayName = "peer_display_name"
     case keyFingerprint = "key_fingerprint"
+    case peerKeyFingerprint = "peer_key_fingerprint"
     case sasCode = "sas_code"
     case channel
     case expiresAt = "expires_at"
@@ -1282,7 +1291,7 @@ public struct DeviceEventPayload: Decodable, Sendable {
 
 public struct DeviceLostPayload: Decodable, Sendable {
   public let deviceId: String
-  public let reason: String
+  public let reason: String?
 
   enum CodingKeys: String, CodingKey {
     case deviceId = "device_id"
@@ -1293,7 +1302,7 @@ public struct DeviceLostPayload: Decodable, Sendable {
 public struct PairingCompletedPayload: Decodable, Sendable {
   public let pairingId: String
   public let deviceId: String
-  public let trustRecord: TrustRecordDTO
+  public let trustRecord: TrustRecordDTO?
 
   enum CodingKeys: String, CodingKey {
     case pairingId = "pairing_id"
@@ -1319,7 +1328,7 @@ public struct KeyMismatchAlertData: Codable, Equatable, Identifiable, Sendable {
   public let displayName: String?
   public let pinnedFingerprint: String
   public let observedFingerprint: String
-  public let observedPublicKey: String
+  public let observedPublicKey: String?
   public let channel: ChannelKind?
 
   public var id: String { "\(deviceId):\(observedFingerprint)" }
@@ -1342,11 +1351,11 @@ public struct KeyMismatchAlertData: Codable, Equatable, Identifiable, Sendable {
 public struct IncomingOfferPayload: Decodable, Equatable, Identifiable, Sendable {
   public let transfer: TransferDTO
   public let protocolKind: ProtocolKind
-  public let peerDevice: DeviceDTO
+  public let peerDevice: DeviceDTO?
   public let channel: ChannelKind
   public let autoAccepted: Bool
   public let verificationCode: String?
-  public let expiresAt: UInt64
+  public let expiresAt: UInt64?
 
   public var id: String { transfer.transferId }
 
@@ -1369,7 +1378,7 @@ public struct IncomingOfferPayload: Decodable, Equatable, Identifiable, Sendable
 
 public struct TransferStateChangedPayload: Decodable, Sendable {
   public let transferId: String
-  public let direction: TransferDirection
+  public let direction: TransferDirection?
   public let protocolKind: ProtocolKind?
   public let previousState: TransferState?
   public let state: TransferState
@@ -1411,9 +1420,9 @@ public struct TransferProgressPayload: Decodable, Equatable, Sendable {
 
 public struct TransferCompletedPayload: Decodable, Sendable {
   public let transferId: String
-  public let direction: TransferDirection
+  public let direction: TransferDirection?
   public let protocolKind: ProtocolKind?
-  public let items: [TransferItemDTO]
+  public let items: [TransferItemDTO]?
 
   enum CodingKeys: String, CodingKey {
     case transferId = "transfer_id"
@@ -1429,7 +1438,18 @@ public struct WebSessionUpdatedPayload: Decodable, Sendable {
 
   enum CodingKeys: String, CodingKey {
     case webSession = "web_session"
+    case session
     case pendingPeer = "pending_peer"
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    if let ws = try container.decodeIfPresent(WebSessionDTO.self, forKey: .webSession) {
+      self.webSession = ws
+    } else {
+      self.webSession = try container.decode(WebSessionDTO.self, forKey: .session)
+    }
+    self.pendingPeer = try container.decodeIfPresent(PendingWebPeerDTO.self, forKey: .pendingPeer)
   }
 }
 
