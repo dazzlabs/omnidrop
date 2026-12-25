@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Four-theme appearance selector with live DazzDrop transfer card preview.
+/// Language, color mode, and four-theme appearance selector with live transfer card preview.
 public struct AppearanceSettingsView: View {
   @EnvironmentObject private var appState: AppState
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.mobilePalette) private var palette
   @Environment(\.colorScheme) private var systemColorScheme
 
@@ -20,7 +21,7 @@ public struct AppearanceSettingsView: View {
   public var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
-        // Live DazzDrop Card Preview
+        // Live Transfer Card Preview
         MobileConcentricCard {
           VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
@@ -36,7 +37,7 @@ public struct AppearanceSettingsView: View {
                 Text("MacBook Pro")
                   .font(.subheadline.weight(.semibold))
                   .foregroundColor(palette.fg)
-                Text("局域网直连 · 端到端加密")
+                Text(LocaleKeys.appearance.preview.subtitle.tr())
                   .font(.caption)
                   .foregroundColor(palette.fgMuted)
               }
@@ -54,7 +55,7 @@ public struct AppearanceSettingsView: View {
               Circle()
                 .fill(palette.highlight)
                 .frame(width: 7, height: 7)
-              Text("正在传输 · 48.2 MB/s · \(appState.themeFamily.title)")
+              Text(LocaleKeys.appearance.preview.status.tr(appState.themeFamily.title))
                 .font(.caption.weight(.semibold))
                 .foregroundColor(palette.accentText)
               Spacer()
@@ -68,12 +69,55 @@ public struct AppearanceSettingsView: View {
           }
         }
 
-        // Light / Dark / System Mode
+        // App Display Language
         VStack(alignment: .leading, spacing: 8) {
-          MobileSectionHeader("明暗模式")
+          MobileSectionHeader(LocaleKeys.appearance.section.language.tr())
 
           MobileConcentricCard {
-            Picker("主题模式", selection: $appState.themeMode) {
+            Menu {
+              ForEach(AppLocale.supportedLanguages) { lang in
+                Button {
+                  appState.appLocale = lang.code
+                } label: {
+                  HStack {
+                    Text(lang.nativeName)
+                    if appLocale.languageCode == lang.code {
+                      MobileSymbol.checkmark.image
+                    }
+                  }
+                }
+              }
+            } label: {
+              HStack(spacing: 12) {
+                MobileSettingsIconBadge(
+                  icon: .globe,
+                  background: Color.rgbHex(0x2563EB)
+                )
+                Text(LocaleKeys.appearance.section.language.tr())
+                  .font(.subheadline.weight(.medium))
+                  .foregroundColor(palette.fg)
+                Spacer()
+                Text(appLocale.displayName(for: appLocale.languageCode))
+                  .font(.subheadline)
+                  .foregroundColor(palette.fgMuted)
+                MobileIcon(.chevronDown, size: 13)
+                  .foregroundColor(palette.fgFaint)
+              }
+              .padding(.horizontal, 16)
+              .padding(.vertical, 13)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("mobile.settings.appearance.language")
+          }
+        }
+
+        // Light / Dark / System Mode
+        VStack(alignment: .leading, spacing: 8) {
+          MobileSectionHeader(LocaleKeys.appearance.section.mode.tr())
+
+          MobileConcentricCard {
+            Picker(LocaleKeys.appearance.section.mode.tr(), selection: $appState.themeMode) {
               ForEach(ThemeMode.allCases) { mode in
                 Text(mode.label).tag(mode)
               }
@@ -85,7 +129,7 @@ public struct AppearanceSettingsView: View {
 
         // Four Theme Families
         VStack(alignment: .leading, spacing: 8) {
-          MobileSectionHeader("主题风格")
+          MobileSectionHeader(LocaleKeys.appearance.section.theme.tr())
 
           LazyVGrid(columns: columns, spacing: 10) {
             ForEach(ThemeFamily.allCases) { family in
@@ -93,7 +137,7 @@ public struct AppearanceSettingsView: View {
             }
           }
 
-          Text("浅色与深色模式均可实时预览并自动保存。")
+          Text(LocaleKeys.appearance.themeFooter.tr())
             .font(.footnote)
             .foregroundColor(palette.fgMuted)
             .padding(.horizontal, 6)
@@ -106,7 +150,7 @@ public struct AppearanceSettingsView: View {
     }
     .background(palette.grouped.ignoresSafeArea())
     .mobileScrollEdgeSoft()
-    .navigationTitle("外观")
+    .navigationTitle(LocaleKeys.appearance.title.tr())
     .toolbarTitleDisplayMode(.inline)
   }
 

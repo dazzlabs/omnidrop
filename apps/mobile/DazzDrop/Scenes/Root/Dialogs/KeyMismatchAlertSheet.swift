@@ -21,17 +21,15 @@ public struct KeyMismatchAlertSheet: View {
               HStack(spacing: 10) {
                 MobileIcon(.shieldWarning, size: 24)
                   .foregroundColor(palette.dangerFg)
-                Text("设备身份密钥已变更")
+                Text(LocaleKeys.keyMismatch.heading.tr())
                   .font(.headline.weight(.bold))
                   .foregroundColor(palette.dangerFg)
               }
 
-              Text(
-                "已自动中止与「\(alert.displayName)」的本次连接，且不会静默回退至其他通道或第三方协议。若对方近期未重装应用，可能存在中间人伪冒风险。"
-              )
-              .font(.footnote)
-              .foregroundColor(palette.fg)
-              .fixedSize(horizontal: false, vertical: true)
+              Text(LocaleKeys.keyMismatch.body.tr(alert.displayName))
+                .font(.footnote)
+                .foregroundColor(palette.fg)
+                .fixedSize(horizontal: false, vertical: true)
             }
             .padding(16)
           }
@@ -39,13 +37,13 @@ public struct KeyMismatchAlertSheet: View {
           MobileConcentricCard {
             VStack(alignment: .leading, spacing: 14) {
               fingerprintRow(
-                label: "此前已钉扎指纹",
+                label: LocaleKeys.keyMismatch.pinnedLabel.tr(),
                 value: alert.pinnedFingerprint,
                 accent: palette.fgSecondary
               )
               Divider()
               fingerprintRow(
-                label: "本次观测到的新指纹",
+                label: LocaleKeys.keyMismatch.observedLabel.tr(),
                 value: alert.observedFingerprint,
                 accent: palette.dangerFg
               )
@@ -56,7 +54,7 @@ public struct KeyMismatchAlertSheet: View {
           Button {
             appState.activeKeyMismatch = nil
           } label: {
-            Text("保持阻断并关闭")
+            Text(LocaleKeys.keyMismatch.keepBlocked.tr())
               .font(.body.weight(.semibold))
               .foregroundColor(palette.onAccent)
               .frame(maxWidth: .infinity, minHeight: 50)
@@ -67,7 +65,7 @@ public struct KeyMismatchAlertSheet: View {
           Button(role: .destructive) {
             showingResetConfirmation = true
           } label: {
-            Text("我已确认对方重装应用，重新绑定新密钥")
+            Text(LocaleKeys.keyMismatch.rebindAction.tr())
               .font(.footnote.weight(.semibold))
               .foregroundColor(palette.dangerFg)
               .frame(maxWidth: .infinity)
@@ -78,18 +76,18 @@ public struct KeyMismatchAlertSheet: View {
         .padding(16)
       }
       .background(palette.grouped.ignoresSafeArea())
-      .navigationTitle("安全警告")
+      .navigationTitle(LocaleKeys.keyMismatch.title.tr())
       .toolbarTitleDisplayMode(.inline)
       .mobileInteractiveDismissDisabled(true)
       .confirmationDialog(
-        "请当面或通过其他可信渠道核对「\(self.alert.displayName)」的新指纹完全一致后再重绑。",
+        LocaleKeys.keyMismatch.rebindDialog.tr(self.alert.displayName),
         isPresented: $showingResetConfirmation,
         titleVisibility: .visible
       ) {
-        Button("确认重绑新密钥", role: .destructive) {
+        Button(LocaleKeys.keyMismatch.rebindConfirm.tr(), role: .destructive) {
           appState.resetKeyPinning(for: alert)
         }
-        Button("取消", role: .cancel) {}
+        Button(LocaleKeys.common.cancel.tr(), role: .cancel) {}
       }
     }
     .mobileSheetDetents(isLarge: false)

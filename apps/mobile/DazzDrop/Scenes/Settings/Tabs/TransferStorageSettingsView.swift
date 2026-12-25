@@ -3,6 +3,7 @@ import SwiftUI
 /// Transfer routing, conflict policy, encrypted relay, web guest sessions, and storage settings.
 public struct TransferStorageSettingsView: View {
   @EnvironmentObject private var appState: AppState
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.mobilePalette) private var palette
 
   @State private var confirmClearHistory = false
@@ -12,7 +13,7 @@ public struct TransferStorageSettingsView: View {
   public var body: some View {
     List {
       Section {
-        Picker("同名文件冲突处理", selection: $appState.conflictPolicy) {
+        Picker(LocaleKeys.storage.conflictPolicy.tr(), selection: $appState.conflictPolicy) {
           ForEach(ConflictPolicy.allCases) { policy in
             Text(policy.displayName).tag(policy)
           }
@@ -20,26 +21,26 @@ public struct TransferStorageSettingsView: View {
         .listRowBackground(palette.cell)
 
         HStack {
-          Text("默认接收目录")
+          Text(LocaleKeys.storage.defaultDir.tr())
             .foregroundColor(palette.fg)
           Spacer()
-          Text("文件 / DazzDrop")
+          Text(LocaleKeys.storage.defaultDirValue.tr())
             .font(.subheadline)
             .foregroundColor(palette.fgMuted)
         }
         .listRowBackground(palette.cell)
       } header: {
-        Text("接收落盘")
+        Text(LocaleKeys.storage.section.receiving.tr())
       } footer: {
-        Text("所有协议接收的文件均先在同卷隐藏暂存区校验完整性，通过后再原子移动至目标目录。")
+        Text(LocaleKeys.storage.receivingFooter.tr())
       }
 
       Section {
         Toggle(isOn: $appState.allowEncryptedRelay) {
           VStack(alignment: .leading, spacing: 2) {
-            Text("允许跨网加密中继")
+            Text(LocaleKeys.storage.relay.title.tr())
               .foregroundColor(palette.fg)
-            Text("同局域网不可达时，仅 DazzDrop 协议回落至零知识实时中继")
+            Text(LocaleKeys.storage.relay.subtitle.tr())
               .font(.caption)
               .foregroundColor(palette.fgMuted)
           }
@@ -49,7 +50,7 @@ public struct TransferStorageSettingsView: View {
 
         if appState.allowEncryptedRelay {
           HStack {
-            Text("中继节点")
+            Text(LocaleKeys.storage.relay.endpoint.tr())
               .foregroundColor(palette.fg)
             Spacer()
             Text(appState.relayEndpoint)
@@ -62,9 +63,9 @@ public struct TransferStorageSettingsView: View {
 
         Toggle(isOn: $appState.allowWebSessions) {
           VStack(alignment: .leading, spacing: 2) {
-            Text("允许免安装网页访客会话")
+            Text(LocaleKeys.storage.web.title.tr())
               .foregroundColor(palette.fg)
-            Text("允许通过临时二维码或 6 位短码与浏览器临时互传")
+            Text(LocaleKeys.storage.web.subtitle.tr())
               .font(.caption)
               .foregroundColor(palette.fgMuted)
           }
@@ -72,17 +73,17 @@ public struct TransferStorageSettingsView: View {
         .tint(palette.accent)
         .listRowBackground(palette.cell)
       } header: {
-        Text("通道与网页访客")
+        Text(LocaleKeys.storage.section.channels.tr())
       }
 
-      Section("历史记录") {
+      Section(LocaleKeys.storage.section.history.tr()) {
         Button(role: .destructive) {
           confirmClearHistory = true
         } label: {
           HStack {
-            Text("清空传输历史记录")
+            Text(LocaleKeys.storage.clearHistory.tr())
             Spacer()
-            Text("\(appState.transferHistory.count) 条")
+            Text(LocaleKeys.storage.historyCount.tr(appState.transferHistory.count))
               .font(.subheadline)
               .foregroundColor(palette.fgMuted)
           }
@@ -94,13 +95,15 @@ public struct TransferStorageSettingsView: View {
     .listStyle(.insetGrouped)
     .mobileGroupedListCanvas(palette.grouped)
     .mobileScrollEdgeSoft()
-    .navigationTitle("传输与存储")
+    .navigationTitle(LocaleKeys.storage.title.tr())
     .toolbarTitleDisplayMode(.inline)
-    .confirmationDialog("仅清空记录列表，不会删除已保存到本机的文件。", isPresented: $confirmClearHistory) {
-      Button("清空记录", role: .destructive) {
+    .confirmationDialog(
+      LocaleKeys.history.clearDialog.message.tr(), isPresented: $confirmClearHistory
+    ) {
+      Button(LocaleKeys.history.clearDialog.confirm.tr(), role: .destructive) {
         appState.clearHistory()
       }
-      Button("取消", role: .cancel) {}
+      Button(LocaleKeys.common.cancel.tr(), role: .cancel) {}
     }
   }
 }

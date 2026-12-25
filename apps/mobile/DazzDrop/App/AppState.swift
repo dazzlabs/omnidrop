@@ -4,6 +4,7 @@ import SwiftUI
 private struct PersistedMobilePreferences: Codable {
   var themeFamily: ThemeFamily
   var themeMode: ThemeMode
+  var appLocale: String?
   var deviceDisplayName: String
   var discoverable: Bool
   var visibilityScope: VisibilityScope
@@ -32,6 +33,17 @@ public final class AppState: ObservableObject {
   }
   @Published public var themeMode: ThemeMode = .system {
     didSet { persist() }
+  }
+  @Published public var appLocale: String = AppLocale.shared.languageCode {
+    didSet {
+      let normalized = AppLocale.normalize(appLocale)
+      if normalized != appLocale {
+        appLocale = normalized
+        return
+      }
+      AppLocale.shared.setLocale(normalized)
+      persist()
+    }
   }
 
   // MARK: - Local Identity & Visibility
@@ -284,7 +296,7 @@ public final class AppState: ObservableObject {
       )
     } else if previous == .receive && next == .send {
       if !discoverable && autoAcceptPolicy != .neverReceive {
-        showToast("所有人都看不到您的设备。其他设备无法与您共享内容。", icon: .eyeOff)
+        showToast(LocaleKeys.toast.visibilityHidden.tr(), icon: .eyeOff)
       }
       sendController.triggerNearbyRefresh()
     }
@@ -468,9 +480,9 @@ public final class AppState: ObservableObject {
       if receiveController.activeIncomingTransfer?.protocolKind == kind {
         cancelIncomingTransfer()
       }
-      showToast("已关闭 \(kind.displayName) 互通协议")
+      showToast(LocaleKeys.toast.protocolDisabled.tr(kind.displayName))
     } else {
-      showToast("已启用 \(kind.displayName) 互通协议")
+      showToast(LocaleKeys.toast.protocolEnabled.tr(kind.displayName))
     }
   }
 
@@ -480,7 +492,8 @@ public final class AppState: ObservableObject {
       adapters[idx].pinConfigured = true
     }
     adapters[idx].requirePin = requirePin
-    showToast(requirePin ? "已开启 LocalSend 接收验证码" : "已关闭 LocalSend 接收验证码")
+    showToast(
+      requirePin ? LocaleKeys.toast.pinEnabled.tr() : LocaleKeys.toast.pinDisabled.tr())
   }
 
   // MARK: - Trust & Pairing Management (DazzDrop Only)
@@ -496,8 +509,8 @@ public final class AppState: ObservableObject {
           formFactor: peer.formFactor,
           keyFingerprint: peer.keyFingerprint ?? "88B1 · 44C0 · 21DE · 901A",
           trustLevel: level,
-          pairedVia: "局域网手动标记",
-          lastVerifiedLabel: "刚刚"
+          pairedVia: LocaleKeys.trusted.pairedVia.manual.tr(),
+          lastVerifiedLabel: LocaleKeys.common.justNow.tr()
         ),
         at: 0
       )
@@ -514,7 +527,7 @@ public final class AppState: ObservableObject {
       receiveController.clearOffersForBlockedPeer(peerId: peerId)
     }
 
-    showToast("已更新设备状态为「\(level.displayName)」", icon: .shieldCheck)
+    showToast(LocaleKeys.toast.trustUpdated.tr(level.displayName), icon: .shieldCheck)
   }
 
   public func removeTrustRecord(id: String) {
@@ -522,7 +535,7 @@ public final class AppState: ObservableObject {
     if let pIdx = nearbyDevices.firstIndex(where: { $0.id == id }) {
       nearbyDevices[pIdx].trustLevel = .untrusted
     }
-    showToast("已移除信任记录")
+    showToast(LocaleKeys.toast.trustRemoved.tr())
   }
 
   public func simulateKeyMismatchAlert() {
@@ -543,21 +556,21 @@ public final class AppState: ObservableObject {
         formFactor: existing.formFactor,
         keyFingerprint: alert.observedFingerprint,
         trustLevel: .trusted,
-        pairedVia: "人工核验重绑",
-        lastVerifiedLabel: "刚刚"
+        pairedVia: LocaleKeys.trusted.pairedVia.rebound.tr(),
+        lastVerifiedLabel: LocaleKeys.common.justNow.tr()
       )
     }
     if let pIdx = nearbyDevices.firstIndex(where: { $0.id == alert.peerId }) {
       nearbyDevices[pIdx].keyMismatch = false
     }
     activeKeyMismatch = nil
-    showToast("已重新钉扎 \(alert.displayName) 的新身份密钥", icon: .shieldCheck)
+    showToast(LocaleKeys.toast.keyRebound.tr(alert.displayName), icon: .shieldCheck)
   }
 
   public func startMockPairing(codeOrPayload: String) {
     let trimmed = codeOrPayload.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {
-      showToast("请输入配对码或扫描二维码", icon: .warningFilled, isError: true)
+      showToast(LocaleKeys.toast.pairingEnterCode.tr(), icon: .warningFilled, isError: true)
       return
     }
     activePairingChallenge = MockPairingChallenge(
@@ -576,8 +589,8 @@ public final class AppState: ObservableObject {
       formFactor: challenge.formFactor,
       keyFingerprint: challenge.peerFingerprint,
       trustLevel: .trusted,
-      pairedVia: "二维码核验配对",
-      lastVerifiedLabel: "刚刚"
+      pairedVia: LocaleKeys.trusted.pairedVia.qr.tr(),
+      lastVerifiedLabel: LocaleKeys.common.justNow.tr()
     )
     trustRecords.removeAll(where: { $0.displayName == challenge.peerName })
     trustRecords.insert(newRecord, at: 0)
@@ -586,19 +599,19 @@ public final class AppState: ObservableObject {
     }
     activePairingChallenge = nil
     showingPairingSheet = false
-    showToast("已完成与 \(challenge.peerName) 的安全配对", icon: .shieldCheck)
+    showToast(LocaleKeys.toast.pairedWith.tr(challenge.peerName), icon: .shieldCheck)
   }
 
   public func rejectPairing() {
     activePairingChallenge = nil
-    showToast("已取消配对", icon: .dismiss)
+    showToast(LocaleKeys.toast.pairingCancelled.tr(), icon: .dismiss)
   }
 
   // MARK: - Clientless Web Guest Session (DazzDrop Only)
 
   public func startMockWebSession(mode: WebSessionMode) {
     guard allowWebSessions else {
-      showToast("设置中已停用免安装网页会话，请先开启。", icon: .warningFilled, isError: true)
+      showToast(LocaleKeys.toast.webDisabled.tr(), icon: .warningFilled, isError: true)
       return
     }
     let code = String(format: "%03d-%03d", Int.random(in: 100...999), Int.random(in: 100...999))
@@ -624,26 +637,26 @@ public final class AppState: ObservableObject {
 
   public func approveWebGuest() {
     guard var session = activeWebSession else { return }
-    let guestName = session.pendingGuestLabel ?? "浏览器访客"
+    let guestName = session.pendingGuestLabel ?? LocaleKeys.webSession.guestDefault.tr()
     session.pendingGuestLabel = nil
     session.connectedGuestLabel = guestName
     session.state = .paired
     activeWebSession = session
-    showToast("已批准临时访客 \(guestName) 接入", icon: .globe)
+    showToast(LocaleKeys.toast.webGuestApproved.tr(guestName), icon: .globe)
   }
 
   public func rejectWebGuest() {
     guard var session = activeWebSession else { return }
     session.pendingGuestLabel = nil
     activeWebSession = session
-    showToast("已拒绝该浏览器访客连接", icon: .dismiss)
+    showToast(LocaleKeys.toast.webGuestRejected.tr(), icon: .dismiss)
   }
 
   public func closeWebSession() {
     activeWebSession = nil
     showingWebSessionSheet = false
     syncKeepAwake()
-    showToast("已结束网页分享会话")
+    showToast(LocaleKeys.toast.webClosed.tr())
   }
 
   // MARK: - History Actions
@@ -654,13 +667,13 @@ public final class AppState: ObservableObject {
 
   public func clearHistory() {
     transferHistory.removeAll()
-    showToast("已清空传输记录")
+    showToast(LocaleKeys.toast.historyCleared.tr())
   }
 
   public func resendHistoryRecord(_ record: MockTransferRecord) {
     sendController.stagedItems = record.items
     tab = .send
-    showToast("已回填 \(record.items.count) 项内容，请选择附近设备发送", icon: .tabSend)
+    showToast(LocaleKeys.toast.resendStaged.tr(record.items.count), icon: .tabSend)
   }
 
   // MARK: - Developer Reset
@@ -709,6 +722,7 @@ public final class AppState: ObservableObject {
     let payload = PersistedMobilePreferences(
       themeFamily: themeFamily,
       themeMode: themeMode,
+      appLocale: appLocale,
       deviceDisplayName: deviceDisplayName,
       discoverable: discoverable,
       visibilityScope: visibilityScope,
@@ -731,6 +745,11 @@ public final class AppState: ObservableObject {
     defer { isHydrating = false }
     themeFamily = saved.themeFamily
     themeMode = saved.themeMode
+    if let savedLocale = saved.appLocale {
+      let normalized = AppLocale.normalize(savedLocale)
+      appLocale = normalized
+      AppLocale.shared.setLocale(normalized)
+    }
     deviceDisplayName = saved.deviceDisplayName
     discoverable = saved.discoverable
     visibilityScope = saved.visibilityScope

@@ -25,10 +25,10 @@ public enum ThemeFamily: String, CaseIterable, Identifiable, Codable, Sendable {
 
   public var description: String {
     switch self {
-    case .bright: "暖白纸面与沉静墨蓝，清爽高对比的胶囊交互。"
-    case .frost: "清透冰川蓝绿，轻盈克制的近场传输质感。"
-    case .graphite: "中性石墨灰调，专注内容与设备状态的极简风格。"
-    case .ember: "柔和暖色余烬，温润舒适的日常分享界面。"
+    case .bright: LocaleKeys.theme.family.bright.desc.tr()
+    case .frost: LocaleKeys.theme.family.frost.desc.tr()
+    case .graphite: LocaleKeys.theme.family.graphite.desc.tr()
+    case .ember: LocaleKeys.theme.family.ember.desc.tr()
     }
   }
 
@@ -56,9 +56,9 @@ public enum ThemeMode: String, CaseIterable, Identifiable, Codable, Sendable {
 
   public var label: String {
     switch self {
-    case .light: "浅色"
-    case .dark: "深色"
-    case .system: "跟随系统"
+    case .light: LocaleKeys.theme.mode.light.tr()
+    case .dark: LocaleKeys.theme.mode.dark.tr()
+    case .system: LocaleKeys.theme.mode.system.tr()
     }
   }
 
@@ -434,28 +434,28 @@ public struct ProtocolBrand: Sendable {
         background: palette.accentSurface,
         foreground: palette.accentText,
         badgeColor: Color.rgbHex(0x008A79),
-        shortLabel: "DazzDrop"
+        shortLabel: LocaleKeys.protocol.dazzdrop.short.tr()
       )
     case .quickShare:
       ProtocolBrand(
         background: Color.rgbHex(0x2563EB, alpha: palette.isDark ? 0.18 : 0.11),
         foreground: palette.isDark ? Color.rgbHex(0x93C5FD) : Color.rgbHex(0x1D4ED8),
         badgeColor: Color.rgbHex(0x2563EB),
-        shortLabel: "Quick Share"
+        shortLabel: LocaleKeys.protocol.quickShare.short.tr()
       )
     case .airdrop:
       ProtocolBrand(
         background: Color.rgbHex(0x0EA5E9, alpha: palette.isDark ? 0.18 : 0.11),
         foreground: palette.isDark ? Color.rgbHex(0x7DD3FC) : Color.rgbHex(0x0369A1),
         badgeColor: Color.rgbHex(0x0284C7),
-        shortLabel: "AirDrop"
+        shortLabel: LocaleKeys.protocol.airdrop.short.tr()
       )
     case .localsend:
       ProtocolBrand(
         background: Color.rgbHex(0x16A34A, alpha: palette.isDark ? 0.18 : 0.11),
         foreground: palette.isDark ? Color.rgbHex(0x86EFAC) : Color.rgbHex(0x15803D),
         badgeColor: Color.rgbHex(0x16A34A),
-        shortLabel: "LocalSend"
+        shortLabel: LocaleKeys.protocol.localsend.name.tr()
       )
     }
   }
@@ -471,19 +471,19 @@ public enum MobileFormatters {
 
   public static func speed(_ bytesPerSecond: UInt64) -> String {
     if bytesPerSecond == 0 {
-      return "计算中..."
+      return LocaleKeys.common.calculating.tr()
     }
     return "\(byteCount(bytesPerSecond))/s"
   }
 
   public static func countdownString(until date: Date, now: Date = Date()) -> String {
     let remaining = max(0, Int(date.timeIntervalSince(now)))
-    if remaining == 0 { return "已过期" }
+    if remaining == 0 { return LocaleKeys.common.expired.tr() }
     let minutes = remaining / 60
     let seconds = remaining % 60
     if minutes > 0 {
       return String(format: "%d:%02d", minutes, seconds)
     }
-    return "\(seconds) 秒"
+    return LocaleKeys.common.secondsCount.tr(seconds)
   }
 }

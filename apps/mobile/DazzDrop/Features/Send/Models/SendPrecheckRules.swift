@@ -22,7 +22,7 @@ public enum SendPrecheckRules {
     guard !items.isEmpty else {
       return SendPrecheckOutcome(
         isAllowed: false,
-        reason: "请先选择要分享的文件或文本。",
+        reason: LocaleKeys.precheck.emptyItems.tr(),
         suggestedProtocol: nil
       )
     }
@@ -30,7 +30,7 @@ public enum SendPrecheckRules {
     guard let adapterState = adapters.first(where: { $0.protocolKind == protocolKind }) else {
       return SendPrecheckOutcome(
         isAllowed: false,
-        reason: "当前协议不可用。",
+        reason: LocaleKeys.precheck.unavailable.tr(),
         suggestedProtocol: nil
       )
     }
@@ -38,7 +38,7 @@ public enum SendPrecheckRules {
     if !adapterState.enabled || adapterState.status == .disabled {
       return SendPrecheckOutcome(
         isAllowed: false,
-        reason: "\(protocolKind.displayName) 已在设置中关闭。",
+        reason: LocaleKeys.precheck.disabled.tr(protocolKind.displayName),
         suggestedProtocol: compatibleAlternativeProtocol(
           for: items, on: peer, excluding: protocolKind, adapters: adapters)
       )
@@ -47,7 +47,7 @@ public enum SendPrecheckRules {
     if adapterState.status == .unsupported || !adapterState.directionSupport.canSend {
       return SendPrecheckOutcome(
         isAllowed: false,
-        reason: "\(protocolKind.displayName) 当前不支持发送。",
+        reason: LocaleKeys.precheck.noSend.tr(protocolKind.displayName),
         suggestedProtocol: compatibleAlternativeProtocol(
           for: items, on: peer, excluding: protocolKind, adapters: adapters)
       )
@@ -56,7 +56,7 @@ public enum SendPrecheckRules {
     if protocolKind == .dazzdrop, peer.primaryChannel == .encryptedRelay, !allowEncryptedRelay {
       return SendPrecheckOutcome(
         isAllowed: false,
-        reason: "该设备需要通过加密中继连通，但设置中已关闭加密中继。",
+        reason: LocaleKeys.precheck.relayDisabled.tr(),
         suggestedProtocol: nil
       )
     }
@@ -66,7 +66,8 @@ public enum SendPrecheckRules {
         for: items, on: peer, excluding: protocolKind, adapters: adapters)
       return SendPrecheckOutcome(
         isAllowed: false,
-        reason: "\(protocolKind.displayName) 不支持发送\(item.kind.displayName)，请改选兼容协议或调整内容。",
+        reason: LocaleKeys.precheck.unsupportedKind.tr(
+          protocolKind.displayName, item.kind.displayName),
         suggestedProtocol: suggested
       )
     }

@@ -39,7 +39,7 @@ private struct ContentPickerContentView: View {
   var body: some View {
     NavigationStack {
       List {
-        Section("快速添加") {
+        Section(LocaleKeys.picker.section.quickAdd.tr()) {
           Button {
             let clip = PlatformClipboard.paste() ?? "https://dazzdrop.dazzlabs.io/share-demo"
             appState.addTextOrLinkItem(rawText: clip, isClipboard: true)
@@ -47,9 +47,9 @@ private struct ContentPickerContentView: View {
             HStack(spacing: 12) {
               MobileSettingsIconBadge(icon: .clipboard, background: Color.rgbHex(0x6366F1))
               VStack(alignment: .leading, spacing: 2) {
-                Text("粘贴当前剪贴板快照")
+                Text(LocaleKeys.picker.pasteClipboard.title.tr())
                   .foregroundColor(palette.fg)
-                Text("单次显式发送，不后台监听剪贴板")
+                Text(LocaleKeys.picker.pasteClipboard.subtitle.tr())
                   .font(.caption)
                   .foregroundColor(palette.fgMuted)
               }
@@ -60,15 +60,17 @@ private struct ContentPickerContentView: View {
           }
           .listRowBackground(palette.cell)
 
-          DisclosureGroup("输入纯文本或链接", isExpanded: $showingTextInput) {
+          DisclosureGroup(LocaleKeys.picker.textInput.title.tr(), isExpanded: $showingTextInput) {
             VStack(alignment: .leading, spacing: 10) {
-              TextField("输入文字或 https:// 链接…", text: $customText, axis: .vertical)
-                .lineLimit(2...4)
-                .textFieldStyle(.roundedBorder)
+              TextField(
+                LocaleKeys.picker.textInput.placeholder.tr(), text: $customText, axis: .vertical
+              )
+              .lineLimit(2...4)
+              .textFieldStyle(.roundedBorder)
 
               HStack {
                 Spacer()
-                Button("添加到待发列表") {
+                Button(LocaleKeys.picker.textInput.add.tr()) {
                   appState.addTextOrLinkItem(rawText: customText)
                   customText = ""
                   showingTextInput = false
@@ -90,13 +92,13 @@ private struct ContentPickerContentView: View {
           .listRowBackground(palette.cell)
         }
 
-        Section("照片与视频") {
+        Section(LocaleKeys.picker.section.media.tr()) {
           ForEach(mediaItems) { item in
             catalogRow(item)
           }
         }
 
-        Section("文档与归档") {
+        Section(LocaleKeys.picker.section.files.tr()) {
           ForEach(fileItems) { item in
             catalogRow(item)
           }
@@ -107,14 +109,14 @@ private struct ContentPickerContentView: View {
             catalogRow(item)
           }
         } header: {
-          Text("文件夹")
+          Text(LocaleKeys.picker.section.folders.tr())
         } footer: {
-          Text("部分外部互通协议不支持直接发送文件夹，发起时将自动检查兼容性。")
+          Text(LocaleKeys.picker.section.foldersFooter.tr())
         }
       }
       .listStyle(.insetGrouped)
       .mobileGroupedListCanvas(palette.grouped)
-      .navigationTitle("选择要分享的内容")
+      .navigationTitle(LocaleKeys.picker.title.tr())
       .toolbarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -122,7 +124,9 @@ private struct ContentPickerContentView: View {
         }
         ToolbarItem(placement: .confirmationAction) {
           MobileSheetConfirmButton(
-            sendController.stagedItems.isEmpty ? "完成" : "完成 (\(sendController.stagedItems.count))"
+            sendController.stagedItems.isEmpty
+              ? LocaleKeys.common.done.tr()
+              : LocaleKeys.picker.doneCount.tr(sendController.stagedItems.count)
           ) {
             dismiss()
           }

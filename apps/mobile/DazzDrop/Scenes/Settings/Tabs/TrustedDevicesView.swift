@@ -3,6 +3,7 @@ import SwiftUI
 /// DazzDrop-only pinned device trust management (`specs/clients/mobile.md` §6.1).
 public struct TrustedDevicesView: View {
   @EnvironmentObject private var appState: AppState
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.mobilePalette) private var palette
 
   @State private var pendingBlockTarget: MockTrustRecord?
@@ -30,10 +31,10 @@ public struct TrustedDevicesView: View {
               foreground: palette.onAccent
             )
             VStack(alignment: .leading, spacing: 2) {
-              Text("扫码或短码配对新设备")
+              Text(LocaleKeys.trusted.pairNew.title.tr())
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(palette.fg)
-              Text("仅限 DazzDrop 协议建立端到端密钥钉扎信任")
+              Text(LocaleKeys.trusted.pairNew.subtitle.tr())
                 .font(.caption)
                 .foregroundColor(palette.fgMuted)
             }
@@ -46,7 +47,7 @@ public struct TrustedDevicesView: View {
       }
 
       if !trustedDevices.isEmpty {
-        Section("已信任设备") {
+        Section(LocaleKeys.trusted.section.trusted.tr()) {
           ForEach(trustedDevices) { record in
             trustRow(record)
           }
@@ -54,7 +55,7 @@ public struct TrustedDevicesView: View {
       }
 
       if !otherDevices.isEmpty {
-        Section("未信任与已屏蔽") {
+        Section(LocaleKeys.trusted.section.other.tr()) {
           ForEach(otherDevices) { record in
             trustRow(record)
           }
@@ -66,10 +67,10 @@ public struct TrustedDevicesView: View {
           VStack(spacing: 8) {
             MobileIcon(.shieldCheck, size: 28)
               .foregroundColor(palette.fgFaint)
-            Text("尚无已配对的 DazzDrop 设备")
+            Text(LocaleKeys.trusted.empty.title.tr())
               .font(.subheadline.weight(.semibold))
               .foregroundColor(palette.fg)
-            Text("完成二维码或短码配对后，设备公钥将钉扎在此列表。")
+            Text(LocaleKeys.trusted.empty.subtitle.tr())
               .font(.caption)
               .foregroundColor(palette.fgMuted)
               .multilineTextAlignment(.center)
@@ -83,10 +84,10 @@ public struct TrustedDevicesView: View {
     .listStyle(.insetGrouped)
     .mobileGroupedListCanvas(palette.grouped)
     .mobileScrollEdgeSoft()
-    .navigationTitle("信任设备")
+    .navigationTitle(LocaleKeys.trusted.title.tr())
     .toolbarTitleDisplayMode(.inline)
     .confirmationDialog(
-      "屏蔽「\(pendingBlockTarget?.displayName ?? "")」将立即中断与该设备进行中的传输并静默拒收其后续请求。",
+      LocaleKeys.trusted.blockDialog.message.tr(pendingBlockTarget?.displayName ?? ""),
       isPresented: Binding(
         get: { pendingBlockTarget != nil },
         set: { if !$0 { pendingBlockTarget = nil } }
@@ -94,12 +95,12 @@ public struct TrustedDevicesView: View {
       titleVisibility: .visible
     ) {
       if let target = pendingBlockTarget {
-        Button("确认屏蔽", role: .destructive) {
+        Button(LocaleKeys.trusted.blockDialog.confirm.tr(), role: .destructive) {
           appState.setTrustLevel(peerId: target.id, level: .blocked)
           pendingBlockTarget = nil
         }
       }
-      Button("取消", role: .cancel) {
+      Button(LocaleKeys.common.cancel.tr(), role: .cancel) {
         pendingBlockTarget = nil
       }
     }
@@ -138,7 +139,7 @@ public struct TrustedDevicesView: View {
               appState.setTrustLevel(peerId: record.id, level: .trusted)
             } label: {
               Label {
-                Text("设为已信任")
+                Text(LocaleKeys.trusted.action.markTrusted.tr())
               } icon: {
                 MobileSymbol.shieldCheck.image
               }
@@ -149,7 +150,7 @@ public struct TrustedDevicesView: View {
               appState.setTrustLevel(peerId: record.id, level: .untrusted)
             } label: {
               Label {
-                Text("取消信任")
+                Text(LocaleKeys.trusted.action.untrust.tr())
               } icon: {
                 MobileSymbol.shieldSlash.image
               }
@@ -160,7 +161,7 @@ public struct TrustedDevicesView: View {
               pendingBlockTarget = record
             } label: {
               Label {
-                Text("屏蔽此设备")
+                Text(LocaleKeys.trusted.action.block.tr())
               } icon: {
                 MobileSymbol.handBlock.image
               }
@@ -169,10 +170,10 @@ public struct TrustedDevicesView: View {
           Divider()
           Button {
             PlatformClipboard.copy(record.keyFingerprint)
-            appState.showToast("已复制设备指纹", icon: .copy)
+            appState.showToast(LocaleKeys.toast.peerFpCopied.tr(), icon: .copy)
           } label: {
             Label {
-              Text("复制密钥指纹")
+              Text(LocaleKeys.trusted.action.copyFp.tr())
             } icon: {
               MobileSymbol.copy.image
             }
@@ -181,7 +182,7 @@ public struct TrustedDevicesView: View {
             appState.removeTrustRecord(id: record.id)
           } label: {
             Label {
-              Text("移除记录")
+              Text(LocaleKeys.trusted.action.remove.tr())
             } icon: {
               MobileSymbol.delete.image
             }
@@ -194,7 +195,7 @@ public struct TrustedDevicesView: View {
         }
       }
 
-      Text("指纹：\(record.keyFingerprint)")
+      Text(LocaleKeys.trusted.fingerprintPrefix.tr(record.keyFingerprint))
         .font(.caption2.monospaced())
         .foregroundColor(palette.fgTertiary)
     }
@@ -205,11 +206,13 @@ public struct TrustedDevicesView: View {
   private func statusBadge(for level: TrustLevel) -> some View {
     switch level {
     case .trusted:
-      MobileStatusPill("已信任", foreground: palette.successFg, background: palette.successSurface)
+      MobileStatusPill(
+        level.displayName, foreground: palette.successFg, background: palette.successSurface)
     case .untrusted:
-      MobileStatusPill("未信任", foreground: palette.fgSecondary, background: palette.fill)
+      MobileStatusPill(level.displayName, foreground: palette.fgSecondary, background: palette.fill)
     case .blocked:
-      MobileStatusPill("已屏蔽", foreground: palette.dangerFg, background: palette.dangerSurface)
+      MobileStatusPill(
+        level.displayName, foreground: palette.dangerFg, background: palette.dangerSurface)
     }
   }
 }

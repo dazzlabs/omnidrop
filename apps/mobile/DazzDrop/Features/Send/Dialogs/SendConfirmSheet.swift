@@ -3,6 +3,7 @@ import SwiftUI
 /// Per-transfer protocol selection & capability precheck confirmation sheet.
 public struct SendConfirmSheet: View {
   @EnvironmentObject private var appState: AppState
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.mobilePalette) private var palette
   @Environment(\.dismiss) private var dismiss
 
@@ -40,7 +41,7 @@ public struct SendConfirmSheet: View {
                     .foregroundColor(palette.fg)
                   if peer.supportsDazzDrop && peer.trustLevel == .trusted {
                     MobileStatusPill(
-                      "已信任",
+                      LocaleKeys.sendConfirm.trustedPill.tr(),
                       icon: .shieldCheck,
                       foreground: palette.successFg,
                       background: palette.successSurface
@@ -48,7 +49,11 @@ public struct SendConfirmSheet: View {
                   }
                 }
                 Text(
-                  "\(peer.distanceHint) · 待发 \(appState.stagedItems.count) 项（\(MobileFormatters.byteCount(appState.stagedTotalBytes))）"
+                  LocaleKeys.sendConfirm.summary.tr(
+                    peer.distanceHint,
+                    appState.stagedItems.count,
+                    MobileFormatters.byteCount(appState.stagedTotalBytes)
+                  )
                 )
                 .font(.caption)
                 .foregroundColor(palette.fgMuted)
@@ -61,7 +66,10 @@ public struct SendConfirmSheet: View {
 
           // Protocol Selector
           VStack(alignment: .leading, spacing: 8) {
-            MobileSectionHeader("选择本次传输协议", trailing: "默认优先 DazzDrop")
+            MobileSectionHeader(
+              LocaleKeys.sendConfirm.protocolHeader.tr(),
+              trailing: LocaleKeys.sendConfirm.protocolHint.tr()
+            )
 
             MobileConcentricCard {
               VStack(spacing: 0) {
@@ -91,7 +99,7 @@ public struct SendConfirmSheet: View {
                 Button {
                   selectedProtocol = suggested
                 } label: {
-                  Text("一键切换为 \(suggested.displayName)")
+                  Text(LocaleKeys.sendConfirm.switchTo.tr(suggested.displayName))
                     .font(.footnote.weight(.semibold))
                     .foregroundColor(palette.onAccent)
                     .padding(.horizontal, 16)
@@ -108,7 +116,7 @@ public struct SendConfirmSheet: View {
           }
 
           if selectedProtocol.isThirdParty {
-            Text("第三方互通协议发送需要对方手动确认，且不参与 DazzDrop 持久化信任。")
+            Text(LocaleKeys.sendConfirm.thirdPartyNote.tr())
               .font(.caption)
               .foregroundColor(palette.fgMuted)
               .padding(.horizontal, 6)
@@ -120,7 +128,8 @@ public struct SendConfirmSheet: View {
           } label: {
             Text(
               selectedProtocol == .localsend && peer.requiresPin
-                ? "输入验证码并发送" : "通过 \(selectedProtocol.displayName) 发送"
+                ? LocaleKeys.sendConfirm.enterPinAndSend.tr()
+                : LocaleKeys.sendConfirm.sendVia.tr(selectedProtocol.displayName)
             )
             .font(.body.weight(.semibold))
             .foregroundColor(precheck.isAllowed ? palette.onAccent : palette.fgMuted)
@@ -133,7 +142,7 @@ public struct SendConfirmSheet: View {
         .padding(16)
       }
       .background(palette.grouped.ignoresSafeArea())
-      .navigationTitle("发送确认")
+      .navigationTitle(LocaleKeys.sendConfirm.title.tr())
       .toolbarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -163,14 +172,21 @@ public struct SendConfirmSheet: View {
               .foregroundColor(check.isAllowed ? palette.fg : palette.fgMuted)
 
             if proto == peer.preferredProtocol {
-              MobileStatusPill("首选", foreground: brand.foreground, background: brand.background)
+              MobileStatusPill(
+                LocaleKeys.sendConfirm.preferredPill.tr(),
+                foreground: brand.foreground,
+                background: brand.background
+              )
             }
           }
 
-          Text(check.isAllowed ? proto.subtitle : (check.reason ?? "当前不可用"))
-            .font(.caption)
-            .foregroundColor(check.isAllowed ? palette.fgMuted : palette.warnFg)
-            .lineLimit(2)
+          Text(
+            check.isAllowed
+              ? proto.subtitle : (check.reason ?? LocaleKeys.sendConfirm.unavailable.tr())
+          )
+          .font(.caption)
+          .foregroundColor(check.isAllowed ? palette.fgMuted : palette.warnFg)
+          .lineLimit(2)
         }
 
         Spacer(minLength: 4)

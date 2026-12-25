@@ -6,6 +6,7 @@ import SwiftUI
 /// strict `dazzdrop`-only trust boundaries.
 struct IncomingOfferDialog: View {
   @ObservedObject var store: RuntimeStore
+  @ObservedObject private var appLocale = AppLocale.shared
   let offer: IncomingOffer
 
   @State private var customDirectory: String? = nil
@@ -120,12 +121,12 @@ struct IncomingOfferDialog: View {
           Image(systemName: "hand.raised.fill")
             .font(.caption)
             .foregroundColor(DesignTokens.statusWarning)
-          Text("通过第三方互通协议发送，需手动确认后接收")
+          Text(LocaleKeys.offer.thirdPartyBanner.tr())
             .font(.caption)
             .foregroundColor(DesignTokens.inkPrimary)
         }
         if let hint = offer.verificationHint, !hint.isEmpty {
-          DisclosureGroup("查看对端验证提示", isExpanded: $showHintDetails) {
+          DisclosureGroup(LocaleKeys.offer.verificationHint.tr(), isExpanded: $showHintDetails) {
             Text(hint)
               .font(.caption2.monospaced())
               .foregroundColor(DesignTokens.inkMuted)
@@ -143,7 +144,7 @@ struct IncomingOfferDialog: View {
         Image(systemName: "globe")
           .font(.caption)
           .foregroundColor(DesignTokens.brandPrimary)
-        Text("来自临时网页访客上传，需手动确认后接收")
+        Text(LocaleKeys.offer.webGuestBanner.tr())
           .font(.caption)
           .foregroundColor(DesignTokens.inkPrimary)
       }
@@ -156,7 +157,7 @@ struct IncomingOfferDialog: View {
   private var itemSummaryBox: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack {
-        Text("共 \(offer.transfer.itemCount) 项内容")
+        Text(LocaleKeys.offer.totalItems.tr(offer.transfer.itemCount))
           .font(.subheadline.weight(.medium))
           .foregroundColor(DesignTokens.inkPrimary)
         Spacer()
@@ -182,7 +183,7 @@ struct IncomingOfferDialog: View {
           }
         }
         if items.count > 3 {
-          Text("以及其余 \(items.count - 3) 项...")
+          Text(LocaleKeys.offer.moreItems.tr(items.count - 3))
             .font(.caption2)
             .foregroundColor(DesignTokens.inkMuted)
         }
@@ -194,7 +195,7 @@ struct IncomingOfferDialog: View {
 
   private func verificationCodeSection(code: String) -> some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("核验码")
+      Text(LocaleKeys.offer.verifyCodeTitle.tr())
         .font(.caption.weight(.medium))
         .foregroundColor(DesignTokens.inkMuted)
       Text(code)
@@ -205,7 +206,7 @@ struct IncomingOfferDialog: View {
         .padding(.vertical, 8)
         .background(DesignTokens.brandTint, in: RoundedRectangle(cornerRadius: 8))
       Toggle(isOn: $verificationConfirmed) {
-        Text("已核对与发送端屏幕上的核验码一致")
+        Text(LocaleKeys.offer.verifyCheckbox.tr())
           .font(.caption)
           .foregroundColor(DesignTokens.inkPrimary)
       }
@@ -216,7 +217,7 @@ struct IncomingOfferDialog: View {
   private var overrideControls: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
-        Text("保存到")
+        Text(LocaleKeys.offer.saveTo.tr())
           .font(.caption)
           .foregroundColor(DesignTokens.inkMuted)
         Text((effectiveDirectory as NSString).abbreviatingWithTildeInPath)
@@ -225,7 +226,7 @@ struct IncomingOfferDialog: View {
           .lineLimit(1)
           .truncationMode(.middle)
         Spacer()
-        Button("更改...") {
+        Button(LocaleKeys.common.change.tr()) {
           if let picked = DesktopPlatformServices.pickReceiveDirectory(
             initialPath: effectiveDirectory
           ) {
@@ -237,7 +238,7 @@ struct IncomingOfferDialog: View {
       }
 
       HStack(spacing: 8) {
-        Text("同名冲突")
+        Text(LocaleKeys.offer.conflictLabel.tr())
           .font(.caption)
           .foregroundColor(DesignTokens.inkMuted)
         Spacer()
@@ -261,7 +262,7 @@ struct IncomingOfferDialog: View {
   private var actionFooter: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 10) {
-        Button("拒绝") {
+        Button(LocaleKeys.common.reject.tr()) {
           isSubmitting = true
           Task {
             await store.rejectOffer(offer)
@@ -271,7 +272,7 @@ struct IncomingOfferDialog: View {
         .disabled(isSubmitting)
         .frame(maxWidth: .infinity)
 
-        Button("接收") {
+        Button(LocaleKeys.common.accept.tr()) {
           isSubmitting = true
           Task {
             await store.acceptOffer(
@@ -290,7 +291,7 @@ struct IncomingOfferDialog: View {
       }
 
       if offer.`protocol`.isThirdParty {
-        Button("在设置中停用此协议") {
+        Button(LocaleKeys.offer.disableProtocol.tr()) {
           store.navigateToSettings(section: "protocols")
         }
         .font(.caption)
@@ -298,14 +299,14 @@ struct IncomingOfferDialog: View {
         .foregroundColor(DesignTokens.inkMuted)
       } else if let peer = offer.peerDevice, peer.supportsDazzDrop, peer.deviceKind != .webGuest {
         HStack {
-          Button("查看设备信任") {
+          Button(LocaleKeys.offer.viewTrust.tr()) {
             store.selectedDeviceId = peer.deviceId
             store.selectedTab = .send
           }
           .font(.caption)
           .buttonStyle(.link)
           Spacer()
-          Button("屏蔽此设备") {
+          Button(LocaleKeys.device.inspector.block.tr()) {
             Task {
               await store.setTrustLevel(device: peer, level: .blocked)
             }

@@ -9,6 +9,7 @@ import SwiftUI
 struct DesktopRootView: View {
   @ObservedObject var store: RuntimeStore
   @ObservedObject var themePrefs: DesktopThemePreferences
+  @ObservedObject private var appLocale = AppLocale.shared
   let onOpenDropShelf: () -> Void
   let onConfirmQuit: () -> Void
   let onCancelQuit: () -> Void
@@ -81,17 +82,15 @@ struct DesktopRootView: View {
       KeyMismatchAlertView(store: store, mismatch: mismatch)
         .theme(family: themePrefs.family.rawValue, mode: themePrefs.mode, sizing: .system)
     }
-    .alert("确认退出 DazzDrop？", isPresented: $store.showQuitConfirmation) {
-      SwiftUI.Button("取消", role: .cancel) {
+    .alert(LocaleKeys.quit.title.tr(), isPresented: $store.showQuitConfirmation) {
+      SwiftUI.Button(LocaleKeys.common.cancel.tr(), role: .cancel) {
         onCancelQuit()
       }
-      SwiftUI.Button("退出并停止服务", role: .destructive) {
+      SwiftUI.Button(LocaleKeys.quit.confirm.tr(), role: .destructive) {
         onConfirmQuit()
       }
     } message: {
-      Text(
-        "退出应用将停止本地传输服务，并中止当前进行中的传输、网页会话及已连接的命令行会话；如需关闭窗口后继续保持后台运行，仅关闭窗口或改用后台守护模式即可。"
-      )
+      Text(LocaleKeys.quit.message.tr())
     }
   }
 
@@ -111,10 +110,10 @@ struct DesktopRootView: View {
             .foregroundStyle(Color.white)
         }
         VStack(alignment: .leading, spacing: 1) {
-          Text("DazzDrop")
+          Text(LocaleKeys.app.name.tr())
             .font(vars.labelMedium.font)
             .foregroundStyle(vars.colorContent)
-          Text(store.identity?.displayName ?? "本机设备")
+          Text(store.identity?.displayName ?? LocaleKeys.app.localDevice.tr())
             .font(vars.captionSmall.font)
             .foregroundStyle(vars.colorContentMuted)
             .lineLimit(1)
@@ -128,7 +127,7 @@ struct DesktopRootView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: vars.spacing4) {
           VStack(alignment: .leading, spacing: vars.spacing05) {
-            Text("工作台")
+            Text(LocaleKeys.nav.workspace.tr())
               .font(vars.labelTiny.font)
               .foregroundStyle(vars.colorContentMuted)
               .padding(.horizontal, vars.spacing2)
@@ -141,7 +140,7 @@ struct DesktopRootView: View {
           }
 
           VStack(alignment: .leading, spacing: vars.spacing1) {
-            Text("协议通道")
+            Text(LocaleKeys.nav.protocolChannels.tr())
               .font(vars.labelTiny.font)
               .foregroundStyle(vars.colorContentMuted)
               .padding(.horizontal, vars.spacing2)
@@ -160,10 +159,14 @@ struct DesktopRootView: View {
                     variant: .tinted,
                     tint: adapter.status == .available ? .success : .warning
                   ) {
-                    Text(adapter.status == .available ? "就绪" : "受限")
+                    Text(
+                      adapter.status == .available
+                        ? LocaleKeys.common.ready.tr()
+                        : LocaleKeys.common.limited.tr()
+                    )
                   }
                 } else {
-                  Text("关闭")
+                  Text(LocaleKeys.common.off.tr())
                     .font(vars.captionSmall.font)
                     .foregroundStyle(vars.colorContentFaint)
                 }
@@ -247,7 +250,9 @@ struct DesktopRootView: View {
         DazzUI.SearchField(
           value: searchText,
           onValueChange: { searchText = $0 },
-          placeholder: store.selectedTab == .send ? "搜索设备、短码或协议..." : "搜索传输记录...",
+          placeholder: store.selectedTab == .send
+            ? LocaleKeys.toolbar.search.devices.tr()
+            : LocaleKeys.toolbar.search.transfers.tr(),
           size: .small,
           hint: { EmptyView() }
         )
@@ -265,7 +270,8 @@ struct DesktopRootView: View {
       ) {
         Text(
           store.activeDraft != nil
-            ? "投放架 (\(store.activeDraft?.itemCount ?? 0))" : "投放架"
+            ? LocaleKeys.app.dropShelfCount.tr(store.activeDraft?.itemCount ?? 0)
+            : LocaleKeys.app.dropShelf.tr()
         )
       }
 
@@ -277,7 +283,7 @@ struct DesktopRootView: View {
           leading: Image(systemName: "network"),
           action: { store.showManualProbeModal = true }
         ) {
-          Text("手动探测")
+          Text(LocaleKeys.toolbar.manualProbe.tr())
         }
       }
 
@@ -289,7 +295,7 @@ struct DesktopRootView: View {
           leading: Image(systemName: "qrcode"),
           action: { store.showPairingModal = true }
         ) {
-          Text("配对设备")
+          Text(LocaleKeys.toolbar.pairDevice.tr())
         }
       }
     }
@@ -300,11 +306,11 @@ struct DesktopRootView: View {
 
   private var toolbarTitle: String {
     switch store.selectedTab {
-    case .receive: return "接收中心"
-    case .send: return "发送与附近设备"
-    case .transfers: return "传输与历史"
-    case .web: return "网页会话"
-    case .settings: return "偏好设置"
+    case .receive: return LocaleKeys.toolbar.title.receive.tr()
+    case .send: return LocaleKeys.toolbar.title.send.tr()
+    case .transfers: return LocaleKeys.toolbar.title.transfers.tr()
+    case .web: return LocaleKeys.toolbar.title.web.tr()
+    case .settings: return LocaleKeys.toolbar.title.settings.tr()
     }
   }
 
@@ -345,12 +351,12 @@ struct DesktopRootView: View {
 
   private func actionButtonTitle(for action: ErrorRecoveryAction) -> String {
     switch action {
-    case .openSettingsProtocols: return "协议设置"
-    case .openSettingsNetwork: return "网络设置"
-    case .openSettingsReceive: return "接收设置"
-    case .openSystemSettings: return "系统设置"
-    case .reconnectRuntime: return "重新连接"
-    case .retry: return "知道了"
+    case .openSettingsProtocols: return LocaleKeys.recovery.openProtocols.tr()
+    case .openSettingsNetwork: return LocaleKeys.recovery.openNetwork.tr()
+    case .openSettingsReceive: return LocaleKeys.recovery.openReceive.tr()
+    case .openSystemSettings: return LocaleKeys.recovery.openSystem.tr()
+    case .reconnectRuntime: return LocaleKeys.recovery.reconnect.tr()
+    case .retry: return LocaleKeys.common.gotIt.tr()
     case .none: return ""
     }
   }
@@ -364,8 +370,8 @@ struct DesktopRootView: View {
     switch store.phase {
     case .starting:
       VStack(spacing: vars.spacing3) {
-        DazzUI.Spinner(size: .medium, tint: .primary, label: "正在启动本地传输服务")
-        Text("正在启动本地传输服务...")
+        DazzUI.Spinner(size: .medium, tint: .primary, label: LocaleKeys.status.startingRuntime.tr())
+        Text(LocaleKeys.status.startingRuntime.tr())
           .font(vars.bodySmall.font)
           .foregroundStyle(vars.colorContentMuted)
       }
@@ -386,7 +392,7 @@ struct DesktopRootView: View {
             tint: .primary,
             action: { Task { await store.reconnect() } }
           ) {
-            Text("重试连接")
+            Text(LocaleKeys.status.retryConnect.tr())
           }
         }
       )
@@ -432,21 +438,21 @@ struct DesktopRootView: View {
     return DazzUI.StatusBar(interactive: true) {
       DazzUI.StatusBarSection(.leading) {
         DazzUI.StatusBarItem(
-          store.identity?.displayName ?? "DazzDrop",
+          store.identity?.displayName ?? LocaleKeys.app.name.tr(),
           dot: store.phase == .connected ? .success : .warning
         )
         DazzUI.StatusBarItem(
-          discoverable ? "附近可见" : "已隐藏",
+          discoverable ? LocaleKeys.status.visibleNearby.tr() : LocaleKeys.status.hidden.tr(),
           dot: discoverable ? .primary : .neutral,
-          help: "点击切换本机可见性",
+          help: LocaleKeys.status.toggleVisibilityHelp.tr(),
           action: {
             Task { await store.toggleDiscoverable(!discoverable) }
           }
         )
         DazzUI.StatusBarItem(
-          "已启用 \(store.enabledAdaptersCount) 种协议",
+          LocaleKeys.status.protocolsEnabled.tr(store.enabledAdaptersCount),
           dot: store.hasDegradedEnabledAdapter ? .warning : nil,
-          help: "打开协议设置",
+          help: LocaleKeys.status.openProtocolSettingsHelp.tr(),
           action: { store.navigateToSettings(section: "protocols") }
         )
       }

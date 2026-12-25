@@ -27,12 +27,13 @@ public final class SendTransferController: ObservableObject {
 
   public var stagedSummaryText: String {
     if stagedItems.isEmpty {
-      return "未选择"
+      return LocaleKeys.send.files.noneSelected.tr()
     }
     if stagedItems.count == 1, let first = stagedItems.first {
       return "\(first.name) · \(first.sizeDisplay)"
     }
-    return "已选 \(stagedItems.count) 项 · \(MobileFormatters.byteCount(stagedTotalBytes))"
+    return LocaleKeys.send.files.selectedSummary.tr(
+      stagedItems.count, MobileFormatters.byteCount(stagedTotalBytes))
   }
 
   public var inFlightCount: Int {
@@ -82,14 +83,21 @@ public final class SendTransferController: ObservableObject {
     let kind: ItemKind = isLink ? .link : .text
     let title: String
     if isClipboard {
-      title = isLink ? "剪贴板链接" : "剪贴板文本快照"
+      title =
+        isLink
+        ? LocaleKeys.send.files.clipboardLink.tr()
+        : LocaleKeys.send.files.clipboardSnapshot.tr()
     } else {
       title = isLink ? trimmed : String(trimmed.prefix(24))
     }
     let item = MockShareItem(
       kind: kind,
       name: title,
-      subtitle: isLink ? "网页链接" : (isClipboard ? "单次剪贴板快照" : "纯文本"),
+      subtitle: isLink
+        ? LocaleKeys.send.files.webLink.tr()
+        : (isClipboard
+          ? LocaleKeys.send.files.clipboardSnapshotSub.tr()
+          : LocaleKeys.send.files.plainText.tr()),
       sizeBytes: UInt64(trimmed.utf8.count),
       symbol: isLink ? .link : (isClipboard ? .clipboard : .textSnippet),
       tintHex: isLink ? 0x0284C7 : 0x6366F1,
@@ -97,7 +105,13 @@ public final class SendTransferController: ObservableObject {
       isClipboardSnapshot: isClipboard
     )
     stagedItems.append(item)
-    onToast(isClipboard ? "已添加剪贴板快照" : (isLink ? "已添加链接" : "已添加纯文本"), .checkmark, false)
+    onToast(
+      isClipboard
+        ? LocaleKeys.toast.clipboardAdded.tr()
+        : (isLink ? LocaleKeys.toast.linkAdded.tr() : LocaleKeys.toast.textAdded.tr()),
+      .checkmark,
+      false
+    )
   }
 
   public func startTransfer(
@@ -122,7 +136,7 @@ public final class SendTransferController: ObservableObject {
       allowEncryptedRelay: allowEncryptedRelay
     )
     guard precheck.isAllowed else {
-      onToast(precheck.reason ?? "无法发起发送", .warningFilled, true)
+      onToast(precheck.reason ?? LocaleKeys.toast.sendFailed.tr(), .warningFilled, true)
       return
     }
 
@@ -140,7 +154,7 @@ public final class SendTransferController: ObservableObject {
     }
 
     if chosenProtocol == .dazzdrop && peer.trustLevel == .blocked {
-      onToast("\(peer.displayName) 已被屏蔽，请在信任设备中解除屏蔽。", .shieldWarning, true)
+      onToast(LocaleKeys.toast.peerBlocked.tr(peer.displayName), .shieldWarning, true)
       return
     }
 
@@ -153,7 +167,7 @@ public final class SendTransferController: ObservableObject {
             peer: peer,
             items: itemsToSend,
             protocolKind: chosenProtocol,
-            errorMessage: "验证码不正确，请向对方确认后重试。"
+            errorMessage: LocaleKeys.toast.pinInvalid.tr()
           )
           return
         }
@@ -245,7 +259,7 @@ public final class SendTransferController: ObservableObject {
       self.outgoingTransfersByPeer[peer.id] = finishedRecord
       onHistoryAppend(finishedRecord)
       onKeepAwakeSync()
-      onToast("已发送至 \(peer.displayName)", .checkmark, false)
+      onToast(LocaleKeys.toast.sentTo.tr(peer.displayName), .checkmark, false)
 
       try? await Task.sleep(nanoseconds: 2_600_000_000)
       guard !Task.isCancelled else { return }
@@ -267,7 +281,7 @@ public final class SendTransferController: ObservableObject {
       existing.state = .cancelled
       existing.verificationCode = nil
       onHistoryAppend(existing)
-      onToast("已取消发送至 \(existing.peerDisplayName)", .dismiss, false)
+      onToast(LocaleKeys.toast.sendCancelled.tr(existing.peerDisplayName), .dismiss, false)
     }
     onKeepAwakeSync()
   }

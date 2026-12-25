@@ -4,6 +4,7 @@ import SwiftUI
 /// DazzDrop is always enabled; third-party adapters can be toggled and LocalSend supports PIN setup.
 public struct ProtocolsSettingsView: View {
   @EnvironmentObject private var appState: AppState
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.mobilePalette) private var palette
 
   @State private var showingPinConfigSheet = false
@@ -36,7 +37,7 @@ public struct ProtocolsSettingsView: View {
                     .font(.body.weight(.semibold))
                     .foregroundColor(palette.fg)
                   MobileStatusPill(
-                    "核心协议 · 始终启用",
+                    LocaleKeys.protocolsSettings.coreBadge.tr(),
                     foreground: palette.accentText,
                     background: palette.accentSurface
                   )
@@ -56,7 +57,7 @@ public struct ProtocolsSettingsView: View {
           .padding(.vertical, 4)
           .listRowBackground(palette.cell)
         } header: {
-          Text("核心协议")
+          Text(LocaleKeys.protocolsSettings.coreHeader.tr())
         }
       }
 
@@ -66,15 +67,15 @@ public struct ProtocolsSettingsView: View {
             .listRowBackground(palette.cell)
         }
       } header: {
-        Text("第三方互通协议")
+        Text(LocaleKeys.protocolsSettings.thirdPartyHeader.tr())
       } footer: {
-        Text("第三方互通协议入站传输一律强制人工确认，不会写入持久化信任列表，也不会在失败时静默降级切换协议。")
+        Text(LocaleKeys.protocolsSettings.thirdPartyFooter.tr())
       }
     }
     .listStyle(.insetGrouped)
     .mobileGroupedListCanvas(palette.grouped)
     .mobileScrollEdgeSoft()
-    .navigationTitle("互通协议")
+    .navigationTitle(LocaleKeys.protocolsSettings.title.tr())
     .toolbarTitleDisplayMode(.inline)
     .sheet(isPresented: $showingPinConfigSheet) {
       PinPromptSheet(mode: .configureLocalSend)
@@ -122,13 +123,18 @@ public struct ProtocolsSettingsView: View {
           HStack {
             MobileIcon(.lock, size: 14)
               .foregroundColor(palette.fgSecondary)
-            Text("接收验证码保护")
+            Text(LocaleKeys.protocolsSettings.pinProtection.tr())
               .font(.subheadline)
               .foregroundColor(palette.fg)
             Spacer()
-            Text(adapter.requirePin ? (adapter.pinConfigured ? "已开启" : "需设置") : "已关闭")
-              .font(.caption)
-              .foregroundColor(adapter.requirePin ? palette.accentText : palette.fgMuted)
+            Text(
+              adapter.requirePin
+                ? (adapter.pinConfigured
+                  ? LocaleKeys.common.enabled.tr() : LocaleKeys.common.needsSetup.tr())
+                : LocaleKeys.common.disabled.tr()
+            )
+            .font(.caption)
+            .foregroundColor(adapter.requirePin ? palette.accentText : palette.fgMuted)
             MobileIcon(.chevronRight, size: 12)
               .foregroundColor(palette.fgFaint)
           }

@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "DazzDrop";
+"NSCameraUsageDescription" = "DazzDrop usa la cámara para escanear códigos QR al vincular dispositivos y sesiones web de invitado.";
+"NSLocalNetworkUsageDescription" = "DazzDrop usa la red local para descubrir dispositivos cercanos y transferir archivos directamente por LAN.";

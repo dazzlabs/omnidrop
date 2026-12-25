@@ -4,6 +4,7 @@ import SwiftUI
 /// and setting/updating the write-only local receive PIN.
 struct PinPromptModalView: View {
   @ObservedObject var store: RuntimeStore
+  @ObservedObject private var appLocale = AppLocale.shared
   let context: PinPromptContext
 
   @State private var pinText: String = ""
@@ -13,19 +14,19 @@ struct PinPromptModalView: View {
   private var title: String {
     switch context.mode {
     case .submitDraft, .directSend:
-      return "输入接收端 PIN 码"
+      return LocaleKeys.pin.title.outbound.tr()
     case .configureReceivePin(let proto):
-      return "设置 \(proto.displayName) 接收 PIN 码"
+      return LocaleKeys.pin.title.configure.tr(proto.displayName)
     }
   }
 
   private var subtitle: String {
     switch context.mode {
     case .submitDraft, .directSend:
-      let target = context.peerDisplayName ?? "对方设备"
-      return "\(target) 开启了接收 PIN 码保护，请输入对方提供的 PIN 码后继续发送。"
+      let target = context.peerDisplayName ?? LocaleKeys.common.peerDevice.tr()
+      return LocaleKeys.pin.subtitle.outbound.tr(target)
     case .configureReceivePin:
-      return "开启后，发送方需输入此 PIN 码才能向本机传输。PIN 码仅安全保存于系统凭据库，不会明文回显。"
+      return LocaleKeys.pin.subtitle.configure.tr()
     }
   }
 
@@ -44,7 +45,7 @@ struct PinPromptModalView: View {
         .font(.caption)
         .foregroundColor(DesignTokens.inkMuted)
 
-      SecureField("请输入 PIN 码", text: $pinText)
+      SecureField(LocaleKeys.pin.placeholder.tr(), text: $pinText)
         .textFieldStyle(.roundedBorder)
         .onSubmit {
           submit()
@@ -58,12 +59,12 @@ struct PinPromptModalView: View {
 
       HStack {
         Spacer()
-        Button("取消") {
+        Button(LocaleKeys.common.cancel.tr()) {
           store.pinPromptContext = nil
         }
         .disabled(isSubmitting)
 
-        Button(isSubmitting ? "提交中..." : "确认") {
+        Button(isSubmitting ? LocaleKeys.common.submitting.tr() : LocaleKeys.common.confirm.tr()) {
           submit()
         }
         .buttonStyle(.borderedProminent)
@@ -78,7 +79,7 @@ struct PinPromptModalView: View {
   private func submit() {
     let trimmed = pinText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {
-      localValidationError = "PIN 码不能为空。"
+      localValidationError = LocaleKeys.pin.emptyError.tr()
       return
     }
     localValidationError = nil

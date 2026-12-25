@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "全向投送";
+"NSBluetoothAlwaysUsageDescription" = "全向投送需要使用藍牙探索附近的跨協定互通裝置。";
+"NSLocalNetworkUsageDescription" = "全向投送需要使用區域網路探索附近裝置並高速傳輸檔案。";

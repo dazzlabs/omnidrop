@@ -88,8 +88,8 @@ public struct MobileSheetCloseButton: View {
   private let fallbackLabel: String
   private let action: () -> Void
 
-  public init(_ fallbackLabel: String = "关闭", action: @escaping () -> Void) {
-    self.fallbackLabel = fallbackLabel
+  public init(_ fallbackLabel: String? = nil, action: @escaping () -> Void) {
+    self.fallbackLabel = fallbackLabel ?? LocaleKeys.common.close.tr()
     self.action = action
   }
 
@@ -111,8 +111,8 @@ public struct MobileSheetConfirmButton: View {
   private let label: String
   private let action: () -> Void
 
-  public init(_ label: String = "完成", action: @escaping () -> Void) {
-    self.label = label
+  public init(_ label: String? = nil, action: @escaping () -> Void) {
+    self.label = label ?? LocaleKeys.common.done.tr()
     self.action = action
   }
 

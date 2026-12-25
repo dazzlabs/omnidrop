@@ -21,7 +21,7 @@ public struct WebSessionSheet: View {
         .padding(16)
       }
       .background(palette.grouped.ignoresSafeArea())
-      .navigationTitle("免安装网页分享")
+      .navigationTitle(LocaleKeys.webSession.title.tr())
       .toolbarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -86,8 +86,8 @@ public struct WebSessionSheet: View {
 
             Text(
               session.mode == .receiveFromWeb
-                ? "用手机或电脑浏览器扫码即可向本机上传文件"
-                : "用浏览器扫码即可直接下载已选的 \(max(1, session.presetItemCount)) 项内容"
+                ? LocaleKeys.webSession.hintReceive.tr()
+                : LocaleKeys.webSession.hintSend.tr(max(1, session.presetItemCount))
             )
             .font(.caption)
             .foregroundColor(palette.fgSecondary)
@@ -98,11 +98,11 @@ public struct WebSessionSheet: View {
           HStack(spacing: 10) {
             Button {
               PlatformClipboard.copy(session.accessUrl)
-              appState.showToast("已复制网页访问链接", icon: .copy)
+              appState.showToast(LocaleKeys.toast.webLinkCopied.tr(), icon: .copy)
             } label: {
               HStack(spacing: 6) {
                 MobileIcon(.copy, size: 14)
-                Text("复制链接")
+                Text(LocaleKeys.webSession.copyLink.tr())
                   .font(.footnote.weight(.semibold))
               }
               .frame(maxWidth: .infinity)
@@ -114,7 +114,7 @@ public struct WebSessionSheet: View {
             } label: {
               HStack(spacing: 6) {
                 MobileIcon(.share, size: 14)
-                Text("分享链接")
+                Text(LocaleKeys.webSession.shareLink.tr())
                   .font(.footnote.weight(.semibold))
               }
               .frame(maxWidth: .infinity)
@@ -131,12 +131,12 @@ public struct WebSessionSheet: View {
             HStack(spacing: 8) {
               MobileIcon(.globe, size: 18)
                 .foregroundColor(palette.warnFg)
-              Text("临时浏览器访客请求接入")
+              Text(LocaleKeys.webSession.guestPending.title.tr())
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(palette.fg)
             }
 
-            Text("访客：\(pendingGuest)（仅限本次会话有效，不会加入长期信任设备）")
+            Text(LocaleKeys.webSession.guestPending.detail.tr(pendingGuest))
               .font(.caption)
               .foregroundColor(palette.fgSecondary)
 
@@ -144,7 +144,7 @@ public struct WebSessionSheet: View {
               Button {
                 appState.rejectWebGuest()
               } label: {
-                Text("拒绝")
+                Text(LocaleKeys.common.reject.tr())
                   .font(.footnote.weight(.semibold))
                   .foregroundColor(palette.fg)
                   .frame(maxWidth: .infinity, minHeight: 38)
@@ -155,7 +155,7 @@ public struct WebSessionSheet: View {
               Button {
                 appState.approveWebGuest()
               } label: {
-                Text("批准接入")
+                Text(LocaleKeys.webSession.guestPending.approve.tr())
                   .font(.footnote.weight(.semibold))
                   .foregroundColor(palette.onAccent)
                   .frame(maxWidth: .infinity, minHeight: 38)
@@ -172,10 +172,10 @@ public struct WebSessionSheet: View {
             MobileIcon(.checkmarkCircleFilled, size: 20)
               .foregroundColor(palette.successFg)
             VStack(alignment: .leading, spacing: 2) {
-              Text("已连接临时访客：\(connected)")
+              Text(LocaleKeys.webSession.guestConnected.title.tr(connected))
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(palette.fg)
-              Text("会话结束后二维码与一次性密钥将立即作废")
+              Text(LocaleKeys.webSession.guestConnected.detail.tr())
                 .font(.caption)
                 .foregroundColor(palette.fgMuted)
             }
@@ -189,7 +189,7 @@ public struct WebSessionSheet: View {
         appState.closeWebSession()
         dismiss()
       } label: {
-        Text("结束网页会话")
+        Text(LocaleKeys.webSession.close.tr())
           .font(.body.weight(.semibold))
           .foregroundColor(palette.dangerFg)
           .frame(maxWidth: .infinity, minHeight: 46)
@@ -204,10 +204,10 @@ public struct WebSessionSheet: View {
       VStack(spacing: 14) {
         MobileIcon(.globe, size: 32)
           .foregroundColor(palette.accentText)
-        Text("免安装网页分享")
+        Text(LocaleKeys.webSession.title.tr())
           .font(.headline)
           .foregroundColor(palette.fg)
-        Text("生成临时二维码与 6 位短码，对方无需安装客户端即可通过浏览器互传。")
+        Text(LocaleKeys.webSession.empty.desc.tr())
           .font(.footnote)
           .foregroundColor(palette.fgMuted)
           .multilineTextAlignment(.center)
@@ -215,7 +215,7 @@ public struct WebSessionSheet: View {
         Button {
           appState.startMockWebSession(mode: .bidirectional)
         } label: {
-          Text("立即创建会话")
+          Text(LocaleKeys.webSession.empty.start.tr())
             .font(.body.weight(.semibold))
             .foregroundColor(palette.onAccent)
             .frame(maxWidth: .infinity, minHeight: 46)

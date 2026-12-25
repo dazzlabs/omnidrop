@@ -139,11 +139,13 @@ dazzdrop/
 │   └── web/                                  # [planned] Clientless browser guest web client
 └── scripts/
     ├── check_architecture.py                 # Verifies Rust DAG, Swift layering/portability & repo hygiene
-    ├── codegen.py                            # Regenerates UniFFI Swift bindings + formats Rust & Swift
+    ├── check_i18n.py                         # Validates 7-locale .strings syntax, key parity & {} placeholders
+    ├── codegen.py                            # Regenerates UniFFI bindings + LocaleKeys.swift + formats Rust & Swift
     ├── format.py                             # Workspace rustfmt + swift-format driver
     ├── generate_phosphor_icons.py            # Generates pure-SwiftUI Phosphor vector MobileIcon.swift
     └── generate/
         ├── _common.py
+        ├── locale_keys.py                    # Generates type-safe LocaleKeys.swift from en.lproj/Localizable.strings
         └── runtime_bindings.py               # Builds host cdylib -> uniffi-bindgen -> portable SwiftPM layout
 ```
 
@@ -154,7 +156,7 @@ Both SwiftUI Xcode projects follow the `App/` · `Scenes/` · `Features/` · `Sh
 - `App/` — App entry point, scene wiring, menu bar/tray integration, and platform adapters (`App/Platform/`).
 - `Scenes/` — Top-level window and screen shells organized by concrete UI role (`Views/` + `Dialogs/` for main shells, `Views/` + `Tabs/` + `Dialogs/` for settings) — never flat catch-all `Scenes/Sheets/` or `Components/` folders.
 - `Features/` — Composable domain modules (`<Feature>/{Models,Store,Services?,Views,Dialogs?}`), never generic `Components/` folders.
-- `Shared/` — Cross-scene/cross-feature product views (`Shared/Views/`, including pure-SwiftUI Phosphor vector `MobileIcon.swift`), `Runtime/` FFI bridges, `Appearance/`, `Models/`, and localization catalogs (`Shared/Localization/` `[planned]`).
+- `Shared/` — Cross-scene/cross-feature product views (`Shared/Views/`, including pure-SwiftUI Phosphor vector `MobileIcon.swift`), `Runtime/` FFI bridges, `Appearance/`, `Models/`, and localization (`Shared/Localization/{AppLocale,LocaleKeys}.swift` backed by 7-locale `*.lproj/{Localizable,InfoPlist}.strings` catalogs).
 - Never place `.gitkeep` files inside Xcode `PBXFileSystemSynchronizedRootGroup` folders.
 
 ### Workspace Crate Dependency DAG

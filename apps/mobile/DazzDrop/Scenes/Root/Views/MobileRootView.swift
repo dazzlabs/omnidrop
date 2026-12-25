@@ -39,6 +39,7 @@ private struct MobileRootContentView: View {
   @EnvironmentObject private var appState: AppState
   @ObservedObject var receiveController: ReceiveTransferController
   @ObservedObject var sendController: SendTransferController
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.colorScheme) private var systemColorScheme
   @StateObject private var tabBarVisibility = MobileTabBarVisibility()
   @State private var isKeyboardVisible = false
@@ -69,6 +70,7 @@ private struct MobileRootContentView: View {
     .tint(palette.accentText)
     .environment(\.mobilePalette, palette)
     .environment(\.mobileTabBarVisibility, tabBarVisibility)
+    .environment(\.locale, Locale(identifier: appLocale.languageCode))
     .mobilePreferredColorScheme(appState.themeMode.colorScheme)
     .task {
       await appState.bootstrap()
@@ -285,6 +287,6 @@ private struct MobileFloatingTabBar: View {
     .padding(.top, 6)
     .padding(.bottom, 6)
     .accessibilityElement(children: .contain)
-    .accessibilityLabel("主导航")
+    .accessibilityLabel(LocaleKeys.tab.mainNavigation.tr())
   }
 }

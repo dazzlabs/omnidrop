@@ -25,7 +25,7 @@ dazzdrop/
 │   ├── mobile/                          # iOS SwiftUI Xcode 16 project (+ CrossSwift Android/HarmonyOS)
 │   ├── relay/                           # [planned] Stateless zero-knowledge relay service
 │   └── web/                             # [planned] Clientless browser guest UI
-└── scripts/                             # codegen.py, format.py, check_architecture.py, generate_phosphor_icons.py, generate/runtime_bindings.py
+└── scripts/                             # codegen.py, format.py, check_architecture.py, check_i18n.py, generate_phosphor_icons.py, generate/{runtime_bindings,locale_keys}.py
 ```
 
 ## Specs & Architecture First
@@ -46,13 +46,14 @@ dazzdrop/
   - Expose Swift FFI boundaries strictly through `packages/runtime/rust`; never leak raw FFI types into `crates/`.
 - **Decoupled SwiftPM, Codegen & CrossSwift Portability**:
   - Never hardcode native binary paths in `packages/runtime/swift/dazzdrop_runtime/Package.swift`; each client links its active target binary (`libdazzdrop_desktop_runtime.dylib`, `libdazzdrop_runtime.a`, `libdazzdrop_runtime.so`, `dazzdrop_runtime.dll`).
-  - Never hand-edit generated files under `packages/runtime/swift/dazzdrop_runtime/Sources/`. After changing any `#[uniffi::export]` item, run `python3 scripts/codegen.py`.
+  - Never hand-edit generated files under `packages/runtime/swift/dazzdrop_runtime/Sources/` or generated `LocaleKeys.swift` files under `apps/{desktop,mobile}/DazzDrop/Shared/Localization/`. After changing any `#[uniffi::export]` item or `en.lproj/Localizable.strings`, run `python3 scripts/codegen.py`.
   - Keep `module.modulemap` stripped of Apple-only `use ...` lines (handled by `scripts/generate/runtime_bindings.py`).
   - Guard Apple-only Swift APIs (`AppKit`, `UIKit`, `Security`, `os`) with `#if os(...)` / `#if canImport(...)` (use `#if (os(macOS) || os(iOS)) && canImport(...)` when CrossSwift ships partial shims).
   - Be mindful of macOS App Sandbox entitlements (`apps/desktop/DazzDrop/{DebugProfile,Release}.entitlements`) when touching local IPC or App Group paths (`group.io.dazzlabs.dazzdrop`; see [`docs/architecture.md`](docs/architecture.md) §5).
 - **Native Client Layering**:
   - Organize `apps/desktop/DazzDrop/` and `apps/mobile/DazzDrop/` into `App/`, `Scenes/`, `Features/`, and `Shared/`. Do not create generic `Components/` directories anywhere in native clients — use SwiftUI-native `Views/` (plus `Dialogs/` for modal sheets/dialogs and `Tabs/` for settings tabs) inside `Scenes/*/` and `Features/*/`, and lift cross-scene/cross-feature views into `Shared/Views/`.
-  - Keep developer/simulation tools English-only behind 10 taps on Settings → About → Version rather than exposing mock controls in production surfaces.
+  - Keep developer/simulation tools English-only behind 10 taps on Settings → About → Version rather than exposing mock controls in production surfaces (never reference `LocaleKeys.` in `DeveloperToolsSheetView.swift`).
+  - Maintain native 7-locale `.lproj/{Localizable,InfoPlist}.strings` catalogs (`en`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es`, `fr`) directly under `apps/desktop/DazzDrop/Resources/` and `apps/mobile/DazzDrop/`; translate the product name as `全向投送` in `zh-Hans`/`zh-Hant` and `DazzDrop` in other locales, and validate parity with `python3 scripts/check_i18n.py`.
   - Never place `.gitkeep` files inside Xcode `PBXFileSystemSynchronizedRootGroup` folders.
 - **Security & Single-Instance Runtime Invariants**:
   - Never store raw private keys, session keys, or plaintext/hashed PINs in SQLite, config files, logs, events, or wire payloads; keep secrets strictly in the OS credential store (`io.dazzlabs.dazzdrop`) or volatile memory.
@@ -66,9 +67,10 @@ dazzdrop/
 cargo test --workspace
 cargo run -p dazzdrop-cli -- --help
 
-# Regenerate UniFFI bindings, check architecture invariants, and verify Rust + Swift formatting
+# Regenerate UniFFI bindings + LocaleKeys, check architecture/i18n invariants, and verify Rust + Swift formatting
 python3 scripts/codegen.py
 python3 scripts/check_architecture.py
+python3 scripts/check_i18n.py
 python3 scripts/format.py --check
 
 # Desktop (macOS) & Mobile (iOS Simulator) builds

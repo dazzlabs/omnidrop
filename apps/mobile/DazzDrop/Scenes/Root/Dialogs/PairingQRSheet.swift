@@ -13,8 +13,8 @@ public struct PairingQRSheet: View {
     var id: String { rawValue }
     var title: String {
       switch self {
-      case .myQR: "我的配对码"
-      case .join: "输入配对码"
+      case .myQR: LocaleKeys.pairing.tab.myQr.tr()
+      case .join: LocaleKeys.pairing.tab.join.tr()
       }
     }
   }
@@ -37,7 +37,7 @@ public struct PairingQRSheet: View {
           if let challenge = appState.activePairingChallenge {
             sasVerificationCard(challenge)
           } else {
-            Picker("配对方式", selection: $selectedTab) {
+            Picker(LocaleKeys.pairing.methodLabel.tr(), selection: $selectedTab) {
               ForEach(Tab.allCases) { tab in
                 Text(tab.title).tag(tab)
               }
@@ -54,7 +54,7 @@ public struct PairingQRSheet: View {
         .padding(16)
       }
       .background(palette.grouped.ignoresSafeArea())
-      .navigationTitle("DazzDrop 设备配对")
+      .navigationTitle(LocaleKeys.pairing.title.tr())
       .toolbarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -96,18 +96,18 @@ public struct PairingQRSheet: View {
             .tracking(2)
             .foregroundColor(palette.fg)
 
-          Text("\(appState.deviceDisplayName) · 有效期 5 分钟")
+          Text(LocaleKeys.pairing.valid5m.tr(appState.deviceDisplayName))
             .font(.caption)
             .foregroundColor(palette.fgMuted)
         }
 
         Button {
           PlatformClipboard.copy(mockInviteCode)
-          appState.showToast("已复制配对短码", icon: .copy)
+          appState.showToast(LocaleKeys.toast.pairingCodeCopied.tr(), icon: .copy)
         } label: {
           HStack(spacing: 6) {
             MobileIcon(.copy, size: 14)
-            Text("复制配对短码")
+            Text(LocaleKeys.pairing.copyCode.tr())
               .font(.footnote.weight(.semibold))
           }
           .frame(maxWidth: .infinity)
@@ -122,15 +122,15 @@ public struct PairingQRSheet: View {
     VStack(spacing: 14) {
       MobileConcentricCard {
         VStack(alignment: .leading, spacing: 12) {
-          Text("输入对方设备显示的 6 位配对短码或链接")
+          Text(LocaleKeys.pairing.join.prompt.tr())
             .font(.subheadline.weight(.semibold))
             .foregroundColor(palette.fg)
 
-          TextField("例如：DD-739-412", text: $pairingInput)
+          TextField(LocaleKeys.pairing.join.placeholder.tr(), text: $pairingInput)
             .textFieldStyle(.roundedBorder)
             .mobileNoAutocapitalization()
 
-          Text("配对完成后将在双方本机钉扎公钥，后续支持「仅信任设备自动接收」与端到端加密中继。")
+          Text(LocaleKeys.pairing.join.note.tr())
             .font(.caption)
             .foregroundColor(palette.fgMuted)
         }
@@ -141,7 +141,7 @@ public struct PairingQRSheet: View {
         appState.startMockPairing(
           codeOrPayload: pairingInput.isEmpty ? mockInviteCode : pairingInput)
       } label: {
-        Text("发起安全核验")
+        Text(LocaleKeys.pairing.join.start.tr())
           .font(.body.weight(.semibold))
           .foregroundColor(palette.onAccent)
           .frame(maxWidth: .infinity, minHeight: 48)
@@ -164,10 +164,10 @@ public struct PairingQRSheet: View {
             }
 
           VStack(spacing: 4) {
-            Text("核对安全验证码")
+            Text(LocaleKeys.pairing.sas.title.tr())
               .font(.headline.weight(.bold))
               .foregroundColor(palette.fg)
-            Text("请确认「\(challenge.peerName)」屏幕上也显示相同数字")
+            Text(LocaleKeys.pairing.sas.subtitle.tr(challenge.peerName))
               .font(.footnote)
               .foregroundColor(palette.fgMuted)
               .multilineTextAlignment(.center)
@@ -183,10 +183,10 @@ public struct PairingQRSheet: View {
               palette.accentSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
           VStack(alignment: .leading, spacing: 6) {
-            Text("对端指纹：\(challenge.peerFingerprint)")
+            Text(LocaleKeys.pairing.sas.peerFp.tr(challenge.peerFingerprint))
               .font(.caption2.monospaced())
               .foregroundColor(palette.fgMuted)
-            Text("本机指纹：\(challenge.localFingerprint)")
+            Text(LocaleKeys.pairing.sas.localFp.tr(challenge.localFingerprint))
               .font(.caption2.monospaced())
               .foregroundColor(palette.fgMuted)
           }
@@ -201,7 +201,7 @@ public struct PairingQRSheet: View {
         Button {
           appState.rejectPairing()
         } label: {
-          Text("不一致 / 取消")
+          Text(LocaleKeys.pairing.sas.mismatch.tr())
             .font(.body.weight(.semibold))
             .foregroundColor(palette.fg)
             .frame(maxWidth: .infinity, minHeight: 48)
@@ -213,7 +213,7 @@ public struct PairingQRSheet: View {
           appState.confirmPairing(challenge)
           dismiss()
         } label: {
-          Text("一致并信任")
+          Text(LocaleKeys.pairing.sas.confirm.tr())
             .font(.body.weight(.semibold))
             .foregroundColor(palette.onAccent)
             .frame(maxWidth: .infinity, minHeight: 48)

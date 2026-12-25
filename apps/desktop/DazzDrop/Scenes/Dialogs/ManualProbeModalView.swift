@@ -3,6 +3,7 @@ import SwiftUI
 /// DazzDrop-only manual host:port endpoint probe modal for restricted LAN networks.
 struct ManualProbeModalView: View {
   @ObservedObject var store: RuntimeStore
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.dismiss) private var dismiss
 
   @State private var hostInput: String = ""
@@ -14,10 +15,10 @@ struct ManualProbeModalView: View {
     VStack(alignment: .leading, spacing: 16) {
       HStack {
         VStack(alignment: .leading, spacing: 2) {
-          Text("手动连接设备")
+          Text(LocaleKeys.probe.title.tr())
             .font(.title3.weight(.semibold))
             .foregroundColor(DesignTokens.inkPrimary)
-          Text("仅适用于 DazzDrop 设备，适合局域网广播受限时直接探测")
+          Text(LocaleKeys.probe.subtitle.tr())
             .font(.caption)
             .foregroundColor(DesignTokens.inkMuted)
         }
@@ -26,18 +27,18 @@ struct ManualProbeModalView: View {
 
       VStack(alignment: .leading, spacing: 10) {
         VStack(alignment: .leading, spacing: 4) {
-          Text("主机地址或 IP")
+          Text(LocaleKeys.probe.hostLabel.tr())
             .font(.caption.weight(.medium))
             .foregroundColor(DesignTokens.inkMuted)
-          TextField("例如：192.168.1.24 或 host:port", text: $hostInput)
+          TextField(LocaleKeys.probe.hostPlaceholder.tr(), text: $hostInput)
             .textFieldStyle(.roundedBorder)
         }
 
         VStack(alignment: .leading, spacing: 4) {
-          Text("端口号")
+          Text(LocaleKeys.probe.portLabel.tr())
             .font(.caption.weight(.medium))
             .foregroundColor(DesignTokens.inkMuted)
-          TextField("例如：53317", text: $portInput)
+          TextField(LocaleKeys.probe.portPlaceholder.tr(), text: $portInput)
             .textFieldStyle(.roundedBorder)
         }
       }
@@ -50,11 +51,11 @@ struct ManualProbeModalView: View {
 
       HStack {
         Spacer()
-        Button("取消") {
+        Button(LocaleKeys.common.cancel.tr()) {
           store.showManualProbeModal = false
           dismiss()
         }
-        Button(isProbing ? "探测中..." : "连接探测") {
+        Button(isProbing ? LocaleKeys.probe.probing.tr() : LocaleKeys.probe.connect.tr()) {
           submitProbe()
         }
         .buttonStyle(.borderedProminent)
@@ -82,7 +83,7 @@ struct ManualProbeModalView: View {
     }
 
     guard !rawHost.isEmpty, let port = UInt16(rawPort), port > 0 else {
-      validationHint = "请输入有效的主机地址与 1–65535 范围内的端口号。"
+      validationHint = LocaleKeys.probe.invalidInput.tr()
       return
     }
 

@@ -4,6 +4,7 @@ import SwiftUI
 /// (reveal in Finder, copy text, user-clicked open link, retry outgoing, delete record).
 struct TransferDetailInspector: View {
   @ObservedObject var store: RuntimeStore
+  @ObservedObject private var appLocale = AppLocale.shared
   let transfer: Transfer
 
   @State private var missingFileMessage: String? = nil
@@ -38,20 +39,20 @@ struct TransferDetailInspector: View {
       missingFileMessage = nil
       Task { await store.loadTransferDetail(transferId: newId) }
     }
-    .alert("删除此条传输记录？", isPresented: $showDeleteConfirm) {
-      Button("取消", role: .cancel) {}
-      Button("删除记录", role: .destructive) {
+    .alert(LocaleKeys.transfers.deleteAlert.title.tr(), isPresented: $showDeleteConfirm) {
+      Button(LocaleKeys.common.cancel.tr(), role: .cancel) {}
+      Button(LocaleKeys.transfers.deleteAlert.confirm.tr(), role: .destructive) {
         Task { await store.deleteHistoryTransfer(transferId: transfer.transferId) }
       }
     } message: {
-      Text("仅清除本条历史记录，不会删除磁盘上已保存的文件。")
+      Text(LocaleKeys.transfers.deleteAlert.message.tr())
     }
   }
 
   private var headerSection: some View {
     HStack(alignment: .top) {
       VStack(alignment: .leading, spacing: 3) {
-        Text(transfer.peerDisplayName ?? "传输详情")
+        Text(transfer.peerDisplayName ?? LocaleKeys.transfers.inspector.title.tr())
           .font(.headline)
           .foregroundColor(DesignTokens.inkPrimary)
         Text("\(transfer.direction.displayName) · \(transfer.state.displayName)")
@@ -73,15 +74,20 @@ struct TransferDetailInspector: View {
   private var metadataSection: some View {
     VStack(alignment: .leading, spacing: 6) {
       if let proto = transfer.`protocol` ?? transfer.targetProtocol {
-        detailRow("协议", proto.displayName)
+        detailRow(LocaleKeys.transfers.inspector.protocol.tr(), proto.displayName)
       }
       if let channel = transfer.channel {
-        detailRow("通道", channel.displayName)
+        detailRow(LocaleKeys.transfers.inspector.channel.tr(), channel.displayName)
       }
-      detailRow("总大小", DazzDropFormatter.bytes(transfer.totalBytes))
-      detailRow("创建时间", DazzDropFormatter.timestamp(transfer.createdAt))
+      detailRow(
+        LocaleKeys.transfers.inspector.totalSize.tr(), DazzDropFormatter.bytes(transfer.totalBytes))
+      detailRow(
+        LocaleKeys.transfers.inspector.createdAt.tr(),
+        DazzDropFormatter.timestamp(transfer.createdAt))
       if let dir = transfer.receiveDirectoryApplied {
-        detailRow("保存目录", (dir as NSString).abbreviatingWithTildeInPath)
+        detailRow(
+          LocaleKeys.transfers.inspector.saveDir.tr(), (dir as NSString).abbreviatingWithTildeInPath
+        )
       }
       if let errorCode = transfer.errorCode {
         Text(RuntimeErrorMapper.mapCode(errorCode).message)
@@ -96,9 +102,11 @@ struct TransferDetailInspector: View {
 
   private var itemsSection: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("条目明细 (\(transfer.items?.count ?? Int(transfer.itemCount)))")
-        .font(.caption.weight(.semibold))
-        .foregroundColor(DesignTokens.inkMuted)
+      Text(
+        LocaleKeys.transfers.inspector.items.tr(transfer.items?.count ?? Int(transfer.itemCount))
+      )
+      .font(.caption.weight(.semibold))
+      .foregroundColor(DesignTokens.inkMuted)
 
       if let missingFileMessage {
         Text(missingFileMessage)
@@ -111,7 +119,7 @@ struct TransferDetailInspector: View {
           itemCard(item)
         }
       } else {
-        Text("正在加载条目信息...")
+        Text(LocaleKeys.transfers.inspector.loadingItems.tr())
           .font(.caption)
           .foregroundColor(DesignTokens.inkMuted)
       }
@@ -136,7 +144,7 @@ struct TransferDetailInspector: View {
           .font(.caption2.monospacedDigit())
           .foregroundColor(DesignTokens.inkMuted)
         if item.isClipboardSnapshot {
-          Text("剪贴板快照")
+          Text(LocaleKeys.transfers.inspector.clipboardSnapshot.tr())
             .font(.caption2)
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
@@ -163,9 +171,9 @@ struct TransferDetailInspector: View {
         if item.kind == .file || item.kind == .directory {
           let targetPath = transfer.direction == .incoming ? item.finalPath : item.sourcePath
           if let path = targetPath, !path.isEmpty, item.conflictResolution != .skipped {
-            Button("在访达中显示") {
+            Button(LocaleKeys.transfers.inspector.reveal.tr()) {
               let found = DesktopPlatformServices.revealInFileManager(path: path)
-              missingFileMessage = found ? nil : "文件已不在原位置。"
+              missingFileMessage = found ? nil : LocaleKeys.transfers.inspector.missingFile.tr()
             }
             .font(.caption2)
             .controlSize(.small)
@@ -173,7 +181,11 @@ struct TransferDetailInspector: View {
         }
 
         if let text = item.inlineText, !text.isEmpty {
-          Button(copiedItemId == item.itemId ? "已复制" : "复制内容") {
+          Button(
+            copiedItemId == item.itemId
+              ? LocaleKeys.common.copied.tr()
+              : LocaleKeys.transfers.inspector.copyContent.tr()
+          ) {
             DesktopPlatformServices.copyToClipboard(text)
             copiedItemId = item.itemId
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
@@ -184,7 +196,7 @@ struct TransferDetailInspector: View {
           .controlSize(.small)
 
           if item.kind == .link {
-            Button("在浏览器打开") {
+            Button(LocaleKeys.transfers.inspector.openBrowser.tr()) {
               DesktopPlatformServices.openURL(text)
             }
             .font(.caption2)
@@ -201,21 +213,21 @@ struct TransferDetailInspector: View {
   private var actionsSection: some View {
     VStack(alignment: .leading, spacing: 8) {
       if !transfer.state.isTerminal {
-        Button("取消本次传输", role: .destructive) {
+        Button(LocaleKeys.transfers.inspector.cancelTransfer.tr(), role: .destructive) {
           Task { await store.cancelTransfer(transferId: transfer.transferId) }
         }
         .frame(maxWidth: .infinity)
       }
 
       if canRetry {
-        Button("重新发送") {
+        Button(LocaleKeys.transfers.inspector.resend.tr()) {
           Task { await store.retryOutgoingTransfer(transfer) }
         }
         .buttonStyle(.borderedProminent)
         .tint(DesignTokens.brandPrimary)
         .frame(maxWidth: .infinity)
 
-        Menu("改用其他协议重发") {
+        Menu(LocaleKeys.transfers.inspector.resendOther.tr()) {
           ForEach(ProtocolKind.allCases) { proto in
             if store.adapterState(for: proto)?.canSendNow == true {
               Button(proto.displayName) {
@@ -230,7 +242,7 @@ struct TransferDetailInspector: View {
       }
 
       if transfer.state.isTerminal {
-        Button("删除历史记录", role: .destructive) {
+        Button(LocaleKeys.transfers.inspector.deleteHistory.tr(), role: .destructive) {
           showDeleteConfirm = true
         }
         .font(.caption)

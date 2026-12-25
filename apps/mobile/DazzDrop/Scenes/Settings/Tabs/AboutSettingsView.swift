@@ -3,6 +3,7 @@ import SwiftUI
 /// App information and privacy/security highlights, with hidden 10-tap Developer Tools entry.
 public struct AboutSettingsView: View {
   @EnvironmentObject private var appState: AppState
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.mobilePalette) private var palette
 
   @StateObject private var versionCopyFeedback = TransientFeedback<Bool>()
@@ -22,10 +23,10 @@ public struct AboutSettingsView: View {
             foreground: palette.onAccent,
             size: 54
           )
-          Text("DazzDrop")
+          Text(LocaleKeys.app.name.tr())
             .font(.title3.weight(.bold))
             .foregroundColor(palette.fg)
-          Text("本地优先、多协议跨设备安全互传")
+          Text(LocaleKeys.app.tagline.tr())
             .font(.caption)
             .foregroundColor(palette.fgMuted)
         }
@@ -38,12 +39,13 @@ public struct AboutSettingsView: View {
         Button(action: handleVersionTap) {
           HStack(spacing: 12) {
             MobileSettingsIconBadge(icon: .infoFilled, background: palette.fgTertiary)
-            Text("版本")
+            Text(LocaleKeys.about.version.tr())
               .foregroundColor(palette.fg)
             Spacer()
             Text(
               versionCopyFeedback.active == true
-                ? "已复制" : "\(SampleData.appVersion) (\(SampleData.buildNumber))"
+                ? LocaleKeys.common.copied.tr()
+                : "\(SampleData.appVersion) (\(SampleData.buildNumber))"
             )
             .foregroundColor(palette.fgMuted)
           }
@@ -51,16 +53,25 @@ public struct AboutSettingsView: View {
         .listRowBackground(palette.cell)
       }
 
-      Section("隐私与安全基线") {
-        infoRow(title: "免账号与本地主权", detail: "身份密钥与信任表仅保存在本机系统钥匙串与私有存储。")
-        infoRow(title: "直连优先 · 零知识中继", detail: "局域网与近场直连优先，跨网中继仅转发端到端密文，不落盘、不留存。")
-        infoRow(title: "第三方互通安全边界", detail: "所有第三方互通协议强制人工确认，绝不自动接收或静默降级。")
+      Section(LocaleKeys.about.section.privacy.tr()) {
+        infoRow(
+          title: LocaleKeys.about.privacy.localTitle.tr(),
+          detail: LocaleKeys.about.privacy.localDetail.tr()
+        )
+        infoRow(
+          title: LocaleKeys.about.privacy.relayTitle.tr(),
+          detail: LocaleKeys.about.privacy.relayDetail.tr()
+        )
+        infoRow(
+          title: LocaleKeys.about.privacy.interopTitle.tr(),
+          detail: LocaleKeys.about.privacy.interopDetail.tr()
+        )
       }
 
       Section {
         EmptyView()
       } footer: {
-        Text("DazzDrop \(SampleData.appVersion) (\(SampleData.buildNumber))")
+        Text("\(LocaleKeys.app.name.tr()) \(SampleData.appVersion) (\(SampleData.buildNumber))")
           .font(.caption)
           .foregroundColor(palette.fgMuted)
           .frame(maxWidth: .infinity, alignment: .center)
@@ -69,7 +80,7 @@ public struct AboutSettingsView: View {
     .listStyle(.insetGrouped)
     .mobileGroupedListCanvas(palette.grouped)
     .mobileScrollEdgeSoft()
-    .navigationTitle("关于")
+    .navigationTitle(LocaleKeys.about.title.tr())
     .toolbarTitleDisplayMode(.inline)
     .sheet(isPresented: $showingDevTools) {
       DeveloperToolsSheetView()

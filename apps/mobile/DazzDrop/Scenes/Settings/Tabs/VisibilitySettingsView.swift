@@ -3,6 +3,7 @@ import SwiftUI
 /// Visibility scope and canonical `AutoAcceptPolicy` settings screen.
 public struct VisibilitySettingsView: View {
   @EnvironmentObject private var appState: AppState
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.mobilePalette) private var palette
 
   public init() {}
@@ -15,7 +16,7 @@ public struct VisibilitySettingsView: View {
           backgroundColor: appState.discoverable ? palette.accentSurface : palette.fill
         ) {
           Toggle(isOn: $appState.discoverable) {
-            Text("对附近的设备可见")
+            Text(LocaleKeys.visibilitySettings.toggle.tr())
               .font(.body.weight(.semibold))
               .foregroundColor(palette.fg)
           }
@@ -24,7 +25,7 @@ public struct VisibilitySettingsView: View {
           .padding(.vertical, 16)
         }
 
-        Text("您需要将设备设为可见，其他人才能在后台发现并与您共享内容；停留在「接收」页面时也会自动暂时对附近可见。")
+        Text(LocaleKeys.visibilitySettings.toggleFooter.tr())
           .font(.footnote)
           .foregroundColor(palette.fgMuted)
           .padding(.horizontal, 6)
@@ -45,7 +46,7 @@ public struct VisibilitySettingsView: View {
 
         // Receive Confirmation Policy (`AutoAcceptPolicy`)
         VStack(alignment: .leading, spacing: 8) {
-          MobileSectionHeader("入站接收策略")
+          MobileSectionHeader(LocaleKeys.visibilitySettings.policyHeader.tr())
 
           MobileConcentricCard {
             VStack(spacing: 0) {
@@ -70,7 +71,7 @@ public struct VisibilitySettingsView: View {
     }
     .background(palette.grouped.ignoresSafeArea())
     .mobileScrollEdgeSoft()
-    .navigationTitle("谁能与您分享内容")
+    .navigationTitle(LocaleKeys.visibilitySettings.title.tr())
     .toolbarTitleDisplayMode(.inline)
   }
 

@@ -3,6 +3,7 @@ import SwiftUI
 /// Searchable, day-grouped recent transfers and downloaded files list.
 public struct RecentFilesView: View {
   @EnvironmentObject private var appState: AppState
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.mobilePalette) private var palette
 
   @State private var filter: HistoryDirectionFilter = .all
@@ -20,10 +21,10 @@ public struct RecentFilesView: View {
   public var body: some View {
     List {
       Section {
-        Picker("方向筛选", selection: $filter) {
-          Text("全部").tag(HistoryDirectionFilter.all)
-          Text("已接收").tag(HistoryDirectionFilter.incoming)
-          Text("已发送").tag(HistoryDirectionFilter.outgoing)
+        Picker(LocaleKeys.history.filter.label.tr(), selection: $filter) {
+          Text(LocaleKeys.history.filter.all.tr()).tag(HistoryDirectionFilter.all)
+          Text(LocaleKeys.history.filter.incoming.tr()).tag(HistoryDirectionFilter.incoming)
+          Text(LocaleKeys.history.filter.outgoing.tr()).tag(HistoryDirectionFilter.outgoing)
         }
         .pickerStyle(.segmented)
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 2, trailing: 0))
@@ -35,13 +36,17 @@ public struct RecentFilesView: View {
           VStack(spacing: 10) {
             MobileIcon(.folder, size: 30)
               .foregroundColor(palette.fgFaint)
-            Text(appState.transferHistory.isEmpty ? "还没有传输记录" : "没有符合条件的记录")
-              .font(.headline)
-              .foregroundColor(palette.fg)
             Text(
               appState.transferHistory.isEmpty
-                ? "接收或发送文件后，记录会按日期显示在这里。"
-                : "尝试调整筛选条件或换个搜索关键词。"
+                ? LocaleKeys.history.empty.title.tr()
+                : LocaleKeys.history.empty.filteredTitle.tr()
+            )
+            .font(.headline)
+            .foregroundColor(palette.fg)
+            Text(
+              appState.transferHistory.isEmpty
+                ? LocaleKeys.history.empty.subtitle.tr()
+                : LocaleKeys.history.empty.filteredSubtitle.tr()
             )
             .font(.footnote)
             .foregroundColor(palette.fgMuted)
@@ -60,7 +65,7 @@ public struct RecentFilesView: View {
               .listRowBackground(palette.cell)
           }
         } header: {
-          Text(group.day)
+          Text(HistoryGrouping.localizedDayTitle(group.day))
             .font(.subheadline.weight(.semibold))
             .foregroundColor(palette.fgSecondary)
             .textCase(nil)
@@ -74,28 +79,28 @@ public struct RecentFilesView: View {
       .searchable(
         text: $query,
         placement: .navigationBarDrawer(displayMode: .always),
-        prompt: "搜索文件名、设备或协议"
+        prompt: LocaleKeys.history.searchPrompt.tr()
       )
     #else
-      .searchable(text: $query, prompt: "搜索文件名、设备或协议")
+      .searchable(text: $query, prompt: LocaleKeys.history.searchPrompt.tr())
     #endif
-    .navigationTitle("近期的文件")
+    .navigationTitle(LocaleKeys.history.title.tr())
     .toolbarTitleDisplayMode(.inline)
     .toolbar {
       if !appState.transferHistory.isEmpty {
         ToolbarItem(placement: .primaryAction) {
-          Button("清空") {
+          Button(LocaleKeys.common.clear.tr()) {
             confirmClear = true
           }
           .foregroundColor(palette.dangerFg)
         }
       }
     }
-    .confirmationDialog("将清空传输记录列表（不会删除已保存的文件）。", isPresented: $confirmClear) {
-      Button("清空记录", role: .destructive) {
+    .confirmationDialog(LocaleKeys.history.clearDialog.message.tr(), isPresented: $confirmClear) {
+      Button(LocaleKeys.history.clearDialog.confirm.tr(), role: .destructive) {
         appState.clearHistory()
       }
-      Button("取消", role: .cancel) {}
+      Button(LocaleKeys.common.cancel.tr(), role: .cancel) {}
     }
     .sheet(item: $selectedRecord) { record in
       detailSheet(record)
@@ -185,7 +190,7 @@ public struct RecentFilesView: View {
         appState.resendHistoryRecord(record)
       } label: {
         Label {
-          Text("重发")
+          Text(LocaleKeys.common.resend.tr())
         } icon: {
           MobileSymbol.arrowUpCircle.image
         }
@@ -197,7 +202,7 @@ public struct RecentFilesView: View {
         appState.removeHistoryRecord(id: record.id)
       } label: {
         Label {
-          Text("删除")
+          Text(LocaleKeys.common.delete.tr())
         } icon: {
           MobileSymbol.delete.image
         }
@@ -225,7 +230,7 @@ public struct RecentFilesView: View {
                     .font(.body.weight(.semibold))
                     .foregroundColor(palette.fg)
                   Text(
-                    "\(record.direction.displayName) · \(record.channel.displayName) · \(record.dayGroup) \(record.timeLabel)"
+                    "\(record.direction.displayName) · \(record.channel.displayName) · \(HistoryGrouping.localizedDayTitle(record.dayGroup)) \(record.timeLabel)"
                   )
                   .font(.caption)
                   .foregroundColor(palette.fgMuted)
@@ -282,12 +287,16 @@ public struct RecentFilesView: View {
             {
               Button {
                 PlatformClipboard.copy(text)
-                sheetFeedback.trigger("已复制")
+                sheetFeedback.trigger("copied")
               } label: {
                 HStack(spacing: 6) {
                   MobileIcon(.copy, size: 15)
-                  Text(sheetFeedback.active == "已复制" ? "已复制" : "复制内容")
-                    .font(.subheadline.weight(.semibold))
+                  Text(
+                    sheetFeedback.active == "copied"
+                      ? LocaleKeys.common.copied.tr()
+                      : LocaleKeys.history.detail.copyContent.tr()
+                  )
+                  .font(.subheadline.weight(.semibold))
                 }
                 .frame(maxWidth: .infinity)
               }
@@ -299,7 +308,7 @@ public struct RecentFilesView: View {
                 } label: {
                   HStack(spacing: 6) {
                     MobileIcon(.externalLink, size: 15)
-                    Text("浏览器打开")
+                    Text(LocaleKeys.history.detail.openBrowser.tr())
                       .font(.subheadline.weight(.semibold))
                   }
                   .frame(maxWidth: .infinity)
@@ -308,11 +317,12 @@ public struct RecentFilesView: View {
               }
             } else {
               Button {
-                appState.showToast("已在「文件」应用中定位 \(record.primaryTitle)", icon: .folder)
+                appState.showToast(
+                  LocaleKeys.history.detail.revealToast.tr(record.primaryTitle), icon: .folder)
               } label: {
                 HStack(spacing: 6) {
                   MobileIcon(.folder, size: 15)
-                  Text("在文件中查看")
+                  Text(LocaleKeys.history.detail.revealFiles.tr())
                     .font(.subheadline.weight(.semibold))
                 }
                 .frame(maxWidth: .infinity)
@@ -321,11 +331,11 @@ public struct RecentFilesView: View {
 
               Button {
                 PlatformSystemActions.shareText(record.primaryTitle)
-                sheetFeedback.trigger("已调起分享")
+                sheetFeedback.trigger("shared")
               } label: {
                 HStack(spacing: 6) {
                   MobileIcon(.share, size: 15)
-                  Text("系统分享")
+                  Text(LocaleKeys.history.detail.systemShare.tr())
                     .font(.subheadline.weight(.semibold))
                 }
                 .frame(maxWidth: .infinity)
@@ -338,7 +348,7 @@ public struct RecentFilesView: View {
             selectedRecord = nil
             appState.resendHistoryRecord(record)
           } label: {
-            Text("重新发送这批内容")
+            Text(LocaleKeys.history.detail.resendBatch.tr())
               .font(.body.weight(.semibold))
               .foregroundColor(palette.onAccent)
               .frame(maxWidth: .infinity, minHeight: 46)
@@ -349,7 +359,7 @@ public struct RecentFilesView: View {
         .padding(16)
       }
       .background(palette.grouped.ignoresSafeArea())
-      .navigationTitle("传输详情")
+      .navigationTitle(LocaleKeys.history.detail.title.tr())
       .toolbarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {

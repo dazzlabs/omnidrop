@@ -4,6 +4,7 @@ import SwiftUI
 /// protocol summary, quick actions, active transfers with cancel, and open/quit actions.
 struct TrayPopoverView: View {
   @ObservedObject var store: RuntimeStore
+  @ObservedObject private var appLocale = AppLocale.shared
   let onOpenMainWindow: () -> Void
   let onOpenDropShelf: () -> Void
   let onRequestQuit: () -> Void
@@ -37,7 +38,7 @@ struct TrayPopoverView: View {
           .foregroundColor(DesignTokens.brandPrimary)
       }
       VStack(alignment: .leading, spacing: 2) {
-        Text(store.identity?.displayName ?? "DazzDrop")
+        Text(store.identity?.displayName ?? LocaleKeys.app.name.tr())
           .font(.subheadline.weight(.semibold))
           .foregroundColor(DesignTokens.inkPrimary)
           .lineLimit(1)
@@ -45,9 +46,11 @@ struct TrayPopoverView: View {
           Circle()
             .fill(statusDotColor)
             .frame(width: 6, height: 6)
-          Text("\(store.runtimeModeSummary) · \(store.onlineDevices.count) 台附近在线")
-            .font(.caption2)
-            .foregroundColor(DesignTokens.inkMuted)
+          Text(
+            LocaleKeys.tray.onlineSummary.tr(store.runtimeModeSummary, store.onlineDevices.count)
+          )
+          .font(.caption2)
+          .foregroundColor(DesignTokens.inkMuted)
         }
       }
       Spacer()
@@ -63,7 +66,7 @@ struct TrayPopoverView: View {
 
   private var discoverableRow: some View {
     HStack {
-      Text("允许附近设备发现")
+      Text(LocaleKeys.tray.allowDiscovery.tr())
         .font(.subheadline)
         .foregroundColor(DesignTokens.inkPrimary)
       Spacer()
@@ -96,11 +99,11 @@ struct TrayPopoverView: View {
         .foregroundColor(
           store.hasDegradedEnabledAdapter ? DesignTokens.statusWarning : DesignTokens.brandPrimary
         )
-        Text("已启用 \(store.enabledAdaptersCount) 种协议")
+        Text(LocaleKeys.status.protocolsEnabled.tr(store.enabledAdaptersCount))
           .font(.caption.weight(.medium))
           .foregroundColor(DesignTokens.inkPrimary)
         if store.hasDegradedEnabledAdapter {
-          Text("部分受限")
+          Text(LocaleKeys.adapter.status.degraded.tr())
             .font(.caption2)
             .foregroundColor(DesignTokens.statusWarning)
         }
@@ -120,13 +123,14 @@ struct TrayPopoverView: View {
     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
       trayActionButton(
         title: store.activeDraft != nil
-          ? "投放架 (\(store.activeDraft?.itemCount ?? 0))" : "打开投放架",
+          ? LocaleKeys.app.dropShelfCount.tr(store.activeDraft?.itemCount ?? 0)
+          : LocaleKeys.tray.openShelf.tr(),
         symbol: "tray.full"
       ) {
         onOpenDropShelf()
       }
 
-      trayActionButton(title: "发送剪贴板", symbol: "doc.on.clipboard") {
+      trayActionButton(title: LocaleKeys.tray.sendClipboard.tr(), symbol: "doc.on.clipboard") {
         Task {
           await store.triggerClipboardSnapshotSend()
           if store.activeDraft != nil {
@@ -135,13 +139,13 @@ struct TrayPopoverView: View {
         }
       }
 
-      trayActionButton(title: "新建网页会话", symbol: "globe") {
+      trayActionButton(title: LocaleKeys.tray.newWebSession.tr(), symbol: "globe") {
         store.focusedWebSessionId = nil
         store.showWebSessionModal = true
         onOpenMainWindow()
       }
 
-      trayActionButton(title: "配对新设备", symbol: "qrcode") {
+      trayActionButton(title: LocaleKeys.tray.pairDevice.tr(), symbol: "qrcode") {
         store.showPairingModal = true
         onOpenMainWindow()
       }
@@ -177,7 +181,7 @@ struct TrayPopoverView: View {
 
   private var activeTransfersSection: some View {
     VStack(alignment: .leading, spacing: 6) {
-      Text("进行中的传输 (\(store.inFlightTransfers.count))")
+      Text(LocaleKeys.tray.activeTransfers.tr(store.inFlightTransfers.count))
         .font(.caption.weight(.semibold))
         .foregroundColor(DesignTokens.inkMuted)
 
@@ -185,7 +189,7 @@ struct TrayPopoverView: View {
         let prog = store.transferProgress[transfer.transferId]
         VStack(alignment: .leading, spacing: 4) {
           HStack(spacing: 6) {
-            Text(transfer.peerDisplayName ?? "附近设备")
+            Text(transfer.peerDisplayName ?? LocaleKeys.common.nearbyDevice.tr())
               .font(.caption.weight(.medium))
               .foregroundColor(DesignTokens.inkPrimary)
               .lineLimit(1)
@@ -193,7 +197,7 @@ struct TrayPopoverView: View {
               ProtocolBadgeView(proto: proto, highlighted: proto.isNative)
             }
             Spacer()
-            Button("取消") {
+            Button(LocaleKeys.common.cancel.tr()) {
               Task { await store.cancelTransfer(transferId: transfer.transferId) }
             }
             .font(.caption2)
@@ -225,14 +229,14 @@ struct TrayPopoverView: View {
 
   private var footerRow: some View {
     HStack {
-      Button("打开主窗口") {
+      Button(LocaleKeys.tray.openMain.tr()) {
         onOpenMainWindow()
       }
       .buttonStyle(.borderedProminent)
       .tint(DesignTokens.brandPrimary)
       .controlSize(.small)
 
-      Button("设置") {
+      Button(LocaleKeys.nav.tab.settings.tr()) {
         store.selectedTab = .settings
         onOpenMainWindow()
       }
@@ -240,7 +244,7 @@ struct TrayPopoverView: View {
 
       Spacer()
 
-      Button("退出") {
+      Button(LocaleKeys.tray.quit.tr()) {
         onRequestQuit()
       }
       .controlSize(.small)

@@ -20,6 +20,8 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSHasLocalizedDisplayName</key>
+	<true/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSBonjourServices</key>
@@ -27,9 +29,9 @@
 		<string>_dazzdrop._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>DazzDrop 需要使用相机扫描二维码，用于设备配对和连接免安装网页会话。</string>
+	<string>DazzDrop uses the camera to scan QR codes for device pairing and browser guest sessions.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>DazzDrop 需要访问本地网络，用于在局域网内发现附近设备并进行点对点加密传输。</string>
+	<string>DazzDrop uses the local network to discover nearby devices and transfer files directly over LAN.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchScreen</key>

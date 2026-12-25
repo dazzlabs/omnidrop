@@ -30,9 +30,12 @@ public struct FileSelectionCard: View {
             }
 
           VStack(alignment: .leading, spacing: 3) {
-            Text(sendController.stagedItems.isEmpty ? "选择要分享的文件" : "已准备好分享内容")
-              .font(.body.weight(.semibold))
-              .foregroundColor(palette.fg)
+            Text(
+              sendController.stagedItems.isEmpty
+                ? LocaleKeys.send.files.titleEmpty.tr() : LocaleKeys.send.files.titleReady.tr()
+            )
+            .font(.body.weight(.semibold))
+            .foregroundColor(palette.fg)
 
             Text(sendController.stagedSummaryText)
               .font(.footnote)
@@ -60,7 +63,7 @@ public struct FileSelectionCard: View {
                 appState.clearStagedItems()
               }
             } label: {
-              Text("清空")
+              Text(LocaleKeys.common.clear.tr())
                 .font(.footnote.weight(.medium))
                 .foregroundColor(palette.fgMuted)
                 .padding(.horizontal, 14)
@@ -75,7 +78,7 @@ public struct FileSelectionCard: View {
             } label: {
               HStack(spacing: 5) {
                 MobileIcon(.clipboard, size: 13)
-                Text("剪贴板快照")
+                Text(LocaleKeys.send.files.clipboardSnapshot.tr())
                   .font(.footnote.weight(.medium))
               }
               .foregroundColor(palette.fgSecondary)
@@ -89,12 +92,15 @@ public struct FileSelectionCard: View {
           Spacer()
 
           Button(action: onSelectFiles) {
-            Text(sendController.stagedItems.isEmpty ? "选择" : "更改")
-              .font(.subheadline.weight(.semibold))
-              .foregroundColor(palette.onAccent)
-              .padding(.horizontal, 24)
-              .padding(.vertical, 10)
-              .background(palette.accent, in: Capsule())
+            Text(
+              sendController.stagedItems.isEmpty
+                ? LocaleKeys.common.select.tr() : LocaleKeys.common.change.tr()
+            )
+            .font(.subheadline.weight(.semibold))
+            .foregroundColor(palette.onAccent)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 10)
+            .background(palette.accent, in: Capsule())
           }
           .buttonStyle(.plain)
           .accessibilityIdentifier("mobile.send.pickContentButton")
@@ -126,7 +132,7 @@ public struct FileSelectionCard: View {
           .background(palette.fillStrong, in: Circle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("移除 \(item.name)")
+      .accessibilityLabel(LocaleKeys.send.files.removeItemA11y.tr(item.name))
     }
     .padding(.leading, 10)
     .padding(.trailing, 6)

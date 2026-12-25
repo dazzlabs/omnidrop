@@ -15,13 +15,13 @@ public struct MobileSettingsGearButton: View {
         MobileIcon(.settings, size: 19)
           .foregroundColor(palette.fg)
       }
-      .accessibilityLabel("设置")
+      .accessibilityLabel(LocaleKeys.settings.title.tr())
     } else {
       NavigationLink(value: MobileSettingsRoute.root) {
         MobileIcon(.settings, size: 19)
           .foregroundColor(palette.fg)
       }
-      .accessibilityLabel("设置")
+      .accessibilityLabel(LocaleKeys.settings.title.tr())
     }
   }
 }

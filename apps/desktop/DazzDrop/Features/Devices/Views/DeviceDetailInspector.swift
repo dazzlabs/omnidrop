@@ -4,6 +4,7 @@ import SwiftUI
 /// quick send actions, and strict `dazzdrop`-only trust/pairing management.
 struct DeviceDetailInspector: View {
   @ObservedObject var store: RuntimeStore
+  @ObservedObject private var appLocale = AppLocale.shared
   let device: Device
 
   @State private var chosenProtocol: ProtocolKind = .dazzdrop
@@ -40,13 +41,13 @@ struct DeviceDetailInspector: View {
     .onChange(of: device.deviceId) { _ in
       chosenProtocol = device.preferredProtocol
     }
-    .alert("屏蔽此设备？", isPresented: $showBlockConfirm) {
-      Button("取消", role: .cancel) {}
-      Button("屏蔽设备", role: .destructive) {
+    .alert(LocaleKeys.device.block.title.tr(), isPresented: $showBlockConfirm) {
+      Button(LocaleKeys.common.cancel.tr(), role: .cancel) {}
+      Button(LocaleKeys.device.block.confirm.tr(), role: .destructive) {
         Task { await store.setTrustLevel(device: device, level: .blocked) }
       }
     } message: {
-      Text("屏蔽后将立即中止与该设备的进行中传输，并静默拦截后续连接请求。")
+      Text(LocaleKeys.device.block.message.tr())
     }
   }
 
@@ -78,7 +79,7 @@ struct DeviceDetailInspector: View {
 
       HStack(spacing: 6) {
         StatusPillView(
-          text: device.isOnline ? "在线" : "离线",
+          text: device.isOnline ? LocaleKeys.common.online.tr() : LocaleKeys.common.offline.tr(),
           color: device.isOnline ? DesignTokens.statusSuccess : DesignTokens.inkMuted
         )
         if device.supportsDazzDrop {
@@ -95,15 +96,19 @@ struct DeviceDetailInspector: View {
 
   private var protocolsSection: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("支持的协议与通道")
+      Text(LocaleKeys.device.inspector.protocols.tr())
         .font(.caption.weight(.semibold))
         .foregroundColor(DesignTokens.inkMuted)
 
       if sendableProtocols.count > 1 && device.isOnline {
-        Picker("发送协议", selection: $chosenProtocol) {
+        Picker(LocaleKeys.device.inspector.sendProtocol.tr(), selection: $chosenProtocol) {
           ForEach(sendableProtocols, id: \.self) { proto in
-            Text(proto.displayName + (proto == device.preferredProtocol ? "（推荐）" : ""))
-              .tag(proto)
+            Text(
+              proto.displayName
+                + (proto == device.preferredProtocol
+                  ? LocaleKeys.common.recommendedSuffix.tr() : "")
+            )
+            .tag(proto)
           }
         }
         .font(.caption)
@@ -134,7 +139,7 @@ struct DeviceDetailInspector: View {
       itemKinds: [.text], proto: chosenProtocol, device: device)
 
     return VStack(alignment: .leading, spacing: 8) {
-      Text("向此设备发送（\(chosenProtocol.displayName)）")
+      Text(LocaleKeys.device.inspector.sendVia.tr(chosenProtocol.displayName))
         .font(.caption.weight(.semibold))
         .foregroundColor(DesignTokens.inkMuted)
 
@@ -144,7 +149,7 @@ struct DeviceDetailInspector: View {
           Task { _ = await store.sendItems(items, toDevice: device, proto: chosenProtocol) }
         }
       } label: {
-        Label("发送文件...", systemImage: "doc.fill")
+        Label(LocaleKeys.device.inspector.sendFiles.tr(), systemImage: "doc.fill")
           .frame(maxWidth: .infinity, alignment: .leading)
       }
       .buttonStyle(.borderedProminent)
@@ -156,7 +161,7 @@ struct DeviceDetailInspector: View {
           Task { _ = await store.sendItems(items, toDevice: device, proto: chosenProtocol) }
         }
       } label: {
-        Label("发送文件夹...", systemImage: "folder.fill")
+        Label(LocaleKeys.device.inspector.sendFolders.tr(), systemImage: "folder.fill")
           .frame(maxWidth: .infinity, alignment: .leading)
       }
       .disabled(!dirCheck.isAllowed)
@@ -164,18 +169,20 @@ struct DeviceDetailInspector: View {
       Button {
         Task { await store.triggerClipboardSnapshotSend(targetDevice: device) }
       } label: {
-        Label("发送剪贴板快照", systemImage: "doc.on.clipboard")
+        Label(LocaleKeys.device.inspector.sendClipboard.tr(), systemImage: "doc.on.clipboard")
           .frame(maxWidth: .infinity, alignment: .leading)
       }
 
       if !dirCheck.isAllowed || !textCheck.isAllowed {
         Text(
           [
-            dirCheck.isAllowed ? nil : "\(chosenProtocol.displayName) 不支持发送文件夹",
-            textCheck.isAllowed ? nil : "\(chosenProtocol.displayName) 不支持发送纯文本",
+            dirCheck.isAllowed
+              ? nil : LocaleKeys.device.inspector.noFolders.tr(chosenProtocol.displayName),
+            textCheck.isAllowed
+              ? nil : LocaleKeys.device.inspector.noText.tr(chosenProtocol.displayName),
           ]
           .compactMap { $0 }
-          .joined(separator: "；")
+          .joined(separator: " · ")
         )
         .font(.caption2)
         .foregroundColor(DesignTokens.statusWarning)
@@ -188,10 +195,10 @@ struct DeviceDetailInspector: View {
     if device.isPureThirdParty || device.deviceKind == .webGuest {
       // Pure third-party devices and ephemeral web guests never expose pairing/trust controls.
       VStack(alignment: .leading, spacing: 6) {
-        Text("安全与信任")
+        Text(LocaleKeys.device.inspector.securityTitle.tr())
           .font(.caption.weight(.semibold))
           .foregroundColor(DesignTokens.inkMuted)
-        Text("该设备仅通过第三方协议发现，每次接收均需手动确认，不支持长期信任配对。")
+        Text(LocaleKeys.device.inspector.thirdPartyNote.tr())
           .font(.caption)
           .foregroundColor(DesignTokens.inkMuted)
           .padding(10)
@@ -200,13 +207,13 @@ struct DeviceDetailInspector: View {
       }
     } else {
       VStack(alignment: .leading, spacing: 8) {
-        Text("DazzDrop 身份与信任")
+        Text(LocaleKeys.device.inspector.dazzdropTrust.tr())
           .font(.caption.weight(.semibold))
           .foregroundColor(DesignTokens.inkMuted)
 
         if let fp = trustRecord?.keyFingerprint ?? device.keyFingerprint, !fp.isEmpty {
           VStack(alignment: .leading, spacing: 2) {
-            Text("身份指纹")
+            Text(LocaleKeys.settings.identity.fingerprint.tr())
               .font(.caption2)
               .foregroundColor(DesignTokens.inkMuted)
             Text(fp)
@@ -220,7 +227,7 @@ struct DeviceDetailInspector: View {
         }
 
         if device.trustLevel == .untrusted && device.isOnline {
-          Button("配对信任") {
+          Button(LocaleKeys.device.inspector.pairTrust.tr()) {
             Task { await store.joinPairing(peerDevice: device) }
           }
           .buttonStyle(.borderedProminent)
@@ -229,26 +236,26 @@ struct DeviceDetailInspector: View {
         }
 
         if device.trustLevel == .trusted {
-          Button("取消信任") {
+          Button(LocaleKeys.device.inspector.untrust.tr()) {
             Task { await store.setTrustLevel(device: device, level: .untrusted) }
           }
           .frame(maxWidth: .infinity)
         }
 
         if device.trustLevel == .blocked {
-          Button("解除屏蔽") {
+          Button(LocaleKeys.device.inspector.unblock.tr()) {
             Task { await store.setTrustLevel(device: device, level: .untrusted) }
           }
           .frame(maxWidth: .infinity)
         } else {
-          Button("屏蔽此设备", role: .destructive) {
+          Button(LocaleKeys.device.inspector.block.tr(), role: .destructive) {
             showBlockConfirm = true
           }
           .frame(maxWidth: .infinity)
         }
 
         if trustRecord != nil {
-          Button("移除信任记录", role: .destructive) {
+          Button(LocaleKeys.device.inspector.removeTrust.tr(), role: .destructive) {
             Task { await store.removeTrust(deviceId: device.deviceId) }
           }
           .font(.caption)

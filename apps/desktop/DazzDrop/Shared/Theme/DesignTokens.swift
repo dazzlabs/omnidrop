@@ -181,26 +181,26 @@ enum DazzDropFormatter {
   }
 
   static func speed(_ bytesPerSecond: UInt64) -> String {
-    guard bytesPerSecond > 0 else { return "计算中..." }
+    guard bytesPerSecond > 0 else { return LocaleKeys.common.calculating.tr() }
     return "\(bytes(bytesPerSecond))/s"
   }
 
   static func countdown(until timestampMs: UInt64, now: Date = Date()) -> String {
     let nowMs = UInt64(max(0, now.timeIntervalSince1970 * 1000))
-    guard timestampMs > nowMs else { return "已到期" }
+    guard timestampMs > nowMs else { return LocaleKeys.common.expired.tr() }
     let remainingSec = Int((timestampMs - nowMs) / 1000)
     if remainingSec >= 60 {
       let mins = remainingSec / 60
       let secs = remainingSec % 60
-      return String(format: "%d分%02d秒", mins, secs)
+      return LocaleKeys.common.minutesSeconds.tr(mins, String(format: "%02d", secs))
     }
-    return "\(remainingSec)秒"
+    return LocaleKeys.common.seconds.tr(remainingSec)
   }
 
   static func timestamp(_ timestampMs: UInt64) -> String {
     let date = Date(timeIntervalSince1970: TimeInterval(timestampMs) / 1000.0)
     let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "zh_CN")
+    formatter.locale = Locale(identifier: AppLocale.shared.languageCode)
     if Calendar.current.isDateInToday(date) {
       formatter.dateFormat = "HH:mm"
     } else {
@@ -243,7 +243,7 @@ struct QRCodeImageView: View {
       Image(systemName: "qrcode")
         .font(.system(size: 48))
         .foregroundColor(DesignTokens.brandPrimary)
-      Text("二维码已就绪")
+      Text(LocaleKeys.common.qrReady.tr())
         .font(.caption)
         .foregroundColor(DesignTokens.inkMuted)
     }

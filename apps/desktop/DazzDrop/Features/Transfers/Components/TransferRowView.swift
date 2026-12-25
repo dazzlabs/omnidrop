@@ -39,10 +39,15 @@ struct TransferRowView: View {
 
         VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 6) {
-            Text(transfer.peerDisplayName ?? (transfer.state == .draft ? "投放架草稿" : "附近设备"))
-              .font(.subheadline.weight(.semibold))
-              .foregroundColor(DesignTokens.inkPrimary)
-              .lineLimit(1)
+            Text(
+              transfer.peerDisplayName
+                ?? (transfer.state == .draft
+                  ? LocaleKeys.common.draftShelf.tr()
+                  : LocaleKeys.common.nearbyDevice.tr())
+            )
+            .font(.subheadline.weight(.semibold))
+            .foregroundColor(DesignTokens.inkPrimary)
+            .lineLimit(1)
             if let proto = transfer.`protocol` ?? transfer.targetProtocol {
               ProtocolBadgeView(proto: proto, highlighted: proto.isNative)
             }
@@ -55,7 +60,11 @@ struct TransferRowView: View {
 
           HStack(spacing: 8) {
             Text(
-              "\(transfer.direction.displayName) · \(transfer.itemCount) 项 · \(DazzDropFormatter.bytes(transfer.totalBytes))"
+              LocaleKeys.transfers.row.summary.tr(
+                transfer.direction.displayName,
+                transfer.itemCount,
+                DazzDropFormatter.bytes(transfer.totalBytes)
+              )
             )
             .font(.caption)
             .foregroundColor(DesignTokens.inkMuted)
@@ -73,7 +82,7 @@ struct TransferRowView: View {
         StatusPillView(text: transfer.state.displayName, color: stateColor)
 
         if !transfer.state.isTerminal {
-          Button("取消") {
+          Button(LocaleKeys.common.cancel.tr()) {
             Task { await store.cancelTransfer(transferId: transfer.transferId) }
           }
           .controlSize(.small)
@@ -87,7 +96,12 @@ struct TransferRowView: View {
           HStack {
             if let progress {
               Text(
-                "\(progress.completedItems)/\(progress.totalItems) 项 · \(DazzDropFormatter.bytes(progress.transferredBytes)) / \(DazzDropFormatter.bytes(progress.totalBytes))"
+                LocaleKeys.transfers.row.progress.tr(
+                  progress.completedItems,
+                  progress.totalItems,
+                  DazzDropFormatter.bytes(progress.transferredBytes),
+                  DazzDropFormatter.bytes(progress.totalBytes)
+                )
               )
               .font(.caption2.monospacedDigit())
               .foregroundColor(DesignTokens.inkMuted)
@@ -96,9 +110,13 @@ struct TransferRowView: View {
                 .font(.caption2.monospacedDigit())
                 .foregroundColor(DesignTokens.brandAccent)
             } else {
-              Text(transfer.state == .verifying ? "正在校验文件完整性..." : "正在传输...")
-                .font(.caption2)
-                .foregroundColor(DesignTokens.inkMuted)
+              Text(
+                transfer.state == .verifying
+                  ? LocaleKeys.transfers.row.verifying.tr()
+                  : LocaleKeys.transfers.row.transferring.tr()
+              )
+              .font(.caption2)
+              .foregroundColor(DesignTokens.inkMuted)
               Spacer()
             }
           }
@@ -113,7 +131,7 @@ struct TransferRowView: View {
         HStack(spacing: 8) {
           Image(systemName: "checkmark.shield")
             .foregroundColor(DesignTokens.brandPrimary)
-          Text("请与接收端比对核验码：")
+          Text(LocaleKeys.transfers.row.verifyCode.tr())
             .font(.caption)
             .foregroundColor(DesignTokens.inkMuted)
           Text(code)

@@ -11,8 +11,8 @@ public enum MobileTab: String, CaseIterable, Identifiable, Sendable {
 
   public var label: String {
     switch self {
-    case .receive: "接收"
-    case .send: "发送"
+    case .receive: LocaleKeys.tab.receive.tr()
+    case .send: LocaleKeys.tab.send.tr()
     }
   }
 
@@ -104,7 +104,7 @@ public struct MockShareItem: Identifiable, Hashable, Codable, Sendable {
 
   public var sizeDisplay: String {
     if kind == .text || kind == .link {
-      return "\(max(1, (inlineText ?? name).count)) 字"
+      return LocaleKeys.common.charsCount.tr(max(1, (inlineText ?? name).count))
     }
     return MobileFormatters.byteCount(sizeBytes)
   }
@@ -231,13 +231,13 @@ public struct MockAdapterState: Identifiable, Hashable, Codable, Sendable {
   public var statusSummary: String {
     switch status {
     case .available:
-      return "可用（\(directionSupport.displayName)）"
+      return LocaleKeys.adapter.status.available.tr(directionSupport.displayName)
     case .degraded:
-      return "受限（\(directionSupport.displayName)）"
+      return LocaleKeys.adapter.status.degraded.tr(directionSupport.displayName)
     case .unsupported:
-      return "当前设备系统不支持此互通协议"
+      return LocaleKeys.adapter.status.unsupported.tr()
     case .disabled:
-      return "已关闭"
+      return LocaleKeys.adapter.status.disabled.tr()
     }
   }
 }
@@ -312,18 +312,21 @@ public struct MockTransferRecord: Identifiable, Hashable, Codable, Sendable {
   }
 
   public var primaryTitle: String {
-    guard let first = items.first else { return "传输内容" }
+    guard let first = items.first else { return LocaleKeys.common.transferContent.tr() }
     if items.count == 1 {
       return first.name
     }
-    return "\(first.name) 等 \(items.count) 项"
+    return LocaleKeys.common.primaryTitleMulti.tr(first.name, items.count)
   }
 
   public var summarySubtitle: String {
     let sizeText =
       totalBytes > 0
       ? MobileFormatters.byteCount(totalBytes) : (items.first?.sizeDisplay ?? "")
-    let dirText = direction == .incoming ? "来自 \(peerDisplayName)" : "发送至 \(peerDisplayName)"
+    let dirText =
+      direction == .incoming
+      ? LocaleKeys.transfer.fromPeer.tr(peerDisplayName)
+      : LocaleKeys.transfer.toPeer.tr(peerDisplayName)
     if sizeText.isEmpty {
       return "\(dirText) · \(protocolKind.displayName)"
     }

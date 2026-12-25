@@ -107,13 +107,13 @@ public struct DeviceIdentityCard: View {
           .background(palette.fill, in: Circle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("调整可见性")
+      .accessibilityLabel(LocaleKeys.visibilitySettings.title.tr())
 
     case .send:
       if let onTrailingAction {
         MobileCircleIconButton(
           icon: .qrCode,
-          label: "本机配对码",
+          label: LocaleKeys.identity.showQrA11y.tr(),
           size: 34,
           iconSize: 16,
           action: onTrailingAction
@@ -127,8 +127,7 @@ public struct DeviceIdentityCard: View {
     case .receive:
       return appState.receiveCardVisibilityText
     case .send:
-      let shortFp = String(appState.localFingerprint.prefix(11))
-      return "指纹 \(shortFp) · 本地端到端加密"
+      return LocaleKeys.identity.sendSubtitle.tr()
     }
   }
 

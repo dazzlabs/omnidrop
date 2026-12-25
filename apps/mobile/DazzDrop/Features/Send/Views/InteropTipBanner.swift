@@ -24,11 +24,11 @@ public struct InteropTipBanner: View {
             }
 
           VStack(alignment: .leading, spacing: 4) {
-            Text("与附近设备跨平台即时分享")
+            Text(LocaleKeys.send.interop.title.tr())
               .font(.body.weight(.semibold))
               .foregroundColor(palette.fg)
 
-            Text("兼容 DazzDrop、隔空投送、快速分享与 LocalSend；请确认对方已开启附近可见性。")
+            Text(LocaleKeys.send.interop.body.tr())
               .font(.footnote)
               .foregroundColor(palette.fgSecondary)
               .fixedSize(horizontal: false, vertical: true)
@@ -38,12 +38,12 @@ public struct InteropTipBanner: View {
         HStack(spacing: 18) {
           Spacer()
 
-          Button("关闭", action: onDismiss)
+          Button(LocaleKeys.common.close.tr(), action: onDismiss)
             .font(.subheadline.weight(.medium))
             .foregroundColor(palette.fgSecondary)
             .buttonStyle(.plain)
 
-          Button("了解详情", action: onLearnMore)
+          Button(LocaleKeys.common.learnMore.tr(), action: onLearnMore)
             .font(.subheadline.weight(.semibold))
             .foregroundColor(palette.accentText)
             .buttonStyle(.plain)

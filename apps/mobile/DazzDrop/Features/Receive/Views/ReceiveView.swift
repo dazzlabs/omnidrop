@@ -4,6 +4,7 @@ import SwiftUI
 /// Device display name & visibility -> Shared with you live area -> Recent files entry.
 public struct ReceiveView: View {
   @EnvironmentObject private var appState: AppState
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.mobilePalette) private var palette
   @State private var navigationPath: [MobileSettingsRoute] = []
 
@@ -13,19 +14,20 @@ public struct ReceiveView: View {
     NavigationStack(path: $navigationPath) {
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
-          // Section 1: 设备的显示名称
+          // Section 1: Device Display Name
           VStack(alignment: .leading, spacing: 8) {
-            MobileSectionHeader("设备的显示名称")
+            MobileSectionHeader(LocaleKeys.receive.section.deviceName.tr())
             DeviceIdentityCard(mode: .receive) {
               navigationPath.append(.visibility)
             }
           }
 
-          // Section 2: 分享给您
+          // Section 2: Shared With You
           VStack(alignment: .leading, spacing: 8) {
             MobileSectionHeader(
-              "分享给您",
-              trailing: appState.isEffectivelyVisible ? "等待附近连接" : "已暂停"
+              LocaleKeys.receive.section.sharedWithYou.tr(),
+              trailing: appState.isEffectivelyVisible
+                ? LocaleKeys.receive.status.waiting.tr() : LocaleKeys.receive.status.paused.tr()
             )
             ReceiveRadarCard(
               receiveController: appState.receiveController,
@@ -38,9 +40,9 @@ public struct ReceiveView: View {
             )
           }
 
-          // Section 3: 近期的文件
+          // Section 3: Recent Files
           VStack(alignment: .leading, spacing: 8) {
-            MobileSectionHeader("近期的文件")
+            MobileSectionHeader(LocaleKeys.receive.section.recentFiles.tr())
             recentFilesEntryCard
           }
         }
@@ -50,7 +52,7 @@ public struct ReceiveView: View {
       }
       .background(palette.grouped.ignoresSafeArea())
       .mobileScrollEdgeSoft()
-      .navigationTitle("DazzDrop")
+      .navigationTitle(LocaleKeys.app.name.tr())
       .mobilePrimaryTitle()
       .toolbar {
         toolbarItems
@@ -70,7 +72,7 @@ public struct ReceiveView: View {
             MobileIcon(.scan, size: 19)
               .foregroundColor(palette.fg)
           }
-          .accessibilityLabel("扫码配对")
+          .accessibilityLabel(LocaleKeys.receive.action.scanPair.tr())
         }
 
         ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -88,7 +90,7 @@ public struct ReceiveView: View {
             MobileIcon(.scan, size: 19)
               .foregroundColor(palette.fg)
           }
-          .accessibilityLabel("扫码配对")
+          .accessibilityLabel(LocaleKeys.receive.action.scanPair.tr())
 
           MobileSettingsGearButton {
             navigationPath.append(.root)
@@ -103,7 +105,7 @@ public struct ReceiveView: View {
           MobileIcon(.scan, size: 19)
             .foregroundColor(palette.fg)
         }
-        .accessibilityLabel("扫码配对")
+        .accessibilityLabel(LocaleKeys.receive.action.scanPair.tr())
 
         MobileSettingsGearButton {
           navigationPath.append(.root)
@@ -121,7 +123,7 @@ public struct ReceiveView: View {
           recentPreviewThumbnail
 
           VStack(alignment: .leading, spacing: 3) {
-            Text("DazzDrop 下载的文件")
+            Text(LocaleKeys.receive.recent.title.tr())
               .font(.body.weight(.semibold))
               .foregroundColor(palette.fg)
               .lineLimit(1)
@@ -172,8 +174,9 @@ public struct ReceiveView: View {
 
   private var recentFilesSubtitle: String {
     if let latest = appState.latestReceivedRecord {
-      return "最近：\(latest.primaryTitle) · 共 \(appState.transferHistory.count) 条记录"
+      return LocaleKeys.receive.recent.subtitleLatest.tr(
+        latest.primaryTitle, appState.transferHistory.count)
     }
-    return "查找近期下载和发送的文件"
+    return LocaleKeys.receive.recent.subtitleEmpty.tr()
   }
 }

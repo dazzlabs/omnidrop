@@ -2,6 +2,7 @@ import SwiftUI
 
 public struct SettingsView: View {
   @EnvironmentObject private var appState: AppState
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.mobilePalette) private var palette
 
   @State private var showingRenameAlert = false
@@ -11,12 +12,12 @@ public struct SettingsView: View {
 
   private var enabledAdaptersSummary: String {
     let activeCount = appState.adapters.filter(\.enabled).count
-    return "\(activeCount)/\(appState.adapters.count) 已启用"
+    return LocaleKeys.settings.row.protocolsValue.tr(activeCount, appState.adapters.count)
   }
 
   private var trustedCountSummary: String {
     let count = appState.trustRecords.filter { $0.trustLevel == .trusted }.count
-    return "\(count) 台已信任"
+    return LocaleKeys.settings.row.trustedValue.tr(count)
   }
 
   public var body: some View {
@@ -31,7 +32,7 @@ public struct SettingsView: View {
             icon: .phone,
             iconBg: palette.accent,
             iconFg: palette.onAccent,
-            title: "设备名称",
+            title: LocaleKeys.settings.row.deviceName.tr(),
             value: appState.deviceDisplayName
           )
         }
@@ -41,7 +42,7 @@ public struct SettingsView: View {
           settingsRow(
             icon: .people,
             iconBg: Color.rgbHex(0x008A79),
-            title: "谁能与您分享内容",
+            title: LocaleKeys.settings.row.visibility.tr(),
             value: appState.persistentVisibilitySummary
           )
         }
@@ -49,18 +50,18 @@ public struct SettingsView: View {
 
         Button {
           PlatformClipboard.copy(appState.localFingerprint)
-          appState.showToast("已复制本机设备指纹", icon: .key)
+          appState.showToast(LocaleKeys.toast.fingerprintCopied.tr(), icon: .key)
         } label: {
           settingsRow(
             icon: .key,
             iconBg: Color.rgbHex(0x64748B),
-            title: "本机指纹",
+            title: LocaleKeys.settings.row.fingerprint.tr(),
             value: String(appState.localFingerprint.prefix(11))
           )
         }
         .listRowBackground(palette.cell)
       } header: {
-        sectionHeader("本机身份与可见性")
+        sectionHeader(LocaleKeys.settings.section.identity.tr())
       }
 
       // Group 2: Multi-Protocol Interop & Trust
@@ -69,7 +70,7 @@ public struct SettingsView: View {
           settingsRow(
             icon: .proximity,
             iconBg: Color.rgbHex(0x2563EB),
-            title: "互通协议",
+            title: LocaleKeys.settings.row.protocols.tr(),
             value: enabledAdaptersSummary
           )
         }
@@ -79,13 +80,13 @@ public struct SettingsView: View {
           settingsRow(
             icon: .shieldCheck,
             iconBg: palette.success,
-            title: "信任设备",
+            title: LocaleKeys.settings.row.trustedDevices.tr(),
             value: trustedCountSummary
           )
         }
         .listRowBackground(palette.cell)
       } header: {
-        sectionHeader("协议与安全")
+        sectionHeader(LocaleKeys.settings.section.protocols.tr())
       }
 
       // Group 3: Appearance & Transfer Storage
@@ -94,8 +95,9 @@ public struct SettingsView: View {
           settingsRow(
             icon: .colorFilled,
             iconBg: Color.rgbHex(0xD97706),
-            title: "外观",
-            value: appState.themeFamily.title
+            title: LocaleKeys.settings.row.appearance.tr(),
+            value:
+              "\(appLocale.displayName(for: appLocale.languageCode)) · \(appState.themeFamily.title)"
           )
         }
         .listRowBackground(palette.cell)
@@ -104,13 +106,13 @@ public struct SettingsView: View {
           settingsRow(
             icon: .storageFilled,
             iconBg: Color.rgbHex(0x0D9488),
-            title: "传输与存储",
+            title: LocaleKeys.settings.row.transferStorage.tr(),
             value: appState.conflictPolicy.displayName
           )
         }
         .listRowBackground(palette.cell)
       } header: {
-        sectionHeader("偏好设置")
+        sectionHeader(LocaleKeys.settings.section.preferences.tr())
       }
 
       // Group 4: Support
@@ -119,8 +121,8 @@ public struct SettingsView: View {
           settingsRow(
             icon: .folder,
             iconBg: Color.rgbHex(0x4F46E5),
-            title: "近期的文件",
-            value: "\(appState.transferHistory.count) 条"
+            title: LocaleKeys.settings.row.recentFiles.tr(),
+            value: LocaleKeys.settings.row.recentValue.tr(appState.transferHistory.count)
           )
         }
         .listRowBackground(palette.cell)
@@ -129,15 +131,15 @@ public struct SettingsView: View {
           settingsRow(
             icon: .infoFilled,
             iconBg: Color.rgbHex(0x2563EB),
-            title: "关于",
+            title: LocaleKeys.settings.row.about.tr(),
             value: "v\(SampleData.appVersion)"
           )
         }
         .listRowBackground(palette.cell)
       } header: {
-        sectionHeader("支持")
+        sectionHeader(LocaleKeys.settings.section.support.tr())
       } footer: {
-        Text("DazzDrop 会通过局域网与近场无线发现附近设备，所有设备密钥与信任关系均保存在本机。")
+        Text(LocaleKeys.about.privacy.localDetail.tr())
           .font(.footnote)
           .foregroundColor(palette.fgMuted)
           .padding(.top, 4)
@@ -151,20 +153,20 @@ public struct SettingsView: View {
       .contentMargins(.top, 6, for: .scrollContent)
       .environment(\.defaultMinListHeaderHeight, 22)
     #endif
-    .navigationTitle("设置")
+    .navigationTitle(LocaleKeys.settings.title.tr())
     .toolbarTitleDisplayMode(.inline)
-    .alert("修改设备名称", isPresented: $showingRenameAlert) {
-      TextField("设备名称", text: $renameDraft)
-      Button("保存") {
+    .alert(LocaleKeys.send.rename.title.tr(), isPresented: $showingRenameAlert) {
+      TextField(LocaleKeys.send.rename.placeholder.tr(), text: $renameDraft)
+      Button(LocaleKeys.common.save.tr()) {
         let trimmed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
           appState.deviceDisplayName = trimmed
-          appState.showToast("设备名称已更新")
+          appState.showToast(LocaleKeys.toast.deviceRenamed.tr())
         }
       }
-      Button("取消", role: .cancel) {}
+      Button(LocaleKeys.common.cancel.tr(), role: .cancel) {}
     } message: {
-      Text("附近设备在发现或接收时会看到这个名称。")
+      Text(LocaleKeys.send.rename.message.tr())
     }
   }
 

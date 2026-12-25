@@ -61,6 +61,7 @@ import SwiftUI
 private struct MainWindowHostView: View {
   @ObservedObject var store: RuntimeStore
   @ObservedObject var themePrefs: DesktopThemePreferences
+  @ObservedObject private var appLocale = AppLocale.shared
   let onAttachDelegate: () -> Void
   let onConfirmQuit: () -> Void
   let onCancelQuit: () -> Void
@@ -86,11 +87,13 @@ private struct MainWindowHostView: View {
       onCancelQuit: onCancelQuit
     )
     .theme(family: themePrefs.family.rawValue, mode: themePrefs.mode, sizing: .system)
+    .environment(\.locale, Locale(identifier: appLocale.languageCode))
     .overlayHost()
     .syncNativeWindowChrome()
     .sheet(isPresented: $showDropShelfFallbackSheet) {
       DropShelfView(store: store)
         .theme(family: themePrefs.family.rawValue, mode: themePrefs.mode, sizing: .system)
+        .environment(\.locale, Locale(identifier: appLocale.languageCode))
     }
     .task {
       onAttachDelegate()
@@ -103,6 +106,7 @@ private struct MainWindowHostView: View {
   private struct TrayHostView: View {
     @ObservedObject var store: RuntimeStore
     @ObservedObject var themePrefs: DesktopThemePreferences
+    @ObservedObject private var appLocale = AppLocale.shared
     let onAttachDelegate: () -> Void
     let onRequestQuit: () -> Void
     @Environment(\.openWindow) private var openWindow
@@ -121,6 +125,7 @@ private struct MainWindowHostView: View {
         onRequestQuit: onRequestQuit
       )
       .theme(family: themePrefs.family.rawValue, mode: themePrefs.mode, sizing: .system)
+      .environment(\.locale, Locale(identifier: appLocale.languageCode))
       .overlayHost()
       .task {
         onAttachDelegate()
@@ -138,9 +143,10 @@ struct DazzDropApp: App {
 
   @StateObject private var store = RuntimeStore()
   @StateObject private var themePrefs = DesktopThemePreferences.shared
+  @ObservedObject private var appLocale = AppLocale.shared
 
   var body: some Scene {
-    WindowGroup("DazzDrop", id: "main") {
+    WindowGroup(LocaleKeys.app.name.tr(), id: "main") {
       MainWindowHostView(
         store: store,
         themePrefs: themePrefs,
@@ -152,9 +158,10 @@ struct DazzDropApp: App {
     .defaultSize(width: 1020, height: 680)
 
     #if os(macOS)
-      Window("投放架", id: "drop-shelf") {
+      Window(LocaleKeys.app.dropShelf.tr(), id: "drop-shelf") {
         DropShelfView(store: store)
           .theme(family: themePrefs.family.rawValue, mode: themePrefs.mode, sizing: .system)
+          .environment(\.locale, Locale(identifier: appLocale.languageCode))
           .overlayHost()
       }
       .windowResizability(.contentSize)
@@ -167,7 +174,7 @@ struct DazzDropApp: App {
           onRequestQuit: { requestQuit() }
         )
       } label: {
-        Label("DazzDrop", systemImage: store.trayIconName)
+        Label(LocaleKeys.app.name.tr(), systemImage: store.trayIconName)
       }
       .menuBarExtraStyle(.window)
     #endif

@@ -131,12 +131,18 @@ public struct NearbyDeviceTile: View {
     if let tx = activeTransfer {
       switch tx.state {
       case .offering:
-        MobileStatusPill("连接中…", foreground: palette.accentText, background: palette.accentSurface)
+        MobileStatusPill(
+          LocaleKeys.send.tile.connecting.tr(), foreground: palette.accentText,
+          background: palette.accentSurface)
       case .waitingAcceptance:
         if let code = tx.verificationCode {
-          MobileStatusPill("码 \(code)", foreground: palette.warnFg, background: palette.warnSurface)
+          MobileStatusPill(
+            LocaleKeys.send.tile.codePill.tr(code), foreground: palette.warnFg,
+            background: palette.warnSurface)
         } else {
-          MobileStatusPill("等待确认", foreground: palette.warnFg, background: palette.warnSurface)
+          MobileStatusPill(
+            LocaleKeys.send.tile.waiting.tr(), foreground: palette.warnFg,
+            background: palette.warnSurface)
         }
       case .transferring:
         MobileStatusPill(
@@ -145,9 +151,13 @@ public struct NearbyDeviceTile: View {
           background: palette.accent
         )
       case .verifying:
-        MobileStatusPill("校验中", foreground: palette.accentText, background: palette.accentSurface)
+        MobileStatusPill(
+          LocaleKeys.send.tile.verifying.tr(), foreground: palette.accentText,
+          background: palette.accentSurface)
       case .completed:
-        MobileStatusPill("已发送", foreground: palette.successFg, background: palette.successSurface)
+        MobileStatusPill(
+          LocaleKeys.send.tile.sent.tr(), foreground: palette.successFg,
+          background: palette.successSurface)
       default:
         protocolTag
       }

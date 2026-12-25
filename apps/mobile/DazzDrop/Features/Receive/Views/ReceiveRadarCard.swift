@@ -84,7 +84,7 @@ public struct ReceiveRadarCard: View {
       }
 
       VStack(spacing: 6) {
-        Text("可以开始接收内容了")
+        Text(LocaleKeys.receive.ready.title.tr())
           .font(.body.weight(.semibold))
           .foregroundColor(palette.fg)
 
@@ -107,7 +107,7 @@ public struct ReceiveRadarCard: View {
       } label: {
         HStack(spacing: 6) {
           MobileIcon(.qrCode, size: 15)
-          Text("网页扫码接收")
+          Text(LocaleKeys.receive.action.webQr.tr())
             .font(.footnote.weight(.semibold))
         }
         .foregroundColor(palette.fg)
@@ -127,18 +127,21 @@ public struct ReceiveRadarCard: View {
         .foregroundColor(palette.successFg)
 
       VStack(alignment: .leading, spacing: 2) {
-        Text("已接收 · \(record.primaryTitle)")
+        Text(LocaleKeys.receive.completed.prefix.tr(record.primaryTitle))
           .font(.footnote.weight(.semibold))
           .foregroundColor(palette.fg)
           .lineLimit(1)
-        Text("来自 \(record.peerDisplayName) · \(MobileFormatters.byteCount(record.totalBytes))")
-          .font(.caption2)
-          .foregroundColor(palette.fgMuted)
+        Text(
+          LocaleKeys.receive.completed.from.tr(
+            record.peerDisplayName, MobileFormatters.byteCount(record.totalBytes))
+        )
+        .font(.caption2)
+        .foregroundColor(palette.fgMuted)
       }
 
       Spacer(minLength: 4)
 
-      Button("查看", action: onOpenRecentFiles)
+      Button(LocaleKeys.common.view.tr(), action: onOpenRecentFiles)
         .font(.caption.weight(.semibold))
         .foregroundColor(palette.accentText)
         .buttonStyle(.plain)
@@ -170,7 +173,11 @@ public struct ReceiveRadarCard: View {
             MobileProtocolBadge(offer.protocolKind)
           }
           Text(
-            "\(offer.channel.displayName) · 共 \(offer.items.count) 项 · \(MobileFormatters.byteCount(offer.totalBytes))"
+            LocaleKeys.receive.offer.summary.tr(
+              offer.channel.displayName,
+              offer.items.count,
+              MobileFormatters.byteCount(offer.totalBytes)
+            )
           )
           .font(.caption)
           .foregroundColor(palette.fgMuted)
@@ -181,7 +188,7 @@ public struct ReceiveRadarCard: View {
         Button {
           appState.presentedIncomingOfferSheet = offer
         } label: {
-          Text("详情")
+          Text(LocaleKeys.common.details.tr())
             .font(.caption.weight(.semibold))
             .foregroundColor(palette.accentText)
         }
@@ -220,7 +227,7 @@ public struct ReceiveRadarCard: View {
         HStack(spacing: 6) {
           MobileIcon(.infoFilled, size: 13)
             .foregroundColor(palette.fgMuted)
-          Text("通过外部互通协议发来，需手动确认后保存。")
+          Text(LocaleKeys.receive.offer.thirdPartyHint.tr())
             .font(.caption)
             .foregroundColor(palette.fgMuted)
         }
@@ -229,7 +236,7 @@ public struct ReceiveRadarCard: View {
       if let code = offer.verificationCode {
         VStack(alignment: .leading, spacing: 8) {
           HStack {
-            Text("短核验码")
+            Text(LocaleKeys.receive.offer.shortCode.tr())
               .font(.caption.weight(.semibold))
               .foregroundColor(palette.warnFg)
             Spacer()
@@ -245,7 +252,7 @@ public struct ReceiveRadarCard: View {
             HStack(spacing: 8) {
               MobileIcon(verificationConfirmed ? .checkmarkCircleFilled : .circle, size: 18)
                 .foregroundColor(verificationConfirmed ? palette.accentText : palette.fgMuted)
-              Text("已确认对方设备显示的核验码一致")
+              Text(LocaleKeys.receive.offer.verifyCheckbox.tr())
                 .font(.caption.weight(.medium))
                 .foregroundColor(palette.fg)
               Spacer()
@@ -261,7 +268,7 @@ public struct ReceiveRadarCard: View {
         Button {
           appState.rejectIncomingOffer(offer)
         } label: {
-          Text("拒绝")
+          Text(LocaleKeys.common.reject.tr())
             .font(.subheadline.weight(.semibold))
             .foregroundColor(palette.fg)
             .frame(maxWidth: .infinity, minHeight: 42)
@@ -273,11 +280,14 @@ public struct ReceiveRadarCard: View {
         Button {
           appState.acceptIncomingOffer(offer, verificationConfirmed: canAccept)
         } label: {
-          Text(offer.verificationCode == nil ? "接收" : "核验并接收")
-            .font(.subheadline.weight(.semibold))
-            .foregroundColor(canAccept ? palette.onAccent : palette.fgMuted)
-            .frame(maxWidth: .infinity, minHeight: 42)
-            .background(canAccept ? palette.accent : palette.fillStrong, in: Capsule())
+          Text(
+            offer.verificationCode == nil
+              ? LocaleKeys.common.accept.tr() : LocaleKeys.receive.offer.verifyAndAccept.tr()
+          )
+          .font(.subheadline.weight(.semibold))
+          .foregroundColor(canAccept ? palette.onAccent : palette.fgMuted)
+          .frame(maxWidth: .infinity, minHeight: 42)
+          .background(canAccept ? palette.accent : palette.fillStrong, in: Capsule())
         }
         .buttonStyle(.plain)
         .disabled(!canAccept)
@@ -310,9 +320,13 @@ public struct ReceiveRadarCard: View {
 
       VStack(spacing: 5) {
         HStack(spacing: 6) {
-          Text(transfer.state == .verifying ? "正在校验文件完整性…" : "正在接收来自 \(transfer.peerDisplayName)")
-            .font(.body.weight(.semibold))
-            .foregroundColor(palette.fg)
+          Text(
+            transfer.state == .verifying
+              ? LocaleKeys.receive.progress.verifying.tr()
+              : LocaleKeys.receive.progress.receiving.tr(transfer.peerDisplayName)
+          )
+          .font(.body.weight(.semibold))
+          .foregroundColor(palette.fg)
           MobileProtocolBadge(transfer.protocolKind)
         }
 
@@ -323,16 +337,19 @@ public struct ReceiveRadarCard: View {
         .foregroundColor(palette.fgMuted)
 
         if transfer.state == .transferring {
-          Text("\(MobileFormatters.speed(transfer.speedBytesPerSec)) · 传输期间请保持应用在前台")
-            .font(.caption2)
-            .foregroundColor(palette.fgTertiary)
+          Text(
+            LocaleKeys.receive.progress.foregroundHint.tr(
+              MobileFormatters.speed(transfer.speedBytesPerSec))
+          )
+          .font(.caption2)
+          .foregroundColor(palette.fgTertiary)
         }
       }
 
       Button {
         appState.cancelIncomingTransfer()
       } label: {
-        Text("取消接收")
+        Text(LocaleKeys.receive.progress.cancel.tr())
           .font(.footnote.weight(.semibold))
           .foregroundColor(palette.dangerFg)
           .padding(.horizontal, 22)
@@ -359,16 +376,16 @@ public struct ReceiveRadarCard: View {
         .padding(.top, 26)
 
       VStack(spacing: 4) {
-        Text("已暂停接收内容")
+        Text(LocaleKeys.visibility.pausedContent.tr())
           .font(.body.weight(.semibold))
           .foregroundColor(palette.fg)
-        Text("所有未主动邀请的入站请求都会被静默拒绝")
+        Text(LocaleKeys.receive.paused.subtitle.tr())
           .font(.caption)
           .foregroundColor(palette.fgMuted)
       }
 
       Button(action: onOpenVisibility) {
-        Text("调整接收策略")
+        Text(LocaleKeys.receive.paused.adjust.tr())
           .font(.footnote.weight(.semibold))
           .foregroundColor(palette.onAccent)
           .padding(.horizontal, 20)
@@ -385,6 +402,6 @@ public struct ReceiveRadarCard: View {
     let names = appState.adapters
       .filter { $0.enabled && $0.status != .disabled && $0.status != .unsupported }
       .map(\.protocolKind.displayName)
-    return "已就绪：" + names.joined(separator: " · ")
+    return LocaleKeys.receive.ready.protocols.tr(names.joined(separator: " · "))
   }
 }

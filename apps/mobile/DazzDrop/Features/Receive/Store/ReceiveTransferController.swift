@@ -31,7 +31,7 @@ public final class ReceiveTransferController: ObservableObject {
     onToast: @escaping (String, MobileSymbol, Bool) -> Void
   ) {
     if autoAcceptPolicy == .neverReceive {
-      onToast("当前已暂停接收，已自动忽略入站请求。", .eyeOff, false)
+      onToast(LocaleKeys.toast.receivePausedIgnored.tr(), .eyeOff, false)
       return
     }
 
@@ -43,7 +43,7 @@ public final class ReceiveTransferController: ObservableObject {
       offer.protocolKind == .dazzdrop,
       offer.trustLevel == .trusted
     {
-      onToast("已信任设备 \(offer.senderName) 自动开始接收", .shieldCheck, false)
+      onToast(LocaleKeys.toast.trustedAutoAccept.tr(offer.senderName), .shieldCheck, false)
       acceptOffer(
         offer,
         conflictOverride: nil,
@@ -73,7 +73,7 @@ public final class ReceiveTransferController: ObservableObject {
     onToast: @escaping (String, MobileSymbol, Bool) -> Void
   ) {
     if offer.verificationCode != nil && !verificationConfirmed {
-      onToast("请先核对双方设备上的短核验码一致。", .warningFilled, true)
+      onToast(LocaleKeys.toast.verifyCodeRequired.tr(), .warningFilled, true)
       return
     }
 
@@ -130,7 +130,7 @@ public final class ReceiveTransferController: ObservableObject {
       self.lastCompletedReceive = completed
       onHistoryAppend(completed)
       onKeepAwakeSync()
-      onToast("已接收来自 \(offer.senderName) 的内容", .checkmark, false)
+      onToast(LocaleKeys.toast.receivedFrom.tr(offer.senderName), .checkmark, false)
     }
   }
 
@@ -156,7 +156,7 @@ public final class ReceiveTransferController: ObservableObject {
       timeLabel: Self.currentTimeString()
     )
     onHistoryAppend(rejected)
-    onToast("已拒绝来自 \(offer.senderName) 的分享", .dismiss, false)
+    onToast(LocaleKeys.toast.rejectedFrom.tr(offer.senderName), .dismiss, false)
   }
 
   public func cancelActiveTransfer(
@@ -170,7 +170,7 @@ public final class ReceiveTransferController: ObservableObject {
       activeIncomingTransfer = nil
       current.state = .cancelled
       onHistoryAppend(current)
-      onToast("已取消接收", .dismiss, false)
+      onToast(LocaleKeys.toast.receiveCancelled.tr(), .dismiss, false)
     }
     onKeepAwakeSync()
   }

@@ -9,9 +9,9 @@ enum RuntimeOwnerKind: String, Codable, Equatable, Hashable {
 
   var displayName: String {
     switch self {
-    case .desktop: return "本机托管"
-    case .daemon: return "后台服务"
-    case .cliEphemeral: return "命令行会话"
+    case .desktop: return LocaleKeys.runtime.owner.desktop.tr()
+    case .daemon: return LocaleKeys.runtime.owner.daemon.tr()
+    case .cliEphemeral: return LocaleKeys.runtime.owner.cli.tr()
     }
   }
 }
@@ -35,23 +35,23 @@ enum ProtocolKind: String, Codable, Equatable, Hashable, CaseIterable, Identifia
 
   var displayName: String {
     switch self {
-    case .dazzdrop: return "DazzDrop"
-    case .localsend: return "LocalSend"
-    case .quickShare: return "Quick Share"
-    case .airdrop: return "AirDrop"
+    case .dazzdrop: return LocaleKeys.protocol.dazzdrop.name.tr()
+    case .localsend: return LocaleKeys.protocol.localsend.name.tr()
+    case .quickShare: return LocaleKeys.protocol.quickShare.name.tr()
+    case .airdrop: return LocaleKeys.protocol.airdrop.name.tr()
     }
   }
 
   var shortDescription: String {
     switch self {
     case .dazzdrop:
-      return "核心端到端加密协议，支持长期配对信任、目录传输、网页会话与加密中继"
+      return LocaleKeys.protocol.dazzdrop.desc.tr()
     case .localsend:
-      return "局域网互通协议，支持文件、文件夹与文本，可选接收 PIN 保护"
+      return LocaleKeys.protocol.localsend.desc.tr()
     case .quickShare:
-      return "近场互通协议，支持文件与链接，发送与接收需比对短核验码"
+      return LocaleKeys.protocol.quickShare.desc.tr()
     case .airdrop:
-      return "近场互通协议，支持文件与链接，每次接收需手动确认"
+      return LocaleKeys.protocol.airdrop.desc.tr()
     }
   }
 }
@@ -64,10 +64,10 @@ enum AdapterStatus: String, Codable, Equatable, Hashable {
 
   var displayName: String {
     switch self {
-    case .available: return "可用"
-    case .degraded: return "部分受限"
-    case .unsupported: return "当前设备不支持"
-    case .disabled: return "已停用"
+    case .available: return LocaleKeys.adapter.status.available.tr()
+    case .degraded: return LocaleKeys.adapter.status.degraded.tr()
+    case .unsupported: return LocaleKeys.adapter.status.unsupported.tr()
+    case .disabled: return LocaleKeys.adapter.status.disabled.tr()
     }
   }
 }
@@ -83,10 +83,10 @@ enum AdapterDirectionSupport: String, Codable, Equatable, Hashable {
 
   var displayName: String {
     switch self {
-    case .sendAndReceive: return "可收发"
-    case .sendOnly: return "仅支持发送"
-    case .receiveOnly: return "仅支持接收"
-    case .none: return "不可用"
+    case .sendAndReceive: return LocaleKeys.adapter.dir.both.tr()
+    case .sendOnly: return LocaleKeys.adapter.dir.sendOnly.tr()
+    case .receiveOnly: return LocaleKeys.adapter.dir.receiveOnly.tr()
+    case .none: return LocaleKeys.adapter.dir.none.tr()
     }
   }
 }
@@ -98,9 +98,9 @@ enum DeviceKind: String, Codable, Equatable, Hashable {
 
   var displayName: String {
     switch self {
-    case .desktop: return "桌面设备"
-    case .mobile: return "移动设备"
-    case .webGuest: return "浏览器访客"
+    case .desktop: return LocaleKeys.device.kind.desktop.tr()
+    case .mobile: return LocaleKeys.device.kind.mobile.tr()
+    case .webGuest: return LocaleKeys.device.kind.webGuest.tr()
     }
   }
 
@@ -120,9 +120,9 @@ enum TrustLevel: String, Codable, Equatable, Hashable {
 
   var displayName: String {
     switch self {
-    case .trusted: return "已信任"
-    case .untrusted: return "未配对"
-    case .blocked: return "已屏蔽"
+    case .trusted: return LocaleKeys.trust.trusted.tr()
+    case .untrusted: return LocaleKeys.trust.untrusted.tr()
+    case .blocked: return LocaleKeys.trust.blocked.tr()
     }
   }
 }
@@ -136,17 +136,17 @@ enum AutoAcceptPolicy: String, Codable, Equatable, Hashable, CaseIterable, Ident
 
   var displayName: String {
     switch self {
-    case .alwaysAsk: return "每次询问"
-    case .trustedOnly: return "仅自动接收已信任的 DazzDrop 设备"
-    case .neverReceive: return "暂停接收"
+    case .alwaysAsk: return LocaleKeys.policy.autoAccept.alwaysAsk.tr()
+    case .trustedOnly: return LocaleKeys.policy.autoAccept.trustedOnly.tr()
+    case .neverReceive: return LocaleKeys.policy.autoAccept.neverReceive.tr()
     }
   }
 
   var shortLabel: String {
     switch self {
-    case .alwaysAsk: return "每次询问"
-    case .trustedOnly: return "自动接收已信任"
-    case .neverReceive: return "暂停接收"
+    case .alwaysAsk: return LocaleKeys.policy.autoAccept.alwaysAsk.tr()
+    case .trustedOnly: return LocaleKeys.policy.autoAccept.trustedShort.tr()
+    case .neverReceive: return LocaleKeys.policy.autoAccept.neverReceive.tr()
     }
   }
 }
@@ -157,8 +157,8 @@ enum TransferDirection: String, Codable, Equatable, Hashable {
 
   var displayName: String {
     switch self {
-    case .outgoing: return "发送"
-    case .incoming: return "接收"
+    case .outgoing: return LocaleKeys.transfer.dir.outgoing.tr()
+    case .incoming: return LocaleKeys.transfer.dir.incoming.tr()
     }
   }
 }
@@ -195,16 +195,16 @@ enum TransferState: String, Codable, Equatable, Hashable {
 
   var displayName: String {
     switch self {
-    case .draft: return "暂存中"
-    case .offering: return "正在连接"
-    case .waitingAcceptance: return "等待确认"
-    case .transferring: return "传输中"
-    case .verifying: return "校验中"
-    case .completed: return "已完成"
-    case .rejected: return "已拒绝"
-    case .cancelled: return "已取消"
-    case .failed: return "失败"
-    case .expired: return "已过期"
+    case .draft: return LocaleKeys.transfer.state.draft.tr()
+    case .offering: return LocaleKeys.transfer.state.offering.tr()
+    case .waitingAcceptance: return LocaleKeys.transfer.state.waiting.tr()
+    case .transferring: return LocaleKeys.transfer.state.transferring.tr()
+    case .verifying: return LocaleKeys.transfer.state.verifying.tr()
+    case .completed: return LocaleKeys.transfer.state.completed.tr()
+    case .rejected: return LocaleKeys.transfer.state.rejected.tr()
+    case .cancelled: return LocaleKeys.transfer.state.cancelled.tr()
+    case .failed: return LocaleKeys.transfer.state.failed.tr()
+    case .expired: return LocaleKeys.transfer.state.expired.tr()
     }
   }
 }
@@ -217,10 +217,10 @@ enum ItemKind: String, Codable, Equatable, Hashable {
 
   var displayName: String {
     switch self {
-    case .file: return "文件"
-    case .directory: return "文件夹"
-    case .text: return "文本"
-    case .link: return "链接"
+    case .file: return LocaleKeys.itemKind.file.tr()
+    case .directory: return LocaleKeys.itemKind.directory.tr()
+    case .text: return LocaleKeys.itemKind.text.tr()
+    case .link: return LocaleKeys.itemKind.link.tr()
     }
   }
 
@@ -243,9 +243,9 @@ enum ChannelKind: String, Codable, Equatable, Hashable {
 
   var displayName: String {
     switch self {
-    case .lanDirect, .webLocal: return "局域网直连"
-    case .proximityDirect: return "近场无线直连"
-    case .encryptedRelay, .webRelay: return "加密中继"
+    case .lanDirect, .webLocal: return LocaleKeys.channel.lanDirect.tr()
+    case .proximityDirect: return LocaleKeys.channel.proximityDirect.tr()
+    case .encryptedRelay, .webRelay: return LocaleKeys.channel.encryptedRelay.tr()
     }
   }
 
@@ -271,9 +271,9 @@ enum ConflictPolicy: String, Codable, Equatable, Hashable, CaseIterable, Identif
 
   var displayName: String {
     switch self {
-    case .autoRename: return "自动重命名"
-    case .overwrite: return "覆盖现有文件"
-    case .skip: return "跳过同名文件"
+    case .autoRename: return LocaleKeys.policy.conflict.autoRename.tr()
+    case .overwrite: return LocaleKeys.policy.conflict.overwrite.tr()
+    case .skip: return LocaleKeys.policy.conflict.skip.tr()
     }
   }
 }
@@ -287,9 +287,9 @@ enum ConflictResolution: String, Codable, Equatable, Hashable {
   var displayName: String? {
     switch self {
     case .none: return nil
-    case .renamed: return "已自动重命名"
-    case .overwritten: return "已覆盖同名文件"
-    case .skipped: return "已跳过同名文件"
+    case .renamed: return LocaleKeys.conflict.renamed.tr()
+    case .overwritten: return LocaleKeys.conflict.overwritten.tr()
+    case .skipped: return LocaleKeys.conflict.skipped.tr()
     }
   }
 }
@@ -303,9 +303,9 @@ enum WebSessionMode: String, Codable, Equatable, Hashable, CaseIterable, Identif
 
   var displayName: String {
     switch self {
-    case .receiveFromWeb: return "从浏览器接收"
-    case .sendToWeb: return "发送给浏览器"
-    case .bidirectional: return "双向互传"
+    case .receiveFromWeb: return LocaleKeys.webSession.mode.receive.tr()
+    case .sendToWeb: return LocaleKeys.webSession.mode.send.tr()
+    case .bidirectional: return LocaleKeys.webSession.mode.bidirectional.tr()
     }
   }
 }
@@ -320,10 +320,10 @@ enum WebSessionState: String, Codable, Equatable, Hashable {
 
   var displayName: String {
     switch self {
-    case .active: return "等待浏览器接入"
-    case .paired: return "已连接浏览器访客"
-    case .closed: return "已结束"
-    case .expired: return "已过期"
+    case .active: return LocaleKeys.webSession.state.active.tr()
+    case .paired: return LocaleKeys.webSession.state.paired.tr()
+    case .closed: return LocaleKeys.webSession.state.closed.tr()
+    case .expired: return LocaleKeys.webSession.state.expired.tr()
     }
   }
 }
@@ -764,7 +764,7 @@ struct DraftItemInput: Codable, Equatable {
   {
     DraftItemInput(
       kind: .text,
-      name: name ?? "文本片段",
+      name: name ?? LocaleKeys.common.textSnippet.tr(),
       sourcePath: nil,
       relativePath: nil,
       inlineText: value,
@@ -777,7 +777,7 @@ struct DraftItemInput: Codable, Equatable {
   static func link(_ urlString: String, isClipboard: Bool = false) -> DraftItemInput {
     DraftItemInput(
       kind: .link,
-      name: URL(string: urlString)?.host ?? "链接",
+      name: URL(string: urlString)?.host ?? LocaleKeys.itemKind.link.tr(),
       sourcePath: nil,
       relativePath: nil,
       inlineText: urlString,

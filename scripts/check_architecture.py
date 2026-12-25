@@ -216,6 +216,10 @@ def check_swift_layering_and_invariants(errors: list[str]) -> None:
                     errors.append(
                         f"[mobile-icons] {rel(swift_file)}:{lineno} must use MobileIcon / MobileSymbol instead of raw SF Symbols"
                     )
+                if swift_file.name == "DeveloperToolsSheetView.swift" and "LocaleKeys." in line:
+                    errors.append(
+                        f"[devtools-i18n] {rel(swift_file)}:{lineno} Developer Tools must remain English-only (no LocaleKeys)"
+                    )
 
         check_swift_apple_import_guards(
             mobile_root,

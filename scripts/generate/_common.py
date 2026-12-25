@@ -46,3 +46,76 @@ def cargo_target_dir(manifest_path: Path) -> Path:
     if result.returncode != 0:
         raise SystemExit(result.returncode)
     return Path(json.loads(result.stdout)["target_directory"])
+
+
+def escape_strings(value: str) -> str:
+    """Escape a string value for Apple `.strings` files."""
+    return (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    )
+
+
+def _read_quoted_strings_token(line: str, start: int) -> tuple[str, int] | None:
+    """Read a double-quoted token from an Apple `.strings` line starting after the opening quote."""
+    out: list[str] = []
+    idx = start
+    length = len(line)
+    while idx < length:
+        ch = line[idx]
+        idx += 1
+        if ch == '"':
+            return "".join(out), idx
+        if ch == "\\" and idx < length:
+            nxt = line[idx]
+            idx += 1
+            if nxt == "n":
+                out.append("\n")
+            elif nxt == "r":
+                out.append("\r")
+            elif nxt == "t":
+                out.append("\t")
+            elif nxt == '"':
+                out.append('"')
+            elif nxt == "\\":
+                out.append("\\")
+            else:
+                out.append(nxt)
+        else:
+            out.append(ch)
+    return None
+
+
+def parse_strings_file(text: str) -> dict[str, str]:
+    """Parse an Apple `.strings` file (`"key" = "value";`) into a `key -> value` dict."""
+    result: dict[str, str] = {}
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line.startswith('"'):
+            continue
+        parsed_key = _read_quoted_strings_token(line, 1)
+        if parsed_key is None:
+            continue
+        key, idx = parsed_key
+        quote_pos = line.find('"', idx)
+        if quote_pos == -1:
+            continue
+        parsed_value = _read_quoted_strings_token(line, quote_pos + 1)
+        if parsed_value is None:
+            continue
+        value, _ = parsed_value
+        result[key] = value
+    return result
+
+
+def render_strings_file(messages: dict[str, str]) -> str:
+    """Render `key -> value` pairs as a sorted Apple `.strings` file."""
+    lines = [
+        f'"{escape_strings(key)}" = "{escape_strings(messages[key])}";'
+        for key in sorted(messages)
+    ]
+    lines.append("")
+    return "\n".join(lines)

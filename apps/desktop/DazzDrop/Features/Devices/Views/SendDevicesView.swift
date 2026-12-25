@@ -4,6 +4,7 @@ import SwiftUI
 /// active draft banner + online multi-protocol device grid/list + offline trusted devices.
 struct SendDevicesView: View {
   @ObservedObject var store: RuntimeStore
+  @ObservedObject private var appLocale = AppLocale.shared
   let searchText: String
   let onOpenDropShelf: () -> Void
 
@@ -58,7 +59,11 @@ struct SendDevicesView: View {
   private var quickPickerSection: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 10) {
-        quickTile(title: "选择文件", subtitle: "支持多选", symbol: "doc.badge.plus") {
+        quickTile(
+          title: LocaleKeys.send.tile.files.tr(),
+          subtitle: LocaleKeys.send.tile.filesSub.tr(),
+          symbol: "doc.badge.plus"
+        ) {
           let items = DesktopPlatformServices.pickFiles()
           if !items.isEmpty {
             Task {
@@ -67,7 +72,11 @@ struct SendDevicesView: View {
             }
           }
         }
-        quickTile(title: "选择文件夹", subtitle: "保持目录结构", symbol: "folder.badge.plus") {
+        quickTile(
+          title: LocaleKeys.send.tile.folders.tr(),
+          subtitle: LocaleKeys.send.tile.foldersSub.tr(),
+          symbol: "folder.badge.plus"
+        ) {
           let items = DesktopPlatformServices.pickFolders()
           if !items.isEmpty {
             Task {
@@ -76,11 +85,19 @@ struct SendDevicesView: View {
             }
           }
         }
-        quickTile(title: "文本或链接", subtitle: "快速发送片段", symbol: "text.bubble") {
+        quickTile(
+          title: LocaleKeys.send.tile.text.tr(),
+          subtitle: LocaleKeys.send.tile.textSub.tr(),
+          symbol: "text.bubble"
+        ) {
           textInput = ""
           showTextComposer = true
         }
-        quickTile(title: "发送剪贴板", subtitle: "单次快照", symbol: "doc.on.clipboard") {
+        quickTile(
+          title: LocaleKeys.send.tile.clipboard.tr(),
+          subtitle: LocaleKeys.send.tile.clipboardSub.tr(),
+          symbol: "doc.on.clipboard"
+        ) {
           Task {
             await store.triggerClipboardSnapshotSend(targetDevice: store.selectedDevice)
             if store.activeDraft != nil {
@@ -97,8 +114,8 @@ struct SendDevicesView: View {
           )
         Text(
           isStageDropTargeted
-            ? "松开鼠标即可暂存至投放架"
-            : "也可以直接将文件、文件夹或文本拖放到此处或任意设备卡片"
+            ? LocaleKeys.send.drop.active.tr()
+            : LocaleKeys.send.drop.idle.tr()
         )
         .font(.caption)
         .foregroundColor(
@@ -175,7 +192,7 @@ struct SendDevicesView: View {
       Image(systemName: "tray.full.fill")
         .foregroundColor(DesignTokens.brandPrimary)
       Text(
-        "投放架已暂存 \(draft.itemCount) 项 · \(DazzDropFormatter.bytes(draft.totalBytes))"
+        LocaleKeys.send.draftStrip.tr(draft.itemCount, DazzDropFormatter.bytes(draft.totalBytes))
       )
       .font(.subheadline.weight(.medium))
       .foregroundColor(DesignTokens.inkPrimary)
@@ -183,13 +200,13 @@ struct SendDevicesView: View {
         ProtocolBadgeView(proto: targetProto, highlighted: true)
       }
       Spacer()
-      Button("打开投放架") {
+      Button(LocaleKeys.tray.openShelf.tr()) {
         onOpenDropShelf()
       }
       .buttonStyle(.borderedProminent)
       .tint(DesignTokens.brandPrimary)
       .controlSize(.small)
-      Button("清空") {
+      Button(LocaleKeys.common.clear.tr()) {
         Task { await store.clearDraft() }
       }
       .controlSize(.small)
@@ -203,14 +220,14 @@ struct SendDevicesView: View {
   private var onlineDevicesSection: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("附近在线设备 (\(filteredOnline.count))")
+        Text(LocaleKeys.send.onlineDevices.tr(filteredOnline.count))
           .font(.headline)
           .foregroundColor(DesignTokens.inkPrimary)
         Spacer()
         Button {
           store.showManualProbeModal = true
         } label: {
-          Label("手动连接地址", systemImage: "network")
+          Label(LocaleKeys.send.manualConnect.tr(), systemImage: "network")
             .font(.caption)
         }
         .controlSize(.small)
@@ -218,7 +235,7 @@ struct SendDevicesView: View {
         Button {
           Task { await store.refreshDiscovery() }
         } label: {
-          Label("刷新", systemImage: "arrow.clockwise")
+          Label(LocaleKeys.common.refresh.tr(), systemImage: "arrow.clockwise")
             .font(.caption)
         }
         .controlSize(.small)
@@ -237,20 +254,24 @@ struct SendDevicesView: View {
           Image(systemName: "wifi.exclamationmark")
             .font(.system(size: 28))
             .foregroundColor(DesignTokens.inkMuted.opacity(0.6))
-          Text(searchText.isEmpty ? "暂未发现附近在线设备" : "没有匹配的设备")
-            .font(.subheadline.weight(.medium))
-            .foregroundColor(DesignTokens.inkMuted)
-          Text("请确保双方连接到同一局域网并开启了可见性，或通过手动地址 / 配对连接。")
+          Text(
+            searchText.isEmpty
+              ? LocaleKeys.send.emptyOnline.tr()
+              : LocaleKeys.send.emptySearch.tr()
+          )
+          .font(.subheadline.weight(.medium))
+          .foregroundColor(DesignTokens.inkMuted)
+          Text(LocaleKeys.send.emptyHint.tr())
             .font(.caption)
             .foregroundColor(DesignTokens.inkMuted)
           HStack(spacing: 10) {
-            Button("刷新发现") {
+            Button(LocaleKeys.send.refreshDiscovery.tr()) {
               Task { await store.refreshDiscovery() }
             }
-            Button("手动输入地址") {
+            Button(LocaleKeys.send.manualAddress.tr()) {
               store.showManualProbeModal = true
             }
-            Button("扫码/短码配对") {
+            Button(LocaleKeys.send.pairQr.tr()) {
               store.showPairingModal = true
             }
             .buttonStyle(.borderedProminent)
@@ -292,10 +313,10 @@ struct SendDevicesView: View {
   private var offlineTrustedSection: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("离线已信任设备 (\(filteredOfflineTrusted.count))")
+        Text(LocaleKeys.send.offlineTrusted.tr(filteredOfflineTrusted.count))
           .font(.headline)
           .foregroundColor(DesignTokens.inkPrimary)
-        Text("仅显示 DazzDrop 已配对设备")
+        Text(LocaleKeys.send.offlineTrustedNote.tr())
           .font(.caption)
           .foregroundColor(DesignTokens.inkMuted)
         Spacer()
@@ -351,7 +372,7 @@ struct SendDevicesView: View {
 
   private var textComposerSheet: some View {
     VStack(alignment: .leading, spacing: 14) {
-      Text("发送文本或链接")
+      Text(LocaleKeys.send.textComposer.title.tr())
         .font(.headline)
         .foregroundColor(DesignTokens.inkPrimary)
       TextEditor(text: $textInput)
@@ -364,8 +385,8 @@ struct SendDevicesView: View {
         )
       HStack {
         Spacer()
-        Button("取消") { showTextComposer = false }
-        Button("加入投放架") {
+        Button(LocaleKeys.common.cancel.tr()) { showTextComposer = false }
+        Button(LocaleKeys.send.textComposer.addShelf.tr()) {
           let trimmed = textInput.trimmingCharacters(in: .whitespacesAndNewlines)
           guard !trimmed.isEmpty else { return }
           let item: DraftItemInput

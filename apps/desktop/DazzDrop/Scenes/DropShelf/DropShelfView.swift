@@ -4,6 +4,7 @@ import SwiftUI
 /// per-transfer protocol selection, live `ProtocolAdapterCapabilities` precheck, and send / share-to-web.
 struct DropShelfView: View {
   @ObservedObject var store: RuntimeStore
+  @ObservedObject private var appLocale = AppLocale.shared
 
   @State private var selectedTargetDeviceId: String? = nil
   @State private var selectedWebSessionId: String? = nil
@@ -82,18 +83,20 @@ struct DropShelfView: View {
       HStack(spacing: 8) {
         Image(systemName: "tray.full.fill")
           .foregroundColor(DesignTokens.brandPrimary)
-        Text("悬浮投放架")
+        Text(LocaleKeys.shelf.title.tr())
           .font(.headline)
           .foregroundColor(DesignTokens.inkPrimary)
       }
       Spacer()
       if let draft = store.activeDraft {
-        Text("\(draft.itemCount) 项 · \(DazzDropFormatter.bytes(draft.totalBytes))")
-          .font(.caption.monospacedDigit())
-          .foregroundColor(DesignTokens.brandAccent)
-          .padding(.horizontal, 8)
-          .padding(.vertical, 3)
-          .background(DesignTokens.brandTint, in: RoundedRectangle(cornerRadius: 999))
+        Text(
+          "\(LocaleKeys.common.itemsCount.tr(draft.itemCount)) · \(DazzDropFormatter.bytes(draft.totalBytes))"
+        )
+        .font(.caption.monospacedDigit())
+        .foregroundColor(DesignTokens.brandAccent)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(DesignTokens.brandTint, in: RoundedRectangle(cornerRadius: 999))
       }
     }
   }
@@ -118,7 +121,7 @@ struct DropShelfView: View {
                       .font(.caption2.monospacedDigit())
                       .foregroundColor(DesignTokens.inkMuted)
                     if item.isClipboardSnapshot {
-                      Text("剪贴板")
+                      Text(LocaleKeys.shelf.clipboardTag.tr())
                         .font(.caption2)
                         .foregroundColor(DesignTokens.brandAccent)
                     }
@@ -151,10 +154,10 @@ struct DropShelfView: View {
             .foregroundColor(
               isDropTargeted ? DesignTokens.brandPrimary : DesignTokens.inkMuted.opacity(0.6)
             )
-          Text(isDropTargeted ? "松开即可加入暂存" : "拖入文件、文件夹或文本")
+          Text(isDropTargeted ? LocaleKeys.shelf.dropActive.tr() : LocaleKeys.shelf.dropIdle.tr())
             .font(.subheadline.weight(.medium))
             .foregroundColor(isDropTargeted ? DesignTokens.brandAccent : DesignTokens.inkPrimary)
-          Text("支持从多个窗口分次收集，统一选定目标与协议后发出")
+          Text(LocaleKeys.shelf.dropDesc.tr())
             .font(.caption2)
             .foregroundColor(DesignTokens.inkMuted)
             .multilineTextAlignment(.center)
@@ -187,7 +190,7 @@ struct DropShelfView: View {
         let items = DesktopPlatformServices.pickFiles()
         if !items.isEmpty { Task { await store.stageItemsInDraft(items) } }
       } label: {
-        Label("文件", systemImage: "doc.badge.plus")
+        Label(LocaleKeys.itemKind.file.tr(), systemImage: "doc.badge.plus")
           .font(.caption)
       }
       .controlSize(.small)
@@ -196,7 +199,7 @@ struct DropShelfView: View {
         let items = DesktopPlatformServices.pickFolders()
         if !items.isEmpty { Task { await store.stageItemsInDraft(items) } }
       } label: {
-        Label("文件夹", systemImage: "folder.badge.plus")
+        Label(LocaleKeys.itemKind.directory.tr(), systemImage: "folder.badge.plus")
           .font(.caption)
       }
       .controlSize(.small)
@@ -205,7 +208,7 @@ struct DropShelfView: View {
         textInput = ""
         showTextSheet = true
       } label: {
-        Label("文本", systemImage: "text.bubble")
+        Label(LocaleKeys.itemKind.text.tr(), systemImage: "text.bubble")
           .font(.caption)
       }
       .controlSize(.small)
@@ -215,15 +218,15 @@ struct DropShelfView: View {
         case .empty:
           store.bannerNotice = BannerNotice(
             tone: .info,
-            title: "剪贴板为空",
-            message: "当前剪贴板没有可粘贴的文本、链接或文件。",
+            title: LocaleKeys.notice.clipboardEmpty.title.tr(),
+            message: LocaleKeys.notice.clipboardEmpty.paste.tr(),
             action: .none
           )
         case .items(let items):
           Task { await store.stageItemsInDraft(items) }
         }
       } label: {
-        Label("粘贴", systemImage: "doc.on.clipboard")
+        Label(LocaleKeys.shelf.paste.tr(), systemImage: "doc.on.clipboard")
           .font(.caption)
       }
       .controlSize(.small)
@@ -235,12 +238,12 @@ struct DropShelfView: View {
   private var targetAndProtocolPicker: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Text("目标设备")
+        Text(LocaleKeys.shelf.targetDevice.tr())
           .font(.caption.weight(.medium))
           .foregroundColor(DesignTokens.inkMuted)
         Spacer()
         if store.onlineDevices.isEmpty && pairedWebSessions.isEmpty {
-          Text("暂无在线目标")
+          Text(LocaleKeys.shelf.noTarget.tr())
             .font(.caption)
             .foregroundColor(DesignTokens.inkMuted)
         } else {
@@ -267,12 +270,17 @@ struct DropShelfView: View {
             )
           ) {
             ForEach(store.onlineDevices) { device in
-              Text(device.displayName + (device.keyMismatch ? "（密钥异常）" : ""))
-                .tag(device.deviceId)
+              Text(
+                device.displayName
+                  + (device.keyMismatch ? LocaleKeys.shelf.keyMismatchSuffix.tr() : "")
+              )
+              .tag(device.deviceId)
             }
             ForEach(pairedWebSessions) { session in
-              Text("网页访客：\(session.pairedGuestLabel ?? session.pairingCode)")
-                .tag("web:\(session.sessionId)")
+              Text(
+                LocaleKeys.shelf.webGuestPrefix.tr(session.pairedGuestLabel ?? session.pairingCode)
+              )
+              .tag("web:\(session.sessionId)")
             }
           }
           .labelsHidden()
@@ -283,7 +291,7 @@ struct DropShelfView: View {
       if selectedWebSessionId == nil, let device = selectedDevice {
         let sendable = store.sendableProtocols(for: device)
         HStack {
-          Text("发送协议")
+          Text(LocaleKeys.device.inspector.sendProtocol.tr())
             .font(.caption.weight(.medium))
             .foregroundColor(DesignTokens.inkMuted)
           Spacer()
@@ -301,8 +309,12 @@ struct DropShelfView: View {
               )
             ) {
               ForEach(sendable, id: \.self) { proto in
-                Text(proto.displayName + (proto == device.preferredProtocol ? "（推荐）" : ""))
-                  .tag(proto)
+                Text(
+                  proto.displayName
+                    + (proto == device.preferredProtocol
+                      ? LocaleKeys.common.recommendedSuffix.tr() : "")
+                )
+                .tag(proto)
               }
             }
             .labelsHidden()
@@ -323,13 +335,13 @@ struct DropShelfView: View {
           Image(systemName: "exclamationmark.triangle.fill")
             .font(.caption)
             .foregroundColor(DesignTokens.statusWarning)
-          Text(capabilityPrecheck.reason ?? "所选协议不支持当前暂存内容。")
+          Text(capabilityPrecheck.reason ?? LocaleKeys.shelf.precheckFallback.tr())
             .font(.caption)
             .foregroundColor(DesignTokens.inkPrimary)
         }
         if !capabilityPrecheck.suggestedProtocols.isEmpty {
           HStack(spacing: 6) {
-            Text("改用：")
+            Text(LocaleKeys.shelf.switchTo.tr())
               .font(.caption2)
               .foregroundColor(DesignTokens.inkMuted)
             ForEach(capabilityPrecheck.suggestedProtocols, id: \.self) { alt in
@@ -358,19 +370,19 @@ struct DropShelfView: View {
       && (selectedWebSessionId != nil || (selectedDevice != nil && !targetBlocked))
 
     return HStack(spacing: 8) {
-      Button("清空") {
+      Button(LocaleKeys.common.clear.tr()) {
         Task { await store.clearDraft() }
       }
       .disabled(!hasItems || isSubmitting)
 
-      Button("通过网页分享") {
+      Button(LocaleKeys.shelf.shareWeb.tr()) {
         Task { await store.shareActiveDraftToWeb() }
       }
       .disabled(!hasItems || isSubmitting || store.settings?.allowWebSessions == false)
 
       Spacer()
 
-      Button(isSubmitting ? "发送中..." : "发送") {
+      Button(isSubmitting ? LocaleKeys.common.sending.tr() : LocaleKeys.common.send.tr()) {
         isSubmitting = true
         Task {
           if let wsId = selectedWebSessionId,
@@ -391,7 +403,7 @@ struct DropShelfView: View {
 
   private var textInputSheet: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("添加文本或链接至投放架")
+      Text(LocaleKeys.shelf.addTextTitle.tr())
         .font(.headline)
       TextEditor(text: $textInput)
         .frame(height: 110)
@@ -402,8 +414,8 @@ struct DropShelfView: View {
         )
       HStack {
         Spacer()
-        Button("取消") { showTextSheet = false }
-        Button("添加") {
+        Button(LocaleKeys.common.cancel.tr()) { showTextSheet = false }
+        Button(LocaleKeys.common.add.tr()) {
           let trimmed = textInput.trimmingCharacters(in: .whitespacesAndNewlines)
           guard !trimmed.isEmpty else { return }
           let item: DraftItemInput

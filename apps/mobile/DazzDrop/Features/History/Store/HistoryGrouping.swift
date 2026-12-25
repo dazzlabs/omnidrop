@@ -10,6 +10,15 @@ public enum HistoryDirectionFilter: String, Hashable, Sendable {
 public enum HistoryGrouping {
   private static let dayOrder = ["今天", "昨天", "更早"]
 
+  public static func localizedDayTitle(_ day: String) -> String {
+    switch day {
+    case "今天": return LocaleKeys.common.today.tr()
+    case "昨天": return LocaleKeys.common.yesterday.tr()
+    case "更早": return LocaleKeys.common.earlier.tr()
+    default: return day
+    }
+  }
+
   public static func group(_ records: [MockTransferRecord]) -> [MockHistoryGroup] {
     var buckets: [String: [MockTransferRecord]] = [:]
     for item in records {

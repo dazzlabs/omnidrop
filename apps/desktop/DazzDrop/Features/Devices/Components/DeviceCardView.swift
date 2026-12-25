@@ -51,7 +51,7 @@ struct DeviceCardView: View {
               .foregroundColor(DesignTokens.inkMuted)
               .lineLimit(1)
           } else if !device.isOnline {
-            Text("当前离线 · 需在线传输")
+            Text(LocaleKeys.device.offlineHint.tr())
               .font(.caption2)
               .foregroundColor(DesignTokens.inkMuted)
           }
@@ -64,7 +64,7 @@ struct DeviceCardView: View {
         HStack(spacing: 4) {
           Image(systemName: "exclamationmark.triangle.fill")
             .font(.caption2)
-          Text("密钥已变更，已暂停直投")
+          Text(LocaleKeys.device.keyChangedPaused.tr())
             .font(.caption2.weight(.medium))
         }
         .foregroundColor(DesignTokens.statusDanger)
@@ -115,17 +115,17 @@ struct DeviceCardView: View {
       Image(systemName: "exclamationmark.shield.fill")
         .font(.caption)
         .foregroundColor(DesignTokens.statusDanger)
-        .help("设备密钥变更")
+        .help(LocaleKeys.device.keyChangedHelp.tr())
     } else if device.trustLevel == .trusted {
       Image(systemName: "checkmark.shield.fill")
         .font(.caption)
         .foregroundColor(DesignTokens.brandPrimary)
-        .help("已信任的 DazzDrop 设备")
+        .help(LocaleKeys.device.trustedHelp.tr())
     } else if device.trustLevel == .blocked {
       Image(systemName: "nosign")
         .font(.caption)
         .foregroundColor(DesignTokens.statusDanger)
-        .help("已屏蔽")
+        .help(LocaleKeys.trust.blocked.tr())
     }
   }
 }

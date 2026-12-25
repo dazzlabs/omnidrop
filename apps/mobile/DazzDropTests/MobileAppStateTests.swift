@@ -9,8 +9,8 @@ final class MobileAppStateTests: XCTestCase {
     XCTAssertEqual(state.tab, .receive)
     XCTAssertFalse(state.discoverable)
     XCTAssertTrue(state.isTemporarilyVisibleOnReceive)
-    XCTAssertEqual(state.receiveCardVisibilityText, "暂时对所有人可见")
-    XCTAssertEqual(state.persistentVisibilitySummary, "任何人都不可以")
+    XCTAssertEqual(state.receiveCardVisibilityText, LocaleKeys.visibility.tempEveryone.tr())
+    XCTAssertEqual(state.persistentVisibilitySummary, LocaleKeys.visibility.nobody.tr())
 
     // Leaving Receive tab drops temporary everyone-visibility and notifies user.
     state.selectTab(.send)
@@ -21,8 +21,8 @@ final class MobileAppStateTests: XCTestCase {
     // Turning on persistent visibility keeps device visible on all tabs.
     state.discoverable = true
     state.visibilityScope = .trustedOnly
-    XCTAssertEqual(state.persistentVisibilitySummary, "仅信任设备可见")
-    XCTAssertEqual(state.receiveCardVisibilityText, "仅信任设备可见")
+    XCTAssertEqual(state.persistentVisibilitySummary, LocaleKeys.visibility.trustedOnly.short.tr())
+    XCTAssertEqual(state.receiveCardVisibilityText, LocaleKeys.visibility.trustedOnly.short.tr())
   }
 
   func testFolderPrecheckBlocksAirDropAndSuggestsDazzDrop() {
@@ -124,10 +124,14 @@ final class MobileAppStateTests: XCTestCase {
     try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: tempDir) }
 
+    let previousLocale = AppLocale.shared.languageCode
+    defer { AppLocale.shared.setLocale(previousLocale) }
+
     let fileURL = tempDir.appendingPathComponent("mobile_ui_state.json")
     let writer = AppState(storageURL: fileURL)
     writer.themeFamily = .frost
     writer.themeMode = .dark
+    writer.appLocale = "ja"
     writer.deviceDisplayName = "测试机"
     writer.discoverable = true
     writer.visibilityScope = .everyoneAlways
@@ -136,6 +140,7 @@ final class MobileAppStateTests: XCTestCase {
     let reader = AppState(storageURL: fileURL)
     XCTAssertEqual(reader.themeFamily, .frost)
     XCTAssertEqual(reader.themeMode, .dark)
+    XCTAssertEqual(reader.appLocale, "ja")
     XCTAssertEqual(reader.deviceDisplayName, "测试机")
     XCTAssertTrue(reader.discoverable)
     XCTAssertEqual(reader.visibilityScope, .everyoneAlways)

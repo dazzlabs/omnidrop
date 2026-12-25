@@ -5,6 +5,7 @@ import SwiftUI
 /// joining via code/payload, and 6-digit SAS code confirmation.
 struct PairingModalView: View {
   @ObservedObject var store: RuntimeStore
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.dismiss) private var dismiss
 
   @State private var modeTab: Int = 0
@@ -18,15 +19,15 @@ struct PairingModalView: View {
     VStack(alignment: .leading, spacing: 16) {
       HStack {
         VStack(alignment: .leading, spacing: 2) {
-          Text("配对 DazzDrop 设备")
+          Text(LocaleKeys.pairing.title.tr())
             .font(.title3.weight(.semibold))
             .foregroundColor(DesignTokens.inkPrimary)
-          Text("建立长期加密身份信任，后续可启用自动接收")
+          Text(LocaleKeys.pairing.subtitle.tr())
             .font(.caption)
             .foregroundColor(DesignTokens.inkMuted)
         }
         Spacer()
-        Button("关闭") {
+        Button(LocaleKeys.common.close.tr()) {
           if store.activePairingSession != nil {
             Task { await store.rejectPairing() }
           }
@@ -66,8 +67,8 @@ struct PairingModalView: View {
         sasVerificationView(session: session)
       } else {
         Picker("", selection: $modeTab) {
-          Text("展示邀请码").tag(0)
-          Text("输入配对码").tag(1)
+          Text(LocaleKeys.pairing.tab.invite.tr()).tag(0)
+          Text(LocaleKeys.pairing.tab.join.tr()).tag(1)
         }
         .pickerStyle(.segmented)
         .labelsHidden()
@@ -100,9 +101,9 @@ struct PairingModalView: View {
             .opacity(isExpired ? 0.2 : 1.0)
           if isExpired {
             VStack(spacing: 8) {
-              Text("邀请码已过期")
+              Text(LocaleKeys.pairing.inviteExpired.tr())
                 .font(.subheadline.weight(.semibold))
-              Button("刷新邀请码") {
+              Button(LocaleKeys.pairing.refreshInvite.tr()) {
                 Task { await store.createPairingInvitation() }
               }
               .buttonStyle(.borderedProminent)
@@ -112,7 +113,7 @@ struct PairingModalView: View {
         }
 
         VStack(spacing: 6) {
-          Text("配对短码")
+          Text(LocaleKeys.pairing.shortCode.tr())
             .font(.caption)
             .foregroundColor(DesignTokens.inkMuted)
           HStack(spacing: 10) {
@@ -120,7 +121,7 @@ struct PairingModalView: View {
               .font(.system(size: 24, weight: .bold, design: .monospaced))
               .tracking(3)
               .foregroundColor(DesignTokens.brandAccent)
-            Button(copiedCode ? "已复制" : "复制") {
+            Button(copiedCode ? LocaleKeys.common.copied.tr() : LocaleKeys.common.copy.tr()) {
               DesktopPlatformServices.copyToClipboard(invite.pairingCode)
               copiedCode = true
               DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
@@ -129,20 +130,24 @@ struct PairingModalView: View {
             }
             .controlSize(.small)
           }
-          Text("有效期剩余：\(DazzDropFormatter.countdown(until: invite.expiresAt, now: now))")
-            .font(.caption2.monospacedDigit())
-            .foregroundColor(DesignTokens.inkMuted)
+          Text(
+            LocaleKeys.pairing.expiresIn.tr(
+              DazzDropFormatter.countdown(until: invite.expiresAt, now: now)
+            )
+          )
+          .font(.caption2.monospacedDigit())
+          .foregroundColor(DesignTokens.inkMuted)
         }
 
         HStack {
           Spacer()
-          Button("刷新邀请码") {
+          Button(LocaleKeys.pairing.refreshInvite.tr()) {
             Task { await store.createPairingInvitation() }
           }
           .controlSize(.small)
         }
       } else {
-        ProgressView("正在生成配对邀请...")
+        ProgressView(LocaleKeys.pairing.generating.tr())
           .frame(height: 180)
       }
     }
@@ -151,15 +156,15 @@ struct PairingModalView: View {
 
   private var joinCodeView: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("输入对方显示的配对短码或二维码内容")
+      Text(LocaleKeys.pairing.joinPrompt.tr())
         .font(.caption)
         .foregroundColor(DesignTokens.inkMuted)
-      TextField("例如：ABCD-1234", text: $codeInput)
+      TextField(LocaleKeys.pairing.joinPlaceholder.tr(), text: $codeInput)
         .textFieldStyle(.roundedBorder)
         .font(.body.monospaced())
       HStack {
         Spacer()
-        Button("发起配对") {
+        Button(LocaleKeys.pairing.start.tr()) {
           Task { await store.joinPairing(codeOrPayload: codeInput) }
         }
         .buttonStyle(.borderedProminent)
@@ -175,12 +180,12 @@ struct PairingModalView: View {
       HStack(spacing: 8) {
         Image(systemName: "checkmark.shield.fill")
           .foregroundColor(DesignTokens.brandPrimary)
-        Text("正在与 \(session.resolvedDisplayName) 配对")
+        Text(LocaleKeys.pairing.sas.heading.tr(session.resolvedDisplayName))
           .font(.headline)
           .foregroundColor(DesignTokens.inkPrimary)
       }
 
-      Text("请核对两台设备上显示的 6 位安全验证码是否完全一致：")
+      Text(LocaleKeys.pairing.sas.prompt.tr())
         .font(.caption)
         .foregroundColor(DesignTokens.inkMuted)
 
@@ -194,7 +199,7 @@ struct PairingModalView: View {
 
       if !session.resolvedFingerprint.isEmpty {
         VStack(alignment: .leading, spacing: 3) {
-          Text("设备身份指纹")
+          Text(LocaleKeys.pairing.sas.fingerprint.tr())
             .font(.caption2)
             .foregroundColor(DesignTokens.inkMuted)
           Text(session.resolvedFingerprint)
@@ -208,12 +213,12 @@ struct PairingModalView: View {
       }
 
       HStack(spacing: 10) {
-        Button("不一致 / 取消") {
+        Button(LocaleKeys.pairing.sas.reject.tr()) {
           Task { await store.rejectPairing() }
         }
         .frame(maxWidth: .infinity)
 
-        Button("一致并信任") {
+        Button(LocaleKeys.pairing.sas.confirm.tr()) {
           Task { await store.confirmPairing() }
         }
         .buttonStyle(.borderedProminent)

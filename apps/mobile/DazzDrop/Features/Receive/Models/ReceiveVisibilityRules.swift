@@ -10,25 +10,25 @@ public enum VisibilityScope: String, CaseIterable, Identifiable, Codable, Sendab
 
   public var title: String {
     switch self {
-    case .trustedOnly: "仅已信任设备"
-    case .everyoneTenMinutes: "所有人（10 分钟内）"
-    case .everyoneAlways: "始终对附近可见"
+    case .trustedOnly: LocaleKeys.visibility.trustedOnly.title.tr()
+    case .everyoneTenMinutes: LocaleKeys.visibility.everyone10m.title.tr()
+    case .everyoneAlways: LocaleKeys.visibility.everyoneAlways.title.tr()
     }
   }
 
   public var subtitle: String {
     switch self {
-    case .trustedOnly: "仅限已完成密钥钉扎的 DazzDrop 信任设备"
-    case .everyoneTenMinutes: "10 分钟内对附近的所有人可见"
-    case .everyoneAlways: "持续对附近设备可见，陌生请求仍需手动确认"
+    case .trustedOnly: LocaleKeys.visibility.trustedOnly.subtitle.tr()
+    case .everyoneTenMinutes: LocaleKeys.visibility.everyone10m.subtitle.tr()
+    case .everyoneAlways: LocaleKeys.visibility.everyoneAlways.subtitle.tr()
     }
   }
 
   public var shortSummary: String {
     switch self {
-    case .trustedOnly: "仅信任设备可见"
-    case .everyoneTenMinutes: "对所有人可见（10 分钟内）"
-    case .everyoneAlways: "始终对附近可见"
+    case .trustedOnly: LocaleKeys.visibility.trustedOnly.short.tr()
+    case .everyoneTenMinutes: LocaleKeys.visibility.everyone10m.short.tr()
+    case .everyoneAlways: LocaleKeys.visibility.everyoneAlways.short.tr()
     }
   }
 }
@@ -61,15 +61,15 @@ public enum ReceiveVisibilityRules {
     autoAcceptPolicy: AutoAcceptPolicy
   ) -> String {
     if autoAcceptPolicy == .neverReceive {
-      return "已暂停接收内容"
+      return LocaleKeys.visibility.pausedContent.tr()
     }
     if discoverable {
       return scope.shortSummary
     }
     if tab == .receive {
-      return "暂时对所有人可见"
+      return LocaleKeys.visibility.tempEveryone.tr()
     }
-    return "任何人都不可以"
+    return LocaleKeys.visibility.nobody.tr()
   }
 
   public static func persistentSummary(
@@ -78,10 +78,10 @@ public enum ReceiveVisibilityRules {
     autoAcceptPolicy: AutoAcceptPolicy
   ) -> String {
     if autoAcceptPolicy == .neverReceive {
-      return "已暂停接收"
+      return LocaleKeys.visibility.pausedShort.tr()
     }
     guard discoverable else {
-      return "任何人都不可以"
+      return LocaleKeys.visibility.nobody.tr()
     }
     return scope.shortSummary
   }

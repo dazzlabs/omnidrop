@@ -4,6 +4,7 @@ import SwiftUI
 /// discoverable toggle, save directory & auto-accept policy strip, pending offers, and recent received items.
 struct ReceiveHubView: View {
   @ObservedObject var store: RuntimeStore
+  @ObservedObject private var appLocale = AppLocale.shared
 
   @State private var isEditingName: Bool = false
   @State private var draftName: String = ""
@@ -50,18 +51,18 @@ struct ReceiveHubView: View {
         VStack(alignment: .leading, spacing: 4) {
           HStack(spacing: 8) {
             if isEditingName {
-              TextField("输入设备名称", text: $draftName)
+              TextField(LocaleKeys.settings.identity.namePlaceholder.tr(), text: $draftName)
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: 240)
                 .onSubmit { saveDisplayName() }
-              Button("保存") { saveDisplayName() }
+              Button(LocaleKeys.common.save.tr()) { saveDisplayName() }
                 .buttonStyle(.borderedProminent)
                 .tint(DesignTokens.brandPrimary)
                 .controlSize(.small)
-              Button("取消") { isEditingName = false }
+              Button(LocaleKeys.common.cancel.tr()) { isEditingName = false }
                 .controlSize(.small)
             } else {
-              Text(store.identity?.displayName ?? "正在初始化...")
+              Text(store.identity?.displayName ?? LocaleKeys.receive.initializing.tr())
                 .font(.title2.weight(.semibold))
                 .foregroundColor(DesignTokens.inkPrimary)
               Button {
@@ -73,7 +74,7 @@ struct ReceiveHubView: View {
                   .foregroundColor(DesignTokens.inkMuted)
               }
               .buttonStyle(.plain)
-              .help("修改本机名称")
+              .help(LocaleKeys.receive.renameHelp.tr())
             }
           }
 
@@ -82,13 +83,15 @@ struct ReceiveHubView: View {
             let paused = store.settings?.autoAcceptPolicy == .neverReceive
             StatusPillView(
               text: paused
-                ? "已暂停接收"
-                : (discoverable ? "附近设备可见" : "已隐藏可见性"),
+                ? LocaleKeys.receive.status.paused.tr()
+                : (discoverable
+                  ? LocaleKeys.receive.status.visible.tr()
+                  : LocaleKeys.receive.status.hidden.tr()),
               color: paused
                 ? DesignTokens.statusWarning
                 : (discoverable ? DesignTokens.statusSuccess : DesignTokens.inkMuted)
             )
-            Text("已启用 \(store.enabledAdaptersCount) 种协议")
+            Text(LocaleKeys.status.protocolsEnabled.tr(store.enabledAdaptersCount))
               .font(.caption)
               .foregroundColor(DesignTokens.inkMuted)
           }
@@ -98,7 +101,7 @@ struct ReceiveHubView: View {
 
         if let settings = store.settings {
           Toggle(
-            "允许附近发现",
+            LocaleKeys.receive.allowDiscovery.tr(),
             isOn: Binding(
               get: { settings.discoverable },
               set: { newValue in
@@ -129,7 +132,7 @@ struct ReceiveHubView: View {
             .background(DesignTokens.surfaceSoft, in: RoundedRectangle(cornerRadius: 999))
           }
           Spacer()
-          Button("协议设置") {
+          Button(LocaleKeys.recovery.openProtocols.tr()) {
             store.navigateToSettings(section: "protocols")
           }
           .font(.caption)
@@ -152,7 +155,7 @@ struct ReceiveHubView: View {
   private var policyStripCard: some View {
     HStack(spacing: 16) {
       VStack(alignment: .leading, spacing: 4) {
-        Text("默认接收文件夹")
+        Text(LocaleKeys.receive.defaultFolder.tr())
           .font(.caption)
           .foregroundColor(DesignTokens.inkMuted)
         HStack(spacing: 6) {
@@ -172,7 +175,7 @@ struct ReceiveHubView: View {
 
       Spacer()
 
-      Button("更改目录") {
+      Button(LocaleKeys.receive.changeFolder.tr()) {
         if let picked = DesktopPlatformServices.pickReceiveDirectory(
           initialPath: store.settings?.receiveDirectory
         ) {
@@ -187,7 +190,7 @@ struct ReceiveHubView: View {
         .frame(height: 28)
 
       VStack(alignment: .leading, spacing: 4) {
-        Text("入站确认策略")
+        Text(LocaleKeys.receive.inboundPolicy.tr())
           .font(.caption)
           .foregroundColor(DesignTokens.inkMuted)
         Picker(
@@ -224,7 +227,7 @@ struct ReceiveHubView: View {
   private var pendingOffersSection: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("待确认接收 (\(store.incomingOffers.count))")
+        Text(LocaleKeys.receive.pendingOffers.tr(store.incomingOffers.count))
           .font(.headline)
           .foregroundColor(DesignTokens.inkPrimary)
         Spacer()
@@ -242,25 +245,28 @@ struct ReceiveHubView: View {
               ProtocolBadgeView(proto: offer.`protocol`, highlighted: offer.`protocol`.isNative)
             }
             Text(
-              "共 \(offer.transfer.itemCount) 项 · \(DazzDropFormatter.bytes(offer.transfer.totalBytes))"
+              LocaleKeys.receive.offerSummary.tr(
+                offer.transfer.itemCount,
+                DazzDropFormatter.bytes(offer.transfer.totalBytes)
+              )
             )
             .font(.caption)
             .foregroundColor(DesignTokens.inkMuted)
           }
           Spacer()
-          Button("拒绝") {
+          Button(LocaleKeys.common.reject.tr()) {
             Task { await store.rejectOffer(offer) }
           }
           .controlSize(.small)
           if offer.resolvedVerificationCode == nil {
-            Button("接收") {
+            Button(LocaleKeys.common.accept.tr()) {
               Task { await store.acceptOffer(offer) }
             }
             .buttonStyle(.borderedProminent)
             .tint(DesignTokens.brandPrimary)
             .controlSize(.small)
           } else {
-            Text("请在右上角核验码卡片确认")
+            Text(LocaleKeys.receive.verifyTopRight.tr())
               .font(.caption2)
               .foregroundColor(DesignTokens.statusWarning)
           }
@@ -276,11 +282,11 @@ struct ReceiveHubView: View {
   private var recentReceivedSection: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("最近接收")
+        Text(LocaleKeys.receive.recentTitle.tr())
           .font(.headline)
           .foregroundColor(DesignTokens.inkPrimary)
         Spacer()
-        Button("查看全部记录") {
+        Button(LocaleKeys.receive.viewAll.tr()) {
           store.selectedTab = .transfers
         }
         .font(.caption)
@@ -292,10 +298,10 @@ struct ReceiveHubView: View {
           Image(systemName: "tray")
             .font(.system(size: 28))
             .foregroundColor(DesignTokens.inkMuted.opacity(0.6))
-          Text("暂无接收记录")
+          Text(LocaleKeys.receive.emptyTitle.tr())
             .font(.subheadline.weight(.medium))
             .foregroundColor(DesignTokens.inkMuted)
-          Text("附近设备向本机发送文件、文件夹或文本时，会立即显示在这里。")
+          Text(LocaleKeys.receive.emptyDesc.tr())
             .font(.caption)
             .foregroundColor(DesignTokens.inkMuted)
         }

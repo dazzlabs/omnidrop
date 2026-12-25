@@ -5,6 +5,7 @@ import SwiftUI
 /// approve/reject pending browser guest, view paired session, and close.
 struct WebSessionModalView: View {
   @ObservedObject var store: RuntimeStore
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.dismiss) private var dismiss
 
   @State private var selectedMode: WebSessionMode = .bidirectional
@@ -29,15 +30,15 @@ struct WebSessionModalView: View {
     VStack(alignment: .leading, spacing: 16) {
       HStack {
         VStack(alignment: .leading, spacing: 2) {
-          Text("免安装网页会话")
+          Text(LocaleKeys.web.title.tr())
             .font(.title3.weight(.semibold))
             .foregroundColor(DesignTokens.inkPrimary)
-          Text("仅运行于 DazzDrop 端到端加密通道，对方浏览器无需安装应用")
+          Text(LocaleKeys.web.modalSubtitle.tr())
             .font(.caption)
             .foregroundColor(DesignTokens.inkMuted)
         }
         Spacer()
-        Button("关闭窗口") {
+        Button(LocaleKeys.common.closeWindow.tr()) {
           store.showWebSessionModal = false
           dismiss()
         }
@@ -60,13 +61,13 @@ struct WebSessionModalView: View {
     VStack(alignment: .leading, spacing: 14) {
       if store.settings?.allowWebSessions == false {
         VStack(alignment: .leading, spacing: 8) {
-          Text("网页会话总开关已关闭")
+          Text(LocaleKeys.web.disabledTitle.tr())
             .font(.subheadline.weight(.semibold))
             .foregroundColor(DesignTokens.statusWarning)
-          Text("请在“设置 → 发现与网络”中开启网页会话后再创建链接。")
+          Text(LocaleKeys.web.disabledDetail.tr())
             .font(.caption)
             .foregroundColor(DesignTokens.inkMuted)
-          Button("前往设置开启") {
+          Button(LocaleKeys.web.openSettings.tr()) {
             store.showWebSessionModal = false
             store.navigateToSettings(section: "network")
             dismiss()
@@ -79,7 +80,7 @@ struct WebSessionModalView: View {
         .background(DesignTokens.statusWarningTint, in: RoundedRectangle(cornerRadius: 10))
       } else {
         VStack(alignment: .leading, spacing: 6) {
-          Text("数据流向模式")
+          Text(LocaleKeys.web.modeLabel.tr())
             .font(.caption.weight(.medium))
             .foregroundColor(DesignTokens.inkMuted)
           Picker("", selection: $selectedMode) {
@@ -91,16 +92,20 @@ struct WebSessionModalView: View {
           .labelsHidden()
         }
 
-        Toggle("限制本次会话最大传输次数", isOn: $limitTransfers)
+        Toggle(LocaleKeys.web.limitToggle.tr(), isOn: $limitTransfers)
           .font(.subheadline)
         if limitTransfers {
-          Stepper("最多允许 \(maxTransfersCount) 次传输", value: $maxTransfersCount, in: 1...50)
-            .font(.caption)
+          Stepper(
+            LocaleKeys.web.limitStepper.tr(maxTransfersCount),
+            value: $maxTransfersCount,
+            in: 1...50
+          )
+          .font(.caption)
         }
 
         HStack {
           Spacer()
-          Button(isWorking ? "正在创建..." : "创建网页会话") {
+          Button(isWorking ? LocaleKeys.web.creating.tr() : LocaleKeys.web.createAction.tr()) {
             isWorking = true
             Task {
               await store.createWebSession(
@@ -129,9 +134,12 @@ struct WebSessionModalView: View {
           .font(.caption)
           .foregroundColor(DesignTokens.inkMuted)
         Spacer()
-        Text("剩余 \(DazzDropFormatter.countdown(until: session.expiresAt, now: now))")
-          .font(.caption.monospacedDigit())
-          .foregroundColor(DesignTokens.inkMuted)
+        Text(
+          LocaleKeys.web.remaining.tr(
+            DazzDropFormatter.countdown(until: session.expiresAt, now: now))
+        )
+        .font(.caption.monospacedDigit())
+        .foregroundColor(DesignTokens.inkMuted)
       }
 
       if session.state == .active {
@@ -139,7 +147,7 @@ struct WebSessionModalView: View {
           QRCodeImageView(payload: session.qrPayload, size: 168)
 
           VStack(spacing: 4) {
-            Text("接入短码")
+            Text(LocaleKeys.web.accessCode.tr())
               .font(.caption)
               .foregroundColor(DesignTokens.inkMuted)
             Text(session.pairingCode)
@@ -155,7 +163,7 @@ struct WebSessionModalView: View {
               .truncationMode(.middle)
               .foregroundColor(DesignTokens.inkPrimary)
             Spacer()
-            Button(copiedUrl ? "已复制" : "复制链接") {
+            Button(copiedUrl ? LocaleKeys.common.copied.tr() : LocaleKeys.web.copyLink.tr()) {
               DesktopPlatformServices.copyToClipboard(session.accessUrl)
               copiedUrl = true
               DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
@@ -171,7 +179,7 @@ struct WebSessionModalView: View {
 
         if let pending = store.pendingWebPeers[session.sessionId] {
           VStack(alignment: .leading, spacing: 8) {
-            Text("有浏览器访客请求接入")
+            Text(LocaleKeys.web.guestRequestTitle.tr())
               .font(.subheadline.weight(.semibold))
               .foregroundColor(DesignTokens.inkPrimary)
             Text(
@@ -181,7 +189,7 @@ struct WebSessionModalView: View {
             .font(.caption)
             .foregroundColor(DesignTokens.inkMuted)
             HStack(spacing: 10) {
-              Button("拒绝") {
+              Button(LocaleKeys.common.reject.tr()) {
                 Task {
                   await store.rejectWebPeer(
                     sessionId: session.sessionId,
@@ -190,7 +198,7 @@ struct WebSessionModalView: View {
                 }
               }
               .frame(maxWidth: .infinity)
-              Button("允许接入") {
+              Button(LocaleKeys.web.approveGuest.tr()) {
                 Task {
                   await store.approveWebPeer(
                     sessionId: session.sessionId,
@@ -208,15 +216,15 @@ struct WebSessionModalView: View {
         }
       } else if session.state == .paired {
         VStack(alignment: .leading, spacing: 8) {
-          Label("已绑定单个浏览器访客，邀请码已失效", systemImage: "lock.fill")
+          Label(LocaleKeys.web.boundNotice.tr(), systemImage: "lock.fill")
             .font(.subheadline.weight(.medium))
             .foregroundColor(DesignTokens.brandAccent)
           if let label = session.pairedGuestLabel {
-            Text("访客信息：\(label)")
+            Text(LocaleKeys.web.guestInfo.tr(label))
               .font(.caption)
               .foregroundColor(DesignTokens.inkMuted)
           }
-          Text("浏览器上传的文件始终需要您手动确认后才会保存。")
+          Text(LocaleKeys.web.uploadConfirmNote.tr())
             .font(.caption)
             .foregroundColor(DesignTokens.inkMuted)
         }
@@ -227,7 +235,7 @@ struct WebSessionModalView: View {
 
       HStack {
         Spacer()
-        Button("结束会话", role: .destructive) {
+        Button(LocaleKeys.web.endSession.tr(), role: .destructive) {
           Task {
             await store.closeWebSession(sessionId: session.sessionId)
             store.showWebSessionModal = false

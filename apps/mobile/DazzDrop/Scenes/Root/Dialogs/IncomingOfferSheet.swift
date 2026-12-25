@@ -70,7 +70,7 @@ public struct IncomingOfferSheet: View {
               }
 
               if offer.protocolKind.isThirdParty {
-                Text("通过外部互通协议发来，需手动确认后才会保存。")
+                Text(LocaleKeys.receive.offer.thirdPartyHint.tr())
                   .font(.caption)
                   .foregroundColor(palette.fgMuted)
               }
@@ -104,7 +104,7 @@ public struct IncomingOfferSheet: View {
               }
 
               HStack {
-                Text("总计 \(offer.items.count) 项")
+                Text(LocaleKeys.offer.totalItems.tr(offer.items.count))
                   .font(.caption)
                   .foregroundColor(palette.fgMuted)
                 Spacer()
@@ -121,7 +121,7 @@ public struct IncomingOfferSheet: View {
             MobileConcentricCard(backgroundColor: palette.warnSurface) {
               VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                  Text("请核对发送方短核验码")
+                  Text(LocaleKeys.receive.offer.shortCode.tr())
                     .font(.subheadline.weight(.semibold))
                     .foregroundColor(palette.warnFg)
                   Spacer()
@@ -137,7 +137,7 @@ public struct IncomingOfferSheet: View {
                   HStack(spacing: 8) {
                     MobileIcon(verificationConfirmed ? .checkmarkCircleFilled : .circle, size: 20)
                       .foregroundColor(verificationConfirmed ? palette.accentText : palette.fgMuted)
-                    Text("已确认对方设备上的核验码与此处一致")
+                    Text(LocaleKeys.receive.offer.verifyCheckbox.tr())
                       .font(.footnote.weight(.medium))
                       .foregroundColor(palette.fg)
                     Spacer()
@@ -152,10 +152,10 @@ public struct IncomingOfferSheet: View {
           // Single-transfer conflict override
           MobileConcentricCard {
             VStack(alignment: .leading, spacing: 10) {
-              Text("本次同名文件处理")
+              Text(LocaleKeys.offer.conflictHeader.tr())
                 .font(.caption.weight(.semibold))
                 .foregroundColor(palette.fgMuted)
-              Picker("冲突处理", selection: $conflictOverride) {
+              Picker(LocaleKeys.offer.conflictHeader.tr(), selection: $conflictOverride) {
                 ForEach(ConflictPolicy.allCases) { policy in
                   Text(policy.displayName).tag(policy)
                 }
@@ -171,7 +171,7 @@ public struct IncomingOfferSheet: View {
               appState.rejectIncomingOffer(offer)
               dismiss()
             } label: {
-              Text("拒绝")
+              Text(LocaleKeys.common.reject.tr())
                 .font(.body.weight(.semibold))
                 .foregroundColor(palette.fg)
                 .frame(maxWidth: .infinity, minHeight: 48)
@@ -187,11 +187,14 @@ public struct IncomingOfferSheet: View {
               )
               dismiss()
             } label: {
-              Text(requiresVerification ? "核验码一致并接收" : "接收")
-                .font(.body.weight(.semibold))
-                .foregroundColor(canAccept ? palette.onAccent : palette.fgMuted)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .background(canAccept ? palette.accent : palette.fillStrong, in: Capsule())
+              Text(
+                requiresVerification
+                  ? LocaleKeys.receive.offer.verifyAndAccept.tr() : LocaleKeys.common.accept.tr()
+              )
+              .font(.body.weight(.semibold))
+              .foregroundColor(canAccept ? palette.onAccent : palette.fgMuted)
+              .frame(maxWidth: .infinity, minHeight: 48)
+              .background(canAccept ? palette.accent : palette.fillStrong, in: Capsule())
             }
             .buttonStyle(.plain)
             .disabled(!canAccept)
@@ -202,7 +205,7 @@ public struct IncomingOfferSheet: View {
             Button(role: .destructive) {
               showingBlockConfirm = true
             } label: {
-              Text("屏蔽此 DazzDrop 设备")
+              Text(LocaleKeys.offer.blockSender.tr())
                 .font(.footnote.weight(.medium))
                 .foregroundColor(palette.dangerFg)
                 .frame(maxWidth: .infinity)
@@ -214,7 +217,7 @@ public struct IncomingOfferSheet: View {
         .padding(16)
       }
       .background(palette.grouped.ignoresSafeArea())
-      .navigationTitle("收到分享请求")
+      .navigationTitle(LocaleKeys.offer.title.tr())
       .toolbarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -225,15 +228,15 @@ public struct IncomingOfferSheet: View {
         conflictOverride = appState.conflictPolicy
       }
       .confirmationDialog(
-        "屏蔽「\(offer.senderName)」将拒绝当前请求并静默拒收其后续所有 DazzDrop 请求。",
+        LocaleKeys.trusted.blockDialog.message.tr(offer.senderName),
         isPresented: $showingBlockConfirm,
         titleVisibility: .visible
       ) {
-        Button("确认屏蔽", role: .destructive) {
+        Button(LocaleKeys.trusted.blockDialog.confirm.tr(), role: .destructive) {
           appState.setTrustLevel(peerId: offer.peerId, level: .blocked)
           dismiss()
         }
-        Button("取消", role: .cancel) {}
+        Button(LocaleKeys.common.cancel.tr(), role: .cancel) {}
       }
     }
     .mobileSheetDetents(isLarge: false)

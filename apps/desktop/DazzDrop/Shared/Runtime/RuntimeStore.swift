@@ -14,11 +14,11 @@ enum DesktopTab: String, CaseIterable, Identifiable {
 
   var title: String {
     switch self {
-    case .receive: return "接收"
-    case .send: return "发送"
-    case .transfers: return "传输"
-    case .web: return "网页"
-    case .settings: return "设置"
+    case .receive: return LocaleKeys.nav.tab.receive.tr()
+    case .send: return LocaleKeys.nav.tab.send.tr()
+    case .transfers: return LocaleKeys.nav.tab.transfers.tr()
+    case .web: return LocaleKeys.nav.tab.web.tr()
+    case .settings: return LocaleKeys.nav.tab.settings.tr()
     }
   }
 
@@ -182,15 +182,17 @@ final class RuntimeStore: ObservableObject {
     if let info = runtimeInfo {
       let role = info.ownerKind.displayName
       if info.attachedClients > 1 {
-        return "\(role) · \(info.attachedClients) 个客户端"
+        return LocaleKeys.runtime.clientsCount.tr(role, info.attachedClients)
       }
       return role
     }
     if let start = startInfo {
-      let kind = RuntimeOwnerKind(rawValue: start.ownerKind)?.displayName ?? "本地服务"
-      return start.mode == "hosted" ? kind : "已附着至\(kind)"
+      let kind =
+        RuntimeOwnerKind(rawValue: start.ownerKind)?.displayName
+        ?? LocaleKeys.runtime.localService.tr()
+      return start.mode == "hosted" ? kind : LocaleKeys.runtime.attachedTo.tr(kind)
     }
-    return "连接中"
+    return LocaleKeys.runtime.connecting.tr()
   }
 
   var trayIconName: String {
@@ -370,7 +372,7 @@ final class RuntimeStore: ObservableObject {
         activePairingSession = nil
         activePairingInvitation = nil
         pairingError = nil
-        pairingSuccessMessage = "已设为已信任设备"
+        pairingSuccessMessage = LocaleKeys.notice.pairingTrusted.tr()
         await refreshDevicesAndTrust()
       }
 
@@ -558,8 +560,8 @@ final class RuntimeStore: ObservableObject {
     if offer.autoAccepted {
       bannerNotice = BannerNotice(
         tone: .info,
-        title: "正在自动接收",
-        message: "正在自动接收来自 \(offer.resolvedPeerName) 的内容。",
+        title: LocaleKeys.notice.autoAccept.title.tr(),
+        message: LocaleKeys.notice.autoAccept.message.tr(offer.resolvedPeerName),
         action: .none
       )
     } else if !incomingOffers.contains(where: { $0.id == offer.id }) {
@@ -640,11 +642,14 @@ final class RuntimeStore: ObservableObject {
       } else {
         historyTransfers.insert(full, at: 0)
       }
-      let peer = full.peerDisplayName ?? "对端设备"
-      let dirLabel = full.direction == .incoming ? "已接收来自 \(peer) 的内容" : "已发送至 \(peer)"
+      let peer = full.peerDisplayName ?? LocaleKeys.common.peerDevice.tr()
+      let dirLabel =
+        full.direction == .incoming
+        ? LocaleKeys.notice.transferDone.incoming.tr(peer)
+        : LocaleKeys.notice.transferDone.outgoing.tr(peer)
       bannerNotice = BannerNotice(
         tone: .success,
-        title: "传输完成",
+        title: LocaleKeys.notice.transferDone.title.tr(),
         message: dirLabel,
         action: .none
       )
@@ -765,21 +770,21 @@ final class RuntimeStore: ObservableObject {
     if !adapter.enabled || adapter.status == .disabled {
       return CapabilityPrecheckResult(
         isAllowed: false,
-        reason: "\(proto.displayName) 已在设置中停用。",
+        reason: LocaleKeys.precheck.disabled.tr(proto.displayName),
         suggestedProtocols: alternatives
       )
     }
     if adapter.status == .unsupported {
       return CapabilityPrecheckResult(
         isAllowed: false,
-        reason: "当前设备不支持 \(proto.displayName)。",
+        reason: LocaleKeys.precheck.unsupported.tr(proto.displayName),
         suggestedProtocols: alternatives
       )
     }
     if !adapter.directionSupport.canSend {
       return CapabilityPrecheckResult(
         isAllowed: false,
-        reason: "\(proto.displayName) 当前不支持发送。",
+        reason: LocaleKeys.precheck.noSend.tr(proto.displayName),
         suggestedProtocols: alternatives
       )
     }
@@ -788,11 +793,12 @@ final class RuntimeStore: ObservableObject {
       if !adapter.capabilities.supports(kind: kind) {
         let hint =
           alternatives.isEmpty
-          ? "请移除不支持的\(kind.displayName)条目。"
-          : "可改用 \(alternatives.map(\.displayName).joined(separator: " / ")) 发送。"
+          ? LocaleKeys.precheck.removeUnsupported.tr(kind.displayName)
+          : LocaleKeys.precheck.tryAlternatives.tr(
+            alternatives.map(\.displayName).joined(separator: " / "))
         return CapabilityPrecheckResult(
           isAllowed: false,
-          reason: "\(proto.displayName) 不支持发送\(kind.displayName)。\(hint)",
+          reason: LocaleKeys.precheck.kindUnsupported.tr(proto.displayName, kind.displayName, hint),
           suggestedProtocols: alternatives
         )
       }
@@ -801,7 +807,7 @@ final class RuntimeStore: ObservableObject {
     if let limit = adapter.capabilities.maxSingleItemBytes, maxItemBytes > limit {
       return CapabilityPrecheckResult(
         isAllowed: false,
-        reason: "\(proto.displayName) 单个条目超出大小限制（上限 \(DazzDropFormatter.bytes(limit))）。",
+        reason: LocaleKeys.precheck.sizeLimit.tr(proto.displayName, DazzDropFormatter.bytes(limit)),
         suggestedProtocols: alternatives
       )
     }
@@ -817,8 +823,8 @@ final class RuntimeStore: ObservableObject {
       identity = try await client.updateDisplayName(newName)
       bannerNotice = BannerNotice(
         tone: .success,
-        title: "设备名称已更新",
-        message: "新名称将实时同步至已启用的协议发现广播。",
+        title: LocaleKeys.notice.renamed.title.tr(),
+        message: LocaleKeys.notice.renamed.message.tr(),
         action: .none
       )
     } catch {
@@ -894,8 +900,8 @@ final class RuntimeStore: ObservableObject {
       selectedDeviceId = device.deviceId
       bannerNotice = BannerNotice(
         tone: .success,
-        title: "已发现设备",
-        message: "已连接到 \(device.displayName)。",
+        title: LocaleKeys.notice.discovered.title.tr(),
+        message: LocaleKeys.notice.discovered.message.tr(device.displayName),
         action: .none
       )
       return device
@@ -985,8 +991,8 @@ final class RuntimeStore: ObservableObject {
     if !check.isAllowed {
       bannerNotice = BannerNotice(
         tone: .warning,
-        title: "所选协议不支持当前内容",
-        message: check.reason ?? "请改选兼容协议或调整条目。",
+        title: LocaleKeys.notice.unsupportedContent.title.tr(),
+        message: check.reason ?? LocaleKeys.notice.unsupportedContent.fallback.tr(),
         action: .none
       )
       return false
@@ -1083,8 +1089,8 @@ final class RuntimeStore: ObservableObject {
     if !check.isAllowed {
       bannerNotice = BannerNotice(
         tone: .warning,
-        title: "所选协议不支持当前内容",
-        message: check.reason ?? "请改选兼容协议或调整条目。",
+        title: LocaleKeys.notice.unsupportedContent.title.tr(),
+        message: check.reason ?? LocaleKeys.notice.unsupportedContent.fallback.tr(),
         action: .none
       )
       return false
@@ -1119,8 +1125,8 @@ final class RuntimeStore: ObservableObject {
     case .empty:
       bannerNotice = BannerNotice(
         tone: .info,
-        title: "剪贴板为空",
-        message: "当前剪贴板没有可发送的文本、链接或文件。",
+        title: LocaleKeys.notice.clipboardEmpty.title.tr(),
+        message: LocaleKeys.notice.clipboardEmpty.send.tr(),
         action: .none
       )
     case .items(let items):
@@ -1223,8 +1229,8 @@ final class RuntimeStore: ObservableObject {
       selectedTransferId = nil
       bannerNotice = BannerNotice(
         tone: .info,
-        title: "已清空传输记录",
-        message: "历史记录已清除，磁盘上已保存的文件未受影响。",
+        title: LocaleKeys.notice.historyCleared.title.tr(),
+        message: LocaleKeys.notice.historyCleared.message.tr(),
         action: .none
       )
     } catch {
@@ -1263,8 +1269,8 @@ final class RuntimeStore: ObservableObject {
     guard !draftInputs.isEmpty else {
       bannerNotice = BannerNotice(
         tone: .warning,
-        title: "无法重新发送",
-        message: "原始发送条目已不可用，请重新选择文件。",
+        title: LocaleKeys.notice.retryFailed.title.tr(),
+        message: LocaleKeys.notice.retryFailed.message.tr(),
         action: .none
       )
       return
@@ -1279,8 +1285,8 @@ final class RuntimeStore: ObservableObject {
       await stageItemsInDraft(draftInputs, targetProtocol: overrideProtocol)
       bannerNotice = BannerNotice(
         tone: .info,
-        title: "已载入投放架",
-        message: "原目标设备当前不在线，已将条目载入投放架供重新选择目标或协议。",
+        title: LocaleKeys.notice.loadedShelf.title.tr(),
+        message: LocaleKeys.notice.loadedShelf.message.tr(),
         action: .none
       )
     }
@@ -1335,7 +1341,7 @@ final class RuntimeStore: ObservableObject {
     do {
       let fp = session.resolvedFingerprint.isEmpty ? nil : session.resolvedFingerprint
       try await client.confirmPairing(pairingId: session.pairingId, expectedKeyFingerprint: fp)
-      pairingSuccessMessage = "已确认验证码，等待对端完成信任..."
+      pairingSuccessMessage = LocaleKeys.notice.pairingWaitingPeer.tr()
     } catch {
       pairingError = RuntimeErrorMapper.map(error)
     }
@@ -1383,8 +1389,8 @@ final class RuntimeStore: ObservableObject {
     else {
       bannerNotice = BannerNotice(
         tone: .warning,
-        title: "请先移除旧信任并重新配对",
-        message: "当前缺少对端新公钥锚点，建议在设备详情中移除信任记录后重新配对。",
+        title: LocaleKeys.notice.rebindMissingKey.title.tr(),
+        message: LocaleKeys.notice.rebindMissingKey.message.tr(),
         action: .none
       )
       keyMismatchAlert = nil
@@ -1402,8 +1408,8 @@ final class RuntimeStore: ObservableObject {
       await refreshDevicesAndTrust()
       bannerNotice = BannerNotice(
         tone: .success,
-        title: "已更新设备密钥",
-        message: "已重新信任 \(mismatch.displayName ?? mismatch.deviceId)。",
+        title: LocaleKeys.notice.rebound.title.tr(),
+        message: LocaleKeys.notice.rebound.message.tr(mismatch.displayName ?? mismatch.deviceId),
         action: .none
       )
     } catch {
@@ -1500,7 +1506,7 @@ final class RuntimeStore: ObservableObject {
     }
     let hint =
       code == "ADAPTER_PIN_INVALID"
-      ? "PIN 码不正确，请核对接收端显示的 PIN 码后重试。"
+      ? LocaleKeys.pin.invalidHint.tr()
       : nil
     pinPromptContext = PinPromptContext(mode: mode, peerDisplayName: peerName, errorHint: hint)
     return true

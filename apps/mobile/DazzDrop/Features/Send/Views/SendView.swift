@@ -15,6 +15,7 @@ public struct SendView: View {
 private struct SendContentView: View {
   @EnvironmentObject private var appState: AppState
   @ObservedObject var sendController: SendTransferController
+  @ObservedObject private var appLocale = AppLocale.shared
   @Environment(\.mobilePalette) private var palette
 
   @State private var navigationPath: [MobileSettingsRoute] = []
@@ -58,9 +59,9 @@ private struct SendContentView: View {
             .transition(.opacity.combined(with: .move(edge: .top)))
           }
 
-          // Section 1: 设备的显示名称
+          // Section 1: Device display name
           VStack(alignment: .leading, spacing: 8) {
-            MobileSectionHeader("设备的显示名称")
+            MobileSectionHeader(LocaleKeys.receive.section.deviceName.tr())
             DeviceIdentityCard(
               mode: .send,
               onTap: {
@@ -73,17 +74,18 @@ private struct SendContentView: View {
             )
           }
 
-          // Section 2: 选择要分享的文件
+          // Section 2: Select files to share
           FileSelectionCard(sendController: sendController) {
             showingContentPicker = true
           }
 
-          // Section 3: 发送到附近的设备
+          // Section 3: Send to nearby devices
           VStack(alignment: .leading, spacing: 8) {
             MobileSectionHeader(
-              "发送到附近的设备",
+              LocaleKeys.send.nearby.header.tr(),
               trailing: sendController.isScanningNearby
-                ? "正在刷新…" : "已发现 \(appState.visibleNearbyDevices.count) 台"
+                ? LocaleKeys.send.nearby.refreshing.tr()
+                : LocaleKeys.send.nearby.foundCount.tr(appState.visibleNearbyDevices.count)
             )
 
             nearbyDevicesCard
@@ -95,7 +97,7 @@ private struct SendContentView: View {
       }
       .background(palette.grouped.ignoresSafeArea())
       .mobileScrollEdgeSoft()
-      .navigationTitle("DazzDrop")
+      .navigationTitle(LocaleKeys.app.name.tr())
       .mobilePrimaryTitle()
       .toolbar {
         toolbarItems
@@ -113,18 +115,18 @@ private struct SendContentView: View {
         SendConfirmSheet(peer: peer)
           .environment(\.mobilePalette, palette)
       }
-      .alert("修改设备名称", isPresented: $showingRenameAlert) {
-        TextField("设备名称", text: $renameDraft)
-        Button("保存") {
+      .alert(LocaleKeys.send.rename.title.tr(), isPresented: $showingRenameAlert) {
+        TextField(LocaleKeys.send.rename.placeholder.tr(), text: $renameDraft)
+        Button(LocaleKeys.common.save.tr()) {
           let trimmed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
           if !trimmed.isEmpty {
             appState.deviceDisplayName = trimmed
-            appState.showToast("设备名称已更新为「\(trimmed)」")
+            appState.showToast(LocaleKeys.toast.deviceRenamed.tr(trimmed))
           }
         }
-        Button("取消", role: .cancel) {}
+        Button(LocaleKeys.common.cancel.tr(), role: .cancel) {}
       } message: {
-        Text("附近设备在发现或接收时会看到这个名称。")
+        Text(LocaleKeys.send.rename.message.tr())
       }
     }
   }
@@ -140,7 +142,7 @@ private struct SendContentView: View {
             MobileIcon(.refresh, size: 18)
               .foregroundColor(palette.fg)
           }
-          .accessibilityLabel("刷新附近设备")
+          .accessibilityLabel(LocaleKeys.send.nearby.refreshA11y.tr())
         }
 
         ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -158,7 +160,7 @@ private struct SendContentView: View {
             MobileIcon(.refresh, size: 18)
               .foregroundColor(palette.fg)
           }
-          .accessibilityLabel("刷新附近设备")
+          .accessibilityLabel(LocaleKeys.send.nearby.refreshA11y.tr())
 
           MobileSettingsGearButton {
             navigationPath.append(.root)
@@ -190,13 +192,17 @@ private struct SendContentView: View {
           if sendController.isScanningNearby {
             ProgressView()
               .scaleEffect(0.8)
-            Text("正在扫描附近设备…")
+            Text(LocaleKeys.send.nearby.scanning.tr())
               .font(.caption)
               .foregroundColor(palette.fgMuted)
           } else {
-            Text(hasContentReady ? "轻点设备即可发送" : "请先选择要分享的文件")
-              .font(.caption)
-              .foregroundColor(palette.fgMuted)
+            Text(
+              hasContentReady
+                ? LocaleKeys.send.nearby.tapToSend.tr()
+                : LocaleKeys.send.nearby.pickFirst.tr()
+            )
+            .font(.caption)
+            .foregroundColor(palette.fgMuted)
           }
 
           Spacer()
@@ -205,12 +211,12 @@ private struct SendContentView: View {
             if hasContentReady {
               appState.startMockWebSession(mode: .sendToWeb)
             } else {
-              appState.showToast("请先选择要分享的文件，再生成二维码", icon: .qrCode)
+              appState.showToast(LocaleKeys.toast.pickFilesForQr.tr(), icon: .qrCode)
             }
           } label: {
             HStack(spacing: 5) {
               MobileIcon(.qrCode, size: 15)
-              Text("二维码")
+              Text(LocaleKeys.send.nearby.qrButton.tr())
                 .font(.caption.weight(.semibold))
             }
             .foregroundColor(hasContentReady ? palette.accentText : palette.fgFaint)
@@ -219,7 +225,7 @@ private struct SendContentView: View {
             .background(hasContentReady ? palette.accentSurface : palette.fill, in: Capsule())
           }
           .buttonStyle(.plain)
-          .accessibilityLabel("使用二维码分享")
+          .accessibilityLabel(LocaleKeys.send.nearby.qrA11y.tr())
         }
 
         if let verifyTx = outboundVerificationTransfer, let code = verifyTx.verificationCode {
@@ -227,10 +233,10 @@ private struct SendContentView: View {
             MobileIcon(.shieldCheck, size: 17)
               .foregroundColor(palette.warnFg)
             VStack(alignment: .leading, spacing: 2) {
-              Text("正在等待 \(verifyTx.peerDisplayName) 确认")
+              Text(LocaleKeys.send.nearby.waitingConfirm.tr(verifyTx.peerDisplayName))
                 .font(.caption.weight(.semibold))
                 .foregroundColor(palette.fg)
-              Text("请核对对方屏幕显示的短核验码一致")
+              Text(LocaleKeys.send.nearby.verifyCodeHint.tr())
                 .font(.caption2)
                 .foregroundColor(palette.fgMuted)
             }
@@ -249,10 +255,10 @@ private struct SendContentView: View {
           VStack(spacing: 10) {
             MobileIcon(.proximity, size: 28)
               .foregroundColor(palette.fgFaint)
-            Text("未发现附近设备")
+            Text(LocaleKeys.send.nearby.emptyTitle.tr())
               .font(.subheadline.weight(.semibold))
               .foregroundColor(palette.fg)
-            Text("请确认对方已开启接收页面或位于同一局域网")
+            Text(LocaleKeys.send.nearby.emptySubtitle.tr())
               .font(.caption)
               .foregroundColor(palette.fgMuted)
           }
@@ -283,7 +289,7 @@ private struct SendContentView: View {
     }
 
     guard hasContentReady else {
-      appState.showToast("请先选择要分享的文件或文本", icon: .paperclip)
+      appState.showToast(LocaleKeys.toast.pickFilesFirst.tr(), icon: .paperclip)
       return
     }
 

@@ -39,6 +39,8 @@
 	<false/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
+	<key>LSHasLocalizedDisplayName</key>
+	<true/>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSAppTransportSecurity</key>
@@ -51,7 +53,7 @@
 		<string>_dazzdrop._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>DazzDrop 需要访问本地网络以发现附近设备并在局域网内直接传输文件（DazzDrop uses the local network to discover nearby devices and transfer files directly over LAN）。</string>
+	<string>DazzDrop uses the local network to discover nearby devices and transfer files directly over LAN.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 DazzDrop. All rights reserved.</string>
 	<key>NSPrincipalClass</key>

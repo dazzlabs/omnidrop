@@ -59,8 +59,8 @@ public struct PinPromptSheet: View {
 
   private var navigationTitle: String {
     switch mode {
-    case .outboundTransfer: "输入接收验证码"
-    case .configureLocalSend: "LocalSend 接收验证码"
+    case .outboundTransfer: LocaleKeys.pin.title.outbound.tr()
+    case .configureLocalSend: LocaleKeys.pin.title.configure.tr()
     }
   }
 
@@ -72,16 +72,16 @@ public struct PinPromptSheet: View {
             MobileIcon(.lock, size: 19)
               .foregroundColor(palette.accentText)
             VStack(alignment: .leading, spacing: 2) {
-              Text("\(context.peer.displayName) 已开启验证码保护")
+              Text(LocaleKeys.pin.outbound.heading.tr(context.peer.displayName))
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(palette.fg)
-              Text("请输入对方设备上显示的 LocalSend 接收验证码")
+              Text(LocaleKeys.pin.outbound.subtitle.tr())
                 .font(.caption)
                 .foregroundColor(palette.fgMuted)
             }
           }
 
-          SecureField("输入验证码", text: $pinInput)
+          SecureField(LocaleKeys.pin.outbound.placeholder.tr(), text: $pinInput)
             .textFieldStyle(.roundedBorder)
             .mobileNoAutocapitalization()
 
@@ -103,7 +103,7 @@ public struct PinPromptSheet: View {
           verificationPin: code
         )
       } label: {
-        Text("提交并发送")
+        Text(LocaleKeys.pin.outbound.submit.tr())
           .font(.body.weight(.semibold))
           .foregroundColor(
             pinInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -132,12 +132,15 @@ public struct PinPromptSheet: View {
         VStack(alignment: .leading, spacing: 14) {
           Toggle(isOn: $requirePinToggle) {
             VStack(alignment: .leading, spacing: 2) {
-              Text("接收时需要验证码")
+              Text(LocaleKeys.pin.config.toggle.tr())
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(palette.fg)
-              Text(adapter?.pinConfigured == true ? "当前状态：已设置验证码" : "当前状态：未设置")
-                .font(.caption)
-                .foregroundColor(palette.fgMuted)
+              Text(
+                adapter?.pinConfigured == true
+                  ? LocaleKeys.pin.config.statusSet.tr() : LocaleKeys.pin.config.statusUnset.tr()
+              )
+              .font(.caption)
+              .foregroundColor(palette.fgMuted)
             }
           }
           .tint(palette.accent)
@@ -145,13 +148,15 @@ public struct PinPromptSheet: View {
           if requirePinToggle {
             Divider()
             SecureField(
-              adapter?.pinConfigured == true ? "输入新验证码（留空则沿用当前）" : "设置新的接收验证码",
+              adapter?.pinConfigured == true
+                ? LocaleKeys.pin.config.placeholderKeep.tr()
+                : LocaleKeys.pin.config.placeholderNew.tr(),
               text: $pinInput
             )
             .textFieldStyle(.roundedBorder)
             .mobileNoAutocapitalization()
 
-            Text("验证码仅保存于系统安全钥匙串，不会出现在日志或数据库中。")
+            Text(LocaleKeys.pin.config.securityNote.tr())
               .font(.caption2)
               .foregroundColor(palette.fgMuted)
           }
@@ -163,7 +168,7 @@ public struct PinPromptSheet: View {
         appState.updateLocalSendPin(requirePin: requirePinToggle, newPin: pinInput)
         dismiss()
       } label: {
-        Text("保存设置")
+        Text(LocaleKeys.pin.config.save.tr())
           .font(.body.weight(.semibold))
           .foregroundColor(needsInitialPin ? palette.fgMuted : palette.onAccent)
           .frame(maxWidth: .infinity, minHeight: 48)

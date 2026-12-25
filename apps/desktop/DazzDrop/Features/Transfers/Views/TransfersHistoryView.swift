@@ -1,15 +1,24 @@
 import SwiftUI
 
 enum TransferHistoryFilter: String, CaseIterable, Identifiable {
-  case all = "全部"
-  case incoming = "接收"
-  case outgoing = "发送"
+  case all
+  case incoming
+  case outgoing
   var id: String { rawValue }
+
+  var displayName: String {
+    switch self {
+    case .all: return LocaleKeys.transfers.filter.all.tr()
+    case .incoming: return LocaleKeys.transfer.dir.incoming.tr()
+    case .outgoing: return LocaleKeys.transfer.dir.outgoing.tr()
+    }
+  }
 }
 
-/// Active transfers and terminal transfer history view (`传输`).
+/// Active transfers and terminal transfer history view.
 struct TransfersHistoryView: View {
   @ObservedObject var store: RuntimeStore
+  @ObservedObject private var appLocale = AppLocale.shared
   let searchText: String
 
   @State private var filter: TransferHistoryFilter = .all
@@ -28,7 +37,7 @@ struct TransfersHistoryView: View {
       VStack(alignment: .leading, spacing: 18) {
         if !filteredActive.isEmpty {
           VStack(alignment: .leading, spacing: 10) {
-            Text("进行中的传输 (\(filteredActive.count))")
+            Text(LocaleKeys.transfers.activeTitle.tr(filteredActive.count))
               .font(.headline)
               .foregroundColor(DesignTokens.inkPrimary)
 
@@ -48,7 +57,7 @@ struct TransfersHistoryView: View {
 
         VStack(alignment: .leading, spacing: 10) {
           HStack {
-            Text("历史记录 (\(filteredHistory.count))")
+            Text(LocaleKeys.transfers.historyTitle.tr(filteredHistory.count))
               .font(.headline)
               .foregroundColor(DesignTokens.inkPrimary)
 
@@ -56,14 +65,14 @@ struct TransfersHistoryView: View {
 
             Picker("", selection: $filter) {
               ForEach(TransferHistoryFilter.allCases) { item in
-                Text(item.rawValue).tag(item)
+                Text(item.displayName).tag(item)
               }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(width: 170)
 
-            Button("清空记录") {
+            Button(LocaleKeys.transfers.clearHistory.tr()) {
               showClearHistoryConfirm = true
             }
             .controlSize(.small)
@@ -75,10 +84,10 @@ struct TransfersHistoryView: View {
               Image(systemName: "clock.arrow.circlepath")
                 .font(.system(size: 28))
                 .foregroundColor(DesignTokens.inkMuted.opacity(0.6))
-              Text("暂无传输历史")
+              Text(LocaleKeys.transfers.emptyTitle.tr())
                 .font(.subheadline.weight(.medium))
                 .foregroundColor(DesignTokens.inkMuted)
-              Text("通过桌面端或命令行完成的所有传输记录都会汇总显示在这里。")
+              Text(LocaleKeys.transfers.emptyDesc.tr())
                 .font(.caption)
                 .foregroundColor(DesignTokens.inkMuted)
             }
@@ -108,7 +117,7 @@ struct TransfersHistoryView: View {
             if store.historyNextCursor != nil {
               HStack {
                 Spacer()
-                Button("加载更多记录") {
+                Button(LocaleKeys.transfers.loadMore.tr()) {
                   Task { await store.refreshHistory(reset: false) }
                 }
                 .controlSize(.small)
@@ -124,13 +133,13 @@ struct TransfersHistoryView: View {
       .frame(maxWidth: .infinity, alignment: .center)
     }
     .background(DesignTokens.surfaceStage)
-    .alert("清空所有历史记录？", isPresented: $showClearHistoryConfirm) {
-      Button("取消", role: .cancel) {}
-      Button("确认清空", role: .destructive) {
+    .alert(LocaleKeys.transfers.clearAlert.title.tr(), isPresented: $showClearHistoryConfirm) {
+      Button(LocaleKeys.common.cancel.tr(), role: .cancel) {}
+      Button(LocaleKeys.transfers.clearAlert.confirm.tr(), role: .destructive) {
         Task { await store.clearHistory() }
       }
     } message: {
-      Text("此操作仅清除历史记录列表，不会删除磁盘上已保存的任何文件。")
+      Text(LocaleKeys.transfers.clearAlert.message.tr())
     }
   }
 

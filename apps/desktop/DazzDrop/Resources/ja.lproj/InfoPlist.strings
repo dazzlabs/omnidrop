@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "DazzDrop";
+"NSBluetoothAlwaysUsageDescription" = "DazzDropはBluetoothを使用して近くの相互運用デバイスを検出します。";
+"NSLocalNetworkUsageDescription" = "DazzDropはローカルネットワークを使用して近くのデバイスを検出し、ファイルを転送します。";

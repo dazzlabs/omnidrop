@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "全向投送";
+"NSCameraUsageDescription" = "全向投送需要使用相機掃描二維碼，用於裝置配對與連接免安裝網頁會話。";
+"NSLocalNetworkUsageDescription" = "全向投送需要存取區域網路，用於在區網內探索附近裝置並進行點對點加密傳輸。";

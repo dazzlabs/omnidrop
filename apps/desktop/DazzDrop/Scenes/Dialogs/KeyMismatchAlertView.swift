@@ -5,6 +5,7 @@ import SwiftUI
 /// explicit secondary reset requires checkbox acknowledgment.
 struct KeyMismatchAlertView: View {
   @ObservedObject var store: RuntimeStore
+  @ObservedObject private var appLocale = AppLocale.shared
   let mismatch: KeyMismatchInfo
 
   @State private var acknowledgeResetRisk: Bool = false
@@ -22,11 +23,11 @@ struct KeyMismatchAlertView: View {
             .foregroundColor(DesignTokens.statusDanger)
         }
         VStack(alignment: .leading, spacing: 4) {
-          Text("设备身份密钥已变更，连接已自动中止")
+          Text(LocaleKeys.mismatch.title.tr())
             .font(.headline)
             .foregroundColor(DesignTokens.statusDanger)
           Text(
-            "目标设备：\(mismatch.displayName ?? mismatch.deviceId)"
+            LocaleKeys.mismatch.target.tr(mismatch.displayName ?? mismatch.deviceId)
               + (mismatch.channel.map { " · \($0.displayName)" } ?? "")
           )
           .font(.caption)
@@ -34,15 +35,21 @@ struct KeyMismatchAlertView: View {
         }
       }
 
-      Text("该已信任设备出示的身份密钥与本地记录不一致。这可能是对方重装应用或重置身份所致，也存在局域网冒充风险。系统已自动拦截本次连接，不会自动降级或自动接收。")
+      Text(LocaleKeys.mismatch.body.tr())
         .font(.caption)
         .foregroundColor(DesignTokens.inkPrimary)
 
       HStack(alignment: .top, spacing: 10) {
         fingerprintCard(
-          title: "本地已记录指纹", fingerprint: mismatch.pinnedFingerprint, isObserved: false)
+          title: LocaleKeys.mismatch.pinnedFp.tr(),
+          fingerprint: mismatch.pinnedFingerprint,
+          isObserved: false
+        )
         fingerprintCard(
-          title: "当前对端出示指纹", fingerprint: mismatch.observedFingerprint, isObserved: true)
+          title: LocaleKeys.mismatch.observedFp.tr(),
+          fingerprint: mismatch.observedFingerprint,
+          isObserved: true
+        )
       }
 
       Divider()
@@ -51,7 +58,7 @@ struct KeyMismatchAlertView: View {
         Button {
           store.keyMismatchAlert = nil
         } label: {
-          Text("保持拦截并关闭")
+          Text(LocaleKeys.mismatch.keepBlocked.tr())
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
@@ -59,7 +66,7 @@ struct KeyMismatchAlertView: View {
         .controlSize(.large)
 
         Toggle(isOn: $acknowledgeResetRisk) {
-          Text("我已线下核实对方确实重装应用或重置身份，并确认上方新指纹无误")
+          Text(LocaleKeys.mismatch.ackCheckbox.tr())
             .font(.caption)
             .foregroundColor(DesignTokens.inkMuted)
         }
@@ -72,8 +79,12 @@ struct KeyMismatchAlertView: View {
             isResetting = false
           }
         } label: {
-          Text(isResetting ? "正在更新密钥..." : "我已核实对端重装，更新密钥并重新信任")
-            .frame(maxWidth: .infinity)
+          Text(
+            isResetting
+              ? LocaleKeys.mismatch.resetting.tr()
+              : LocaleKeys.mismatch.resetButton.tr()
+          )
+          .frame(maxWidth: .infinity)
         }
         .disabled(!acknowledgeResetRisk || isResetting)
       }
@@ -93,7 +104,7 @@ struct KeyMismatchAlertView: View {
       Text(title)
         .font(.caption2.weight(.semibold))
         .foregroundColor(isObserved ? DesignTokens.statusDanger : DesignTokens.inkMuted)
-      Text(fingerprint.isEmpty ? "无记录" : fingerprint)
+      Text(fingerprint.isEmpty ? LocaleKeys.mismatch.noRecord.tr() : fingerprint)
         .font(.caption.monospaced())
         .foregroundColor(DesignTokens.inkPrimary)
         .textSelection(.enabled)
