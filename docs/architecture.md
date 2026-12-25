@@ -138,8 +138,10 @@ omnidrop/
 │   ├── relay/                                # [planned] Stateless zero-knowledge relay service (omnidrop.dazzlabs.io)
 │   └── web/                                  # [planned] Clientless browser guest web client
 └── scripts/
+    ├── check_architecture.py                 # Verifies Rust DAG, Swift layering/portability & repo hygiene
     ├── codegen.py                            # Regenerates UniFFI Swift bindings + formats Rust & Swift
     ├── format.py                             # Workspace rustfmt + swift-format driver
+    ├── generate_phosphor_icons.py            # Generates pure-SwiftUI Phosphor vector MobileIcon.swift
     └── generate/
         ├── _common.py
         └── runtime_bindings.py               # Builds host cdylib -> uniffi-bindgen -> portable SwiftPM layout
@@ -150,9 +152,9 @@ omnidrop/
 Both SwiftUI Xcode projects follow the `App/` · `Scenes/` · `Features/` · `Shared/` structure:
 
 - `App/` — App entry point, scene wiring, menu bar/tray integration, and platform adapters (`App/Platform/`).
-- `Scenes/` — Top-level window and screen shells organized by concrete UI role (e.g., `Views/` + `Dialogs/` for main windows, `Views/` + `Tabs/` for settings) — never a catch-all `Scenes/<Name>/Components/` folder.
-- `Features/` — Composable domain modules (`<Feature>/{Models,Store?,Fixtures,Views,Components}`).
-- `Shared/` — Cross-feature primitives, `Runtime/` FFI bridges, appearance, and localization catalogs (`Shared/Localization/` `[planned]` using `.xcstrings` without Xcode-only symbol generation).
+- `Scenes/` — Top-level window and screen shells organized by concrete UI role (`Views/` + `Dialogs/` for main shells, `Views/` + `Tabs/` + `Dialogs/` for settings) — never flat catch-all `Scenes/Sheets/` or `Components/` folders.
+- `Features/` — Composable domain modules (`<Feature>/{Models,Store,Services?,Views,Dialogs?}`), never generic `Components/` folders.
+- `Shared/` — Cross-scene/cross-feature product views (`Shared/Views/`, including pure-SwiftUI Phosphor vector `MobileIcon.swift`), `Runtime/` FFI bridges, `Appearance/`, `Models/`, and localization catalogs (`Shared/Localization/` `[planned]`).
 - Never place `.gitkeep` files inside Xcode `PBXFileSystemSynchronizedRootGroup` folders.
 
 ### Workspace Crate Dependency DAG

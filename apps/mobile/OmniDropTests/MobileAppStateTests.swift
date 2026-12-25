@@ -141,4 +141,30 @@ final class MobileAppStateTests: XCTestCase {
     XCTAssertEqual(reader.visibilityScope, .everyoneAlways)
     XCTAssertTrue(reader.interopBannerDismissed)
   }
+
+  func testHistoryGroupingAndFiltering() {
+    let transfers = SampleData.initialTransfers()
+    let groups = HistoryGrouping.group(transfers)
+    XCTAssertEqual(groups.map(\.day), ["今天", "昨天"])
+
+    let incomingOnly = HistoryGrouping.filter(groups: groups, direction: .incoming, query: "")
+    XCTAssertTrue(incomingOnly.flatMap(\.items).allSatisfy { $0.direction == .incoming })
+
+    let queryMatch = HistoryGrouping.filter(groups: groups, direction: .all, query: "白板")
+    XCTAssertEqual(queryMatch.flatMap(\.items).count, 1)
+  }
+
+  func testResetSampleStateRestoresDefaults() {
+    let state = AppState(storageURL: nil)
+    state.discoverable = true
+    state.interopBannerDismissed = true
+    state.addStagedItem(SampleData.pickerCatalog().first!)
+    state.simulateKeyMismatchAlert()
+
+    state.resetSampleState()
+    XCTAssertFalse(state.discoverable)
+    XCTAssertFalse(state.interopBannerDismissed)
+    XCTAssertTrue(state.stagedItems.isEmpty)
+    XCTAssertNil(state.activeKeyMismatch)
+  }
 }

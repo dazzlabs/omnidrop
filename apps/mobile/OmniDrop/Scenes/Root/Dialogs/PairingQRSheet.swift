@@ -101,26 +101,18 @@ public struct PairingQRSheet: View {
             .foregroundColor(palette.fgMuted)
         }
 
-        HStack(spacing: 10) {
-          Button {
-            PlatformClipboard.copy(mockInviteCode)
-            appState.showToast("已复制配对短码", icon: .copy)
-          } label: {
-            Label("复制短码", systemImage: "doc.on.doc")
+        Button {
+          PlatformClipboard.copy(mockInviteCode)
+          appState.showToast("已复制配对短码", icon: .copy)
+        } label: {
+          HStack(spacing: 6) {
+            MobileIcon(.copy, size: 14)
+            Text("复制配对短码")
               .font(.footnote.weight(.semibold))
-              .frame(maxWidth: .infinity)
           }
-          .mobileGlassButtonStyle(prominent: false)
-
-          Button {
-            appState.startMockPairing(codeOrPayload: mockInviteCode)
-          } label: {
-            Label("模拟对方扫码", systemImage: "sparkles")
-              .font(.footnote.weight(.semibold))
-              .frame(maxWidth: .infinity)
-          }
-          .mobileGlassButtonStyle(prominent: false)
+          .frame(maxWidth: .infinity)
         }
+        .mobileGlassButtonStyle(prominent: false)
       }
       .padding(20)
     }
@@ -167,7 +159,7 @@ public struct PairingQRSheet: View {
             .fill(palette.accentSurface)
             .frame(width: 52, height: 52)
             .overlay {
-              MobileIcon(challenge.formFactor.symbol, size: 22, weight: .semibold)
+              MobileIcon(challenge.formFactor.symbol, size: 22)
                 .foregroundColor(palette.accentText)
             }
 

@@ -75,7 +75,7 @@ public struct PinPromptSheet: View {
               Text("\(context.peer.displayName) 已开启验证码保护")
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(palette.fg)
-              Text("请输入对方设备上显示的 LocalSend 接收验证码（Mock 演示码：\(context.peer.expectedPin ?? "2026")）")
+              Text("请输入对方设备上显示的 LocalSend 接收验证码")
                 .font(.caption)
                 .foregroundColor(palette.fgMuted)
             }

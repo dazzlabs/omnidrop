@@ -112,7 +112,7 @@ public struct TrustedDevicesView: View {
           .fill(palette.fill)
           .frame(width: 40, height: 40)
           .overlay {
-            MobileIcon(record.formFactor.symbol, size: 17, weight: .semibold)
+            MobileIcon(record.formFactor.symbol, size: 17)
               .foregroundColor(palette.fg)
           }
 
@@ -137,21 +137,33 @@ public struct TrustedDevicesView: View {
             Button {
               appState.setTrustLevel(peerId: record.id, level: .trusted)
             } label: {
-              Label("设为已信任", systemImage: "checkmark.shield")
+              Label {
+                Text("设为已信任")
+              } icon: {
+                MobileSymbol.shieldCheck.image
+              }
             }
           }
           if record.trustLevel != .untrusted {
             Button {
               appState.setTrustLevel(peerId: record.id, level: .untrusted)
             } label: {
-              Label("取消信任", systemImage: "shield.slash")
+              Label {
+                Text("取消信任")
+              } icon: {
+                MobileSymbol.shieldSlash.image
+              }
             }
           }
           if record.trustLevel != .blocked {
             Button(role: .destructive) {
               pendingBlockTarget = record
             } label: {
-              Label("屏蔽此设备", systemImage: "hand.raised")
+              Label {
+                Text("屏蔽此设备")
+              } icon: {
+                MobileSymbol.handBlock.image
+              }
             }
           }
           Divider()
@@ -159,12 +171,20 @@ public struct TrustedDevicesView: View {
             PlatformClipboard.copy(record.keyFingerprint)
             appState.showToast("已复制设备指纹", icon: .copy)
           } label: {
-            Label("复制密钥指纹", systemImage: "doc.on.doc")
+            Label {
+              Text("复制密钥指纹")
+            } icon: {
+              MobileSymbol.copy.image
+            }
           }
           Button(role: .destructive) {
             appState.removeTrustRecord(id: record.id)
           } label: {
-            Label("移除记录", systemImage: "trash")
+            Label {
+              Text("移除记录")
+            } icon: {
+              MobileSymbol.delete.image
+            }
           }
         } label: {
           MobileIcon(.chevronDown, size: 13)

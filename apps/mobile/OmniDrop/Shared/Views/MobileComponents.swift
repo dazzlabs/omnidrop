@@ -56,7 +56,7 @@ public struct MobileConcentricCard<Content: View>: View {
   }
 }
 
-/// Section header matching the clean Quick Share / iOS grouped rhythm.
+/// Section header matching the grouped iOS card rhythm.
 public struct MobileSectionHeader: View {
   @Environment(\.mobilePalette) private var palette
   public let title: String
@@ -201,7 +201,7 @@ public struct MobileSettingsIconBadge: View {
       RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
         .fill(background)
         .frame(width: size, height: size)
-      MobileIcon(icon, size: size * 0.50, weight: .semibold)
+      MobileIcon(icon, size: size * 0.50)
         .foregroundColor(foreground)
     }
   }
@@ -229,7 +229,7 @@ public struct MobileStatusPill: View {
   public var body: some View {
     HStack(spacing: 4) {
       if let icon {
-        MobileIcon(icon, size: 11, weight: .semibold)
+        MobileIcon(icon, size: 11)
       }
       Text(text)
         .font(.caption2.weight(.semibold))
@@ -317,7 +317,7 @@ public struct MobileToastBanner: View {
 
   public var body: some View {
     HStack(spacing: 8) {
-      MobileIcon(isError ? .warningFilled : icon, size: 15, weight: .semibold)
+      MobileIcon(isError ? .warningFilled : icon, size: 15)
         .foregroundColor(isError ? palette.dangerFg : palette.accentText)
       Text(message)
         .font(.footnote.weight(.medium))

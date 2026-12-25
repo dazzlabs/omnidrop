@@ -100,18 +100,24 @@ public struct WebSessionSheet: View {
               PlatformClipboard.copy(session.accessUrl)
               appState.showToast("已复制网页访问链接", icon: .copy)
             } label: {
-              Label("复制链接", systemImage: "doc.on.doc")
-                .font(.footnote.weight(.semibold))
-                .frame(maxWidth: .infinity)
+              HStack(spacing: 6) {
+                MobileIcon(.copy, size: 14)
+                Text("复制链接")
+                  .font(.footnote.weight(.semibold))
+              }
+              .frame(maxWidth: .infinity)
             }
             .mobileGlassButtonStyle(prominent: false)
 
             Button {
               PlatformSystemActions.shareText(session.accessUrl)
             } label: {
-              Label("分享链接", systemImage: "square.and.arrow.up")
-                .font(.footnote.weight(.semibold))
-                .frame(maxWidth: .infinity)
+              HStack(spacing: 6) {
+                MobileIcon(.share, size: 14)
+                Text("分享链接")
+                  .font(.footnote.weight(.semibold))
+              }
+              .frame(maxWidth: .infinity)
             }
             .mobileGlassButtonStyle(prominent: false)
           }
@@ -177,17 +183,6 @@ public struct WebSessionSheet: View {
           }
           .padding(16)
         }
-      } else {
-        Button {
-          appState.simulateWebGuestJoinRequest()
-        } label: {
-          Label("模拟浏览器访客扫码接入", systemImage: "sparkles")
-            .font(.footnote.weight(.semibold))
-            .foregroundColor(palette.accentText)
-            .frame(maxWidth: .infinity, minHeight: 42)
-            .background(palette.accentSurface, in: Capsule())
-        }
-        .buttonStyle(.plain)
       }
 
       Button(role: .destructive) {

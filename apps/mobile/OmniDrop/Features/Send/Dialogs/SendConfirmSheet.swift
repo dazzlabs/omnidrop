@@ -29,7 +29,7 @@ public struct SendConfirmSheet: View {
                 .fill(palette.accentSurface)
                 .frame(width: 48, height: 48)
                 .overlay {
-                  MobileIcon(peer.formFactor.symbol, size: 22, weight: .semibold)
+                  MobileIcon(peer.formFactor.symbol, size: 22)
                     .foregroundColor(palette.accentText)
                 }
 

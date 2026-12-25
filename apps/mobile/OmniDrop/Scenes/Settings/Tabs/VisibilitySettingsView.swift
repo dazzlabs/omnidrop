@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Modeled directly on Pixel 10 Quick Share's "谁能与您分享内容" screen,
-/// paired with OmniDrop's canonical AutoAcceptPolicy controls.
+/// Visibility scope and canonical `AutoAcceptPolicy` settings screen.
 public struct VisibilitySettingsView: View {
   @EnvironmentObject private var appState: AppState
   @Environment(\.mobilePalette) private var palette
@@ -11,7 +10,7 @@ public struct VisibilitySettingsView: View {
   public var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
-        // Master visibility pill toggle card (matching Pixel 10 top pill switch)
+        // Master visibility pill toggle card
         MobileConcentricCard(
           backgroundColor: appState.discoverable ? palette.accentSurface : palette.fill
         ) {

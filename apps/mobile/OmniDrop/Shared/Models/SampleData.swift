@@ -71,8 +71,8 @@ public enum SampleData {
         distanceHint: "同局域网"
       ),
       MockNearbyDevice(
-        id: "peer-pixel-10",
-        displayName: "Pixel 10",
+        id: "peer-android-phone",
+        displayName: "Android 手机",
         formFactor: .phone,
         supportedProtocols: [.omnidrop, .quickShare, .localsend],
         availableChannels: [.lanDirect, .proximityDirect],
@@ -125,8 +125,8 @@ public enum SampleData {
         lastVerifiedLabel: "今天 14:10"
       ),
       MockTrustRecord(
-        id: "peer-pixel-10",
-        displayName: "Pixel 10",
+        id: "peer-android-phone",
+        displayName: "Android 手机",
         formFactor: .phone,
         keyFingerprint: "9E4B · 21F7 · 08AA · 51C3",
         trustLevel: .trusted,
@@ -145,7 +145,7 @@ public enum SampleData {
     ]
   }
 
-  /// Selectable mock media, documents, folders, and snippets for the Send picker.
+  /// Selectable sample media, documents, folders, and snippets for the Send picker.
   public static func pickerCatalog() -> [MockShareItem] {
     [
       MockShareItem(
@@ -154,7 +154,7 @@ public enum SampleData {
         name: "IMG_4821.HEIC",
         subtitle: "照片 · 4032×3024",
         sizeBytes: 4_820_000,
-        symbolName: "photo.fill",
+        symbol: .photo,
         tintHex: 0x0EA5E9
       ),
       MockShareItem(
@@ -163,7 +163,7 @@ public enum SampleData {
         name: "桌面设计稿预览.png",
         subtitle: "截图 · PNG",
         sizeBytes: 2_340_000,
-        symbolName: "photo.on.rectangle.angled",
+        symbol: .photo,
         tintHex: 0x6366F1
       ),
       MockShareItem(
@@ -172,7 +172,7 @@ public enum SampleData {
         name: "海边日落_4K.mov",
         subtitle: "视频 · 00:42",
         sizeBytes: 68_400_000,
-        symbolName: "video.fill",
+        symbol: .video,
         tintHex: 0xEC4899
       ),
       MockShareItem(
@@ -181,7 +181,7 @@ public enum SampleData {
         name: "产品交互方案_v2.pdf",
         subtitle: "PDF 文档 · 24 页",
         sizeBytes: 12_650_000,
-        symbolName: "doc.text.fill",
+        symbol: .document,
         tintHex: 0xD95826
       ),
       MockShareItem(
@@ -190,7 +190,7 @@ public enum SampleData {
         name: "品牌图标资源包.zip",
         subtitle: "压缩归档",
         sizeBytes: 28_900_000,
-        symbolName: "doc.zipper",
+        symbol: .archive,
         tintHex: 0xD4831A
       ),
       MockShareItem(
@@ -199,7 +199,7 @@ public enum SampleData {
         name: "项目素材文件夹",
         subtitle: "文件夹 · 12 个文件",
         sizeBytes: 94_200_000,
-        symbolName: "folder.fill",
+        symbol: .folder,
         tintHex: 0x008A79,
         folderItemCount: 12
       ),
@@ -224,7 +224,7 @@ public enum SampleData {
             name: "IMG_GoldenRetriever.jpg",
             subtitle: "照片 · 3.8 MB",
             sizeBytes: 3_840_000,
-            symbolName: "photo.fill",
+            symbol: .photo,
             tintHex: 0x1B8F5E
           ),
           MockShareItem(
@@ -233,7 +233,7 @@ public enum SampleData {
             name: "周末露营合影.heic",
             subtitle: "照片 · 4.2 MB",
             sizeBytes: 4_200_000,
-            symbolName: "photo.fill",
+            symbol: .photo,
             tintHex: 0x0EA5E9
           ),
         ],
@@ -248,8 +248,8 @@ public enum SampleData {
         state: .completed,
         protocolKind: .quickShare,
         channel: .proximityDirect,
-        peerId: "peer-pixel-10",
-        peerDisplayName: "Pixel 10",
+        peerId: "peer-android-phone",
+        peerDisplayName: "Android 手机",
         peerFormFactor: .phone,
         items: [
           MockShareItem(
@@ -258,7 +258,7 @@ public enum SampleData {
             name: "会议白板记录.pdf",
             subtitle: "PDF 文档",
             sizeBytes: 5_420_000,
-            symbolName: "doc.text.fill",
+            symbol: .document,
             tintHex: 0xD95826
           )
         ],
@@ -283,7 +283,7 @@ public enum SampleData {
             name: "剪贴板文本快照",
             subtitle: "纯文本",
             sizeBytes: 128,
-            symbolName: "doc.on.clipboard",
+            symbol: .clipboard,
             tintHex: 0x6366F1,
             inlineText: "ssh -L 8080:localhost:8080 dev@studio.local # 联调端口转发命令",
             isClipboardSnapshot: true
@@ -310,7 +310,7 @@ public enum SampleData {
             name: "OmniDrop 设计规范链接",
             subtitle: "网页链接",
             sizeBytes: 42,
-            symbolName: "link",
+            symbol: .link,
             tintHex: 0x0284C7,
             inlineText: "https://omnidrop.dazzlabs.io/docs/mobile"
           )
@@ -337,7 +337,7 @@ public enum SampleData {
             name: "Q4_复盘演示文稿.key",
             subtitle: "演示文稿",
             sizeBytes: 34_600_000,
-            symbolName: "doc.fill",
+            symbol: .document,
             tintHex: 0x2563EB
           )
         ],
@@ -362,7 +362,7 @@ public enum SampleData {
             name: "日志导出_1224",
             subtitle: "文件夹 · 6 个文件",
             sizeBytes: 18_300_000,
-            symbolName: "folder.fill",
+            symbol: .folder,
             tintHex: 0x16A34A,
             folderItemCount: 6
           )
@@ -380,8 +380,8 @@ public enum SampleData {
     switch kind {
     case .quickShare:
       return MockIncomingOffer(
-        peerId: "peer-pixel-10",
-        senderName: "Pixel 10",
+        peerId: "peer-android-phone",
+        senderName: "Android 手机",
         senderFormFactor: .phone,
         protocolKind: .quickShare,
         channel: .proximityDirect,
@@ -389,18 +389,18 @@ public enum SampleData {
         items: [
           MockShareItem(
             kind: .file,
-            name: "PXL_20261225_143500.jpg",
+            name: "IMG_20261225_143500.jpg",
             subtitle: "照片 · 原图",
             sizeBytes: 6_480_000,
-            symbolName: "photo.fill",
+            symbol: .photo,
             tintHex: 0x2563EB
           ),
           MockShareItem(
             kind: .file,
-            name: "PXL_20261225_143518.jpg",
+            name: "IMG_20261225_143518.jpg",
             subtitle: "照片 · 原图",
             sizeBytes: 5_910_000,
-            symbolName: "photo.fill",
+            symbol: .photo,
             tintHex: 0x2563EB
           ),
         ],
@@ -422,7 +422,7 @@ public enum SampleData {
             name: "手绘草图_白板.png",
             subtitle: "PNG 图片",
             sizeBytes: 3_150_000,
-            symbolName: "photo.fill",
+            symbol: .photo,
             tintHex: 0x0EA5E9
           )
         ],
@@ -444,7 +444,7 @@ public enum SampleData {
             name: "项目构建产物.zip",
             subtitle: "压缩包",
             sizeBytes: 24_700_000,
-            symbolName: "doc.zipper",
+            symbol: .archive,
             tintHex: 0x16A34A
           )
         ],
@@ -463,14 +463,14 @@ public enum SampleData {
         items: [
           MockShareItem(
             kind: .file,
-            name: "发布说明_v1.2.pdf",
-            subtitle: "PDF 文档",
-            sizeBytes: 9_820_000,
-            symbolName: "doc.text.fill",
+            name: "设计系统规范_2026.pdf",
+            subtitle: "PDF 文档 · 18 页",
+            sizeBytes: 9_640_000,
+            symbol: .document,
             tintHex: 0x008A79
           )
         ],
-        totalBytes: 9_820_000,
+        totalBytes: 9_640_000,
         verificationCode: nil,
         expiresAt: Date().addingTimeInterval(60)
       )

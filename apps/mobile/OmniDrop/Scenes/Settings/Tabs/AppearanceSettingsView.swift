@@ -28,7 +28,7 @@ public struct AppearanceSettingsView: View {
                 .fill(palette.fill)
                 .frame(width: 40, height: 40)
                 .overlay {
-                  MobileIcon(.laptop, size: 18, weight: .semibold)
+                  MobileIcon(.laptop, size: 18)
                     .foregroundColor(palette.fg)
                 }
 

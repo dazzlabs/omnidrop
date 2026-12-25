@@ -1,9 +1,20 @@
 import SwiftUI
 
-/// Primary Send tab modeled on Pixel 10 Quick Share:
-/// Interop tip banner -> Device identity card -> Select files card -> Send to nearby devices grid + QR button.
+/// Primary Send tab:
+/// Interop tip banner -> Device identity card -> Select files card -> Nearby devices grid + QR action.
 public struct SendView: View {
   @EnvironmentObject private var appState: AppState
+
+  public init() {}
+
+  public var body: some View {
+    SendContentView(sendController: appState.sendController)
+  }
+}
+
+private struct SendContentView: View {
+  @EnvironmentObject private var appState: AppState
+  @ObservedObject var sendController: SendTransferController
   @Environment(\.mobilePalette) private var palette
 
   @State private var navigationPath: [MobileSettingsRoute] = []
@@ -19,19 +30,17 @@ public struct SendView: View {
     GridItem(.flexible(), spacing: 8),
   ]
 
-  public init() {}
-
   private var hasContentReady: Bool {
-    !appState.stagedItems.isEmpty
+    !sendController.stagedItems.isEmpty
   }
 
   private var outboundVerificationTransfer: MockTransferRecord? {
-    appState.outgoingTransfersByPeer.values.first {
+    sendController.outgoingTransfersByPeer.values.first {
       $0.state == .waitingAcceptance && $0.verificationCode != nil
     }
   }
 
-  public var body: some View {
+  var body: some View {
     NavigationStack(path: $navigationPath) {
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
@@ -65,7 +74,7 @@ public struct SendView: View {
           }
 
           // Section 2: 选择要分享的文件
-          FileSelectionCard {
+          FileSelectionCard(sendController: sendController) {
             showingContentPicker = true
           }
 
@@ -73,7 +82,7 @@ public struct SendView: View {
           VStack(alignment: .leading, spacing: 8) {
             MobileSectionHeader(
               "发送到附近的设备",
-              trailing: appState.isScanningNearby
+              trailing: sendController.isScanningNearby
                 ? "正在刷新…" : "已发现 \(appState.visibleNearbyDevices.count) 台"
             )
 
@@ -176,9 +185,9 @@ public struct SendView: View {
   private var nearbyDevicesCard: some View {
     MobileConcentricCard {
       VStack(alignment: .leading, spacing: 14) {
-        // Top utility bar inside the card (matching Pixel 10's top-right QR capsule!)
+        // Top utility bar inside the card
         HStack(spacing: 8) {
-          if appState.isScanningNearby {
+          if sendController.isScanningNearby {
             ProgressView()
               .scaleEffect(0.8)
             Text("正在扫描附近设备…")
@@ -200,7 +209,7 @@ public struct SendView: View {
             }
           } label: {
             HStack(spacing: 5) {
-              MobileIcon(.qrCode, size: 15, weight: .semibold)
+              MobileIcon(.qrCode, size: 15)
               Text("二维码")
                 .font(.caption.weight(.semibold))
             }
@@ -254,7 +263,7 @@ public struct SendView: View {
             ForEach(appState.visibleNearbyDevices) { device in
               NearbyDeviceTile(
                 device: device,
-                activeTransfer: appState.outgoingTransfersByPeer[device.id],
+                activeTransfer: sendController.outgoingTransfersByPeer[device.id],
                 isContentReady: hasContentReady
               ) {
                 handleDeviceTap(device)

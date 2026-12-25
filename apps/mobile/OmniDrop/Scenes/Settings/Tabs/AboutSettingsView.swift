@@ -1,9 +1,14 @@
 import SwiftUI
 
-/// App info, local-first security highlights, and interactive mock scenario triggers.
+/// App information and privacy/security highlights, with hidden 10-tap Developer Tools entry.
 public struct AboutSettingsView: View {
   @EnvironmentObject private var appState: AppState
   @Environment(\.mobilePalette) private var palette
+
+  @StateObject private var versionCopyFeedback = TransientFeedback<Bool>()
+  @State private var versionTapCount = 0
+  @State private var lastVersionTap: Date?
+  @State private var showingDevTools = false
 
   public init() {}
 
@@ -20,12 +25,29 @@ public struct AboutSettingsView: View {
           Text("OmniDrop")
             .font(.title3.weight(.bold))
             .foregroundColor(palette.fg)
-          Text("版本 \(SampleData.appVersion) (\(SampleData.buildNumber)) · 界面原型（Mock 数据）")
+          Text("本地优先、多协议跨设备安全互传")
             .font(.caption)
             .foregroundColor(palette.fgMuted)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 14)
+        .listRowBackground(Color.clear)
+      }
+
+      Section {
+        Button(action: handleVersionTap) {
+          HStack(spacing: 12) {
+            MobileSettingsIconBadge(icon: .infoFilled, background: palette.fgTertiary)
+            Text("版本")
+              .foregroundColor(palette.fg)
+            Spacer()
+            Text(
+              versionCopyFeedback.active == true
+                ? "已复制" : "\(SampleData.appVersion) (\(SampleData.buildNumber))"
+            )
+            .foregroundColor(palette.fgMuted)
+          }
+        }
         .listRowBackground(palette.cell)
       }
 
@@ -36,41 +58,26 @@ public struct AboutSettingsView: View {
       }
 
       Section {
-        Button {
-          appState.simulateIncomingOffer(protocolKind: .quickShare)
-        } label: {
-          Label("触发 Quick Share 入站确认（含短核验码）", systemImage: "dot.radiowaves.left.and.right")
-            .foregroundColor(palette.fg)
-        }
-        .listRowBackground(palette.cell)
-
-        Button {
-          appState.simulateKeyMismatchAlert()
-        } label: {
-          Label("触发密钥变更安全阻断弹窗", systemImage: "exclamationmark.shield.fill")
-            .foregroundColor(palette.dangerFg)
-        }
-        .listRowBackground(palette.cell)
-
-        Button {
-          appState.interopBannerDismissed = false
-          appState.showToast("已恢复发送页跨平台互通提示条")
-        } label: {
-          Label("恢复发送页互通提示卡片", systemImage: "arrow.counterclockwise")
-            .foregroundColor(palette.fg)
-        }
-        .listRowBackground(palette.cell)
-      } header: {
-        Text("交互演示触发器（Mock）")
+        EmptyView()
       } footer: {
-        Text("用于快速体验入站确认、短核验码、密钥变更阻断等高优先级交互界面。")
+        Text("OmniDrop \(SampleData.appVersion) (\(SampleData.buildNumber))")
+          .font(.caption)
+          .foregroundColor(palette.fgMuted)
+          .frame(maxWidth: .infinity, alignment: .center)
       }
     }
     .listStyle(.insetGrouped)
     .mobileGroupedListCanvas(palette.grouped)
     .mobileScrollEdgeSoft()
-    .navigationTitle("关于与演示")
+    .navigationTitle("关于")
     .toolbarTitleDisplayMode(.inline)
+    .sheet(isPresented: $showingDevTools) {
+      DeveloperToolsSheetView()
+        .environment(\.mobilePalette, palette)
+    }
+    .onDisappear {
+      versionCopyFeedback.clear()
+    }
   }
 
   private func infoRow(title: String, detail: String) -> some View {
@@ -81,8 +88,29 @@ public struct AboutSettingsView: View {
       Text(detail)
         .font(.caption)
         .foregroundColor(palette.fgMuted)
+        .fixedSize(horizontal: false, vertical: true)
     }
-    .padding(.vertical, 2)
+    .padding(.vertical, 4)
     .listRowBackground(palette.cell)
+  }
+
+  private func handleVersionTap() {
+    let now = Date()
+    if let last = lastVersionTap, now.timeIntervalSince(last) <= 2.0 {
+      versionTapCount += 1
+    } else {
+      versionTapCount = 1
+    }
+    lastVersionTap = now
+
+    if versionTapCount >= 10 {
+      versionTapCount = 0
+      lastVersionTap = nil
+      showingDevTools = true
+      return
+    }
+
+    PlatformClipboard.copy(SampleData.appVersion)
+    versionCopyFeedback.trigger(true)
   }
 }

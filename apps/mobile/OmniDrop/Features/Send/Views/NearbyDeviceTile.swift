@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Circular nearby device tile modeled on Pixel 10 Quick Share's 3-column grid,
+/// Circular nearby device tile for the 3-column Send grid,
 /// with live transfer progress ring, trust/warning indicator, and protocol pill.
 public struct NearbyDeviceTile: View {
   @Environment(\.mobilePalette) private var palette
@@ -86,10 +86,10 @@ public struct NearbyDeviceTile: View {
       }
 
       if isCompleted {
-        MobileIcon(.checkmark, size: 22, weight: .bold)
+        MobileIcon(.checkmark, size: 22)
           .foregroundColor(palette.successFg)
       } else {
-        MobileIcon(device.formFactor.symbol, size: 24, weight: .medium)
+        MobileIcon(device.formFactor.symbol, size: 24)
           .foregroundColor(isTransferring ? palette.accentText : palette.fg)
       }
 
@@ -115,7 +115,7 @@ public struct NearbyDeviceTile: View {
       .fill(bg)
       .frame(width: 22, height: 22)
       .overlay {
-        MobileIcon(icon, size: 11, weight: .bold)
+        MobileIcon(icon, size: 11)
           .foregroundColor(fg)
       }
       .overlay {

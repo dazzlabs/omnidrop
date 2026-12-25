@@ -4,6 +4,7 @@ import SwiftUI
 /// live receiving progress, and paused state.
 public struct ReceiveRadarCard: View {
   @EnvironmentObject private var appState: AppState
+  @ObservedObject var receiveController: ReceiveTransferController
   @Environment(\.mobilePalette) private var palette
 
   public let onOpenVisibility: () -> Void
@@ -14,9 +15,11 @@ public struct ReceiveRadarCard: View {
   @State private var verificationConfirmed: Bool = false
 
   public init(
+    receiveController: ReceiveTransferController,
     onOpenVisibility: @escaping () -> Void,
     onOpenRecentFiles: @escaping () -> Void
   ) {
+    self.receiveController = receiveController
     self.onOpenVisibility = onOpenVisibility
     self.onOpenRecentFiles = onOpenRecentFiles
   }
@@ -26,9 +29,9 @@ public struct ReceiveRadarCard: View {
       VStack(spacing: 0) {
         if appState.autoAcceptPolicy == .neverReceive {
           pausedContent
-        } else if let transfer = appState.activeIncomingTransfer {
+        } else if let transfer = receiveController.activeIncomingTransfer {
           activeReceivingContent(transfer)
-        } else if let offer = appState.pendingIncomingOffer {
+        } else if let offer = receiveController.pendingIncomingOffer {
           inlineIncomingOfferContent(offer)
         } else {
           readyWaitingContent
@@ -36,12 +39,12 @@ public struct ReceiveRadarCard: View {
       }
       .frame(maxWidth: .infinity)
     }
-    .onChange(of: appState.pendingIncomingOffer?.id) { _, _ in
+    .onChange(of: receiveController.pendingIncomingOffer?.id) { _, _ in
       verificationConfirmed = false
     }
   }
 
-  // MARK: - Ready / Waiting State (Pixel 10 Quick Share Rhythm)
+  // MARK: - Ready / Waiting State
 
   private var readyWaitingContent: some View {
     VStack(spacing: 16) {
@@ -67,7 +70,7 @@ public struct ReceiveRadarCard: View {
           .frame(width: 42, height: 42)
           .rotationEffect(.degrees(spinAngle))
 
-        MobileIcon(.proximity, size: 18, weight: .semibold)
+        MobileIcon(.proximity, size: 18)
           .foregroundColor(palette.fg)
       }
       .padding(.top, 28)
@@ -91,7 +94,7 @@ public struct ReceiveRadarCard: View {
           .multilineTextAlignment(.center)
       }
 
-      if let completed = appState.lastCompletedReceive {
+      if let completed = receiveController.lastCompletedReceive {
         completedStrip(completed)
       }
 
@@ -99,55 +102,20 @@ public struct ReceiveRadarCard: View {
         .padding(.horizontal, 16)
         .padding(.top, 4)
 
-      HStack(spacing: 10) {
-        Button {
-          appState.startMockWebSession(mode: .receiveFromWeb)
-        } label: {
-          HStack(spacing: 6) {
-            MobileIcon(.qrCode, size: 14, weight: .semibold)
-            Text("网页扫码接收")
-              .font(.footnote.weight(.semibold))
-          }
-          .foregroundColor(palette.fg)
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 10)
-          .background(palette.inset, in: Capsule())
+      Button {
+        appState.startMockWebSession(mode: .receiveFromWeb)
+      } label: {
+        HStack(spacing: 6) {
+          MobileIcon(.qrCode, size: 15)
+          Text("网页扫码接收")
+            .font(.footnote.weight(.semibold))
         }
-        .buttonStyle(.plain)
-
-        Menu {
-          Button {
-            appState.simulateIncomingOffer(protocolKind: .omnidrop)
-          } label: {
-            Label("模拟 OmniDrop 收到文档", systemImage: "bolt.shield.fill")
-          }
-          Button {
-            appState.simulateIncomingOffer(protocolKind: .quickShare)
-          } label: {
-            Label("模拟 Quick Share（含核验码）", systemImage: "dot.radiowaves.left.and.right")
-          }
-          Button {
-            appState.simulateIncomingOffer(protocolKind: .airdrop)
-          } label: {
-            Label("模拟 AirDrop 收到图片", systemImage: "airplayaudio")
-          }
-          Button {
-            appState.simulateIncomingOffer(protocolKind: .localsend)
-          } label: {
-            Label("模拟 LocalSend 收到压缩包", systemImage: "wifi")
-          }
-        } label: {
-          HStack(spacing: 6) {
-            MobileIcon(.sparkle, size: 14, weight: .semibold)
-            Text("模拟收到")
-              .font(.footnote.weight(.semibold))
-          }
-          .foregroundColor(palette.accentText)
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 10)
-          .background(palette.accentSurface, in: Capsule())
-        }
+        .foregroundColor(palette.fg)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(palette.inset, in: Capsule())
       }
+      .buttonStyle(.plain)
       .padding(.horizontal, 16)
       .padding(.bottom, 16)
     }
@@ -190,7 +158,7 @@ public struct ReceiveRadarCard: View {
           .fill(palette.accentSurface)
           .frame(width: 44, height: 44)
           .overlay {
-            MobileIcon(offer.senderFormFactor.symbol, size: 19, weight: .semibold)
+            MobileIcon(offer.senderFormFactor.symbol, size: 19)
               .foregroundColor(palette.accentText)
           }
 
@@ -223,8 +191,7 @@ public struct ReceiveRadarCard: View {
       VStack(alignment: .leading, spacing: 6) {
         ForEach(offer.items.prefix(2)) { item in
           HStack(spacing: 8) {
-            Image(systemName: item.symbolName)
-              .font(.caption.weight(.semibold))
+            MobileIcon(item.symbol, size: 13)
               .foregroundColor(Color.rgbHex(item.tintHex))
               .frame(width: 24, height: 24)
               .background(

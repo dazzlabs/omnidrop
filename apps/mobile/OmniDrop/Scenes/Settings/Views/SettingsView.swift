@@ -113,7 +113,7 @@ public struct SettingsView: View {
         sectionHeader("偏好设置")
       }
 
-      // Group 4: Support & Demo Tools
+      // Group 4: Support
       Section {
         NavigationLink(value: MobileSettingsRoute.recentFiles) {
           settingsRow(
@@ -129,7 +129,7 @@ public struct SettingsView: View {
           settingsRow(
             icon: .infoFilled,
             iconBg: Color.rgbHex(0x2563EB),
-            title: "关于与演示",
+            title: "关于",
             value: "v\(SampleData.appVersion)"
           )
         }

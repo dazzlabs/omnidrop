@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Primary Receive tab modeled on Pixel 10 Quick Share:
+/// Primary Receive tab:
 /// Device display name & visibility -> Shared with you live area -> Recent files entry.
 public struct ReceiveView: View {
   @EnvironmentObject private var appState: AppState
@@ -28,6 +28,7 @@ public struct ReceiveView: View {
               trailing: appState.isEffectivelyVisible ? "等待附近连接" : "已暂停"
             )
             ReceiveRadarCard(
+              receiveController: appState.receiveController,
               onOpenVisibility: {
                 navigationPath.append(.visibility)
               },
@@ -133,7 +134,7 @@ public struct ReceiveView: View {
 
           Spacer(minLength: 4)
 
-          MobileIcon(.chevronRight, size: 13, weight: .semibold)
+          MobileIcon(.chevronRight, size: 13)
             .foregroundColor(palette.fgMuted)
             .frame(width: 30, height: 30)
             .background(palette.fill, in: Circle())
@@ -150,7 +151,7 @@ public struct ReceiveView: View {
   private var recentPreviewThumbnail: some View {
     let latest = appState.latestReceivedRecord?.items.first
     let accentHex = latest?.tintHex ?? 0x1B8F5E
-    let iconName = latest?.symbolName ?? "folder.fill"
+    let iconSymbol = latest?.symbol ?? .folder
 
     return ZStack {
       LinearGradient(
@@ -162,8 +163,7 @@ public struct ReceiveView: View {
         endPoint: .bottomTrailing
       )
 
-      Image(systemName: iconName)
-        .font(.system(size: 22, weight: .semibold))
+      MobileIcon(iconSymbol, size: 22)
         .foregroundColor(.white)
     }
     .frame(width: 54, height: 54)

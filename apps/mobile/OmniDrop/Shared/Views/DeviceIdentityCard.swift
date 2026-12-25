@@ -65,7 +65,7 @@ public struct DeviceIdentityCard: View {
           .fill(palette.fill)
           .frame(width: 46, height: 46)
           .overlay {
-            MobileIcon(.phone, size: 20, weight: .semibold)
+            MobileIcon(.phone, size: 20)
               .foregroundColor(palette.fg)
           }
 
@@ -73,7 +73,7 @@ public struct DeviceIdentityCard: View {
           .fill(visibilityBadgeBackground)
           .frame(width: 22, height: 22)
           .overlay {
-            MobileIcon(visibilityBadgeSymbol, size: 11, weight: .bold)
+            MobileIcon(visibilityBadgeSymbol, size: 11)
               .foregroundColor(visibilityBadgeForeground)
           }
           .overlay {
@@ -101,7 +101,7 @@ public struct DeviceIdentityCard: View {
     switch mode {
     case .receive:
       Button(action: onTap) {
-        MobileIcon(.chevronRight, size: 13, weight: .semibold)
+        MobileIcon(.chevronRight, size: 13)
           .foregroundColor(palette.fgMuted)
           .frame(width: 28, height: 28)
           .background(palette.fill, in: Circle())

@@ -5,13 +5,7 @@ public struct RecentFilesView: View {
   @EnvironmentObject private var appState: AppState
   @Environment(\.mobilePalette) private var palette
 
-  private enum DirectionFilter: String, Hashable {
-    case all
-    case incoming
-    case outgoing
-  }
-
-  @State private var filter: DirectionFilter = .all
+  @State private var filter: HistoryDirectionFilter = .all
   @State private var query = ""
   @State private var selectedRecord: MockTransferRecord?
   @State private var confirmClear = false
@@ -20,30 +14,16 @@ public struct RecentFilesView: View {
   public init() {}
 
   private var filteredGroups: [MockHistoryGroup] {
-    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return appState.groupedHistory.compactMap { group in
-      let filtered = group.items.filter { record in
-        if filter == .incoming && record.direction != .incoming { return false }
-        if filter == .outgoing && record.direction != .outgoing { return false }
-        if !trimmed.isEmpty {
-          let haystack =
-            "\(record.primaryTitle) \(record.peerDisplayName) \(record.protocolKind.displayName)"
-            .lowercased()
-          if !haystack.contains(trimmed) { return false }
-        }
-        return true
-      }
-      return filtered.isEmpty ? nil : MockHistoryGroup(day: group.day, items: filtered)
-    }
+    HistoryGrouping.filter(groups: appState.groupedHistory, direction: filter, query: query)
   }
 
   public var body: some View {
     List {
       Section {
         Picker("方向筛选", selection: $filter) {
-          Text("全部").tag(DirectionFilter.all)
-          Text("已接收").tag(DirectionFilter.incoming)
-          Text("已发送").tag(DirectionFilter.outgoing)
+          Text("全部").tag(HistoryDirectionFilter.all)
+          Text("已接收").tag(HistoryDirectionFilter.incoming)
+          Text("已发送").tag(HistoryDirectionFilter.outgoing)
         }
         .pickerStyle(.segmented)
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 2, trailing: 0))
@@ -126,7 +106,7 @@ public struct RecentFilesView: View {
   private func transferRow(_ record: MockTransferRecord) -> some View {
     let firstItem = record.items.first
     let tintHex = firstItem?.tintHex ?? 0x008A79
-    let iconName = firstItem?.symbolName ?? "doc.fill"
+    let iconSymbol = firstItem?.symbol ?? .document
 
     return Button {
       selectedRecord = record
@@ -137,8 +117,7 @@ public struct RecentFilesView: View {
             .fill(Color.rgbHex(tintHex, alpha: palette.isDark ? 0.22 : 0.14))
             .frame(width: 44, height: 44)
             .overlay {
-              Image(systemName: iconName)
-                .font(.system(size: 18, weight: .semibold))
+              MobileIcon(iconSymbol, size: 18)
                 .foregroundColor(Color.rgbHex(tintHex))
             }
 
@@ -205,7 +184,11 @@ public struct RecentFilesView: View {
       Button {
         appState.resendHistoryRecord(record)
       } label: {
-        Label("重发", systemImage: "arrow.up.circle")
+        Label {
+          Text("重发")
+        } icon: {
+          MobileSymbol.arrowUpCircle.image
+        }
       }
       .tint(palette.accent)
     }
@@ -213,7 +196,11 @@ public struct RecentFilesView: View {
       Button(role: .destructive) {
         appState.removeHistoryRecord(id: record.id)
       } label: {
-        Label("删除", systemImage: "trash")
+        Label {
+          Text("删除")
+        } icon: {
+          MobileSymbol.delete.image
+        }
       }
     }
   }
@@ -229,7 +216,7 @@ public struct RecentFilesView: View {
                   .fill(palette.fill)
                   .frame(width: 42, height: 42)
                   .overlay {
-                    MobileIcon(record.peerFormFactor.symbol, size: 18, weight: .semibold)
+                    MobileIcon(record.peerFormFactor.symbol, size: 18)
                       .foregroundColor(palette.fg)
                   }
 
@@ -254,8 +241,7 @@ public struct RecentFilesView: View {
               ForEach(record.items) { item in
                 VStack(alignment: .leading, spacing: 8) {
                   HStack(spacing: 10) {
-                    Image(systemName: item.symbolName)
-                      .font(.subheadline.weight(.semibold))
+                    MobileIcon(item.symbol, size: 16)
                       .foregroundColor(Color.rgbHex(item.tintHex))
                       .frame(width: 32, height: 32)
                       .background(
@@ -298,9 +284,12 @@ public struct RecentFilesView: View {
                 PlatformClipboard.copy(text)
                 sheetFeedback.trigger("已复制")
               } label: {
-                Label(sheetFeedback.active == "已复制" ? "已复制" : "复制内容", systemImage: "doc.on.doc")
-                  .font(.subheadline.weight(.semibold))
-                  .frame(maxWidth: .infinity)
+                HStack(spacing: 6) {
+                  MobileIcon(.copy, size: 15)
+                  Text(sheetFeedback.active == "已复制" ? "已复制" : "复制内容")
+                    .font(.subheadline.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity)
               }
               .mobileGlassButtonStyle(prominent: false)
 
@@ -308,9 +297,12 @@ public struct RecentFilesView: View {
                 Button {
                   PlatformSystemActions.openURL(text)
                 } label: {
-                  Label("浏览器打开", systemImage: "safari")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
+                  HStack(spacing: 6) {
+                    MobileIcon(.externalLink, size: 15)
+                    Text("浏览器打开")
+                      .font(.subheadline.weight(.semibold))
+                  }
+                  .frame(maxWidth: .infinity)
                 }
                 .mobileGlassButtonStyle(prominent: false)
               }
@@ -318,9 +310,12 @@ public struct RecentFilesView: View {
               Button {
                 appState.showToast("已在「文件」应用中定位 \(record.primaryTitle)", icon: .folder)
               } label: {
-                Label("在文件中查看", systemImage: "folder")
-                  .font(.subheadline.weight(.semibold))
-                  .frame(maxWidth: .infinity)
+                HStack(spacing: 6) {
+                  MobileIcon(.folder, size: 15)
+                  Text("在文件中查看")
+                    .font(.subheadline.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity)
               }
               .mobileGlassButtonStyle(prominent: false)
 
@@ -328,9 +323,12 @@ public struct RecentFilesView: View {
                 PlatformSystemActions.shareText(record.primaryTitle)
                 sheetFeedback.trigger("已调起分享")
               } label: {
-                Label("系统分享", systemImage: "square.and.arrow.up")
-                  .font(.subheadline.weight(.semibold))
-                  .frame(maxWidth: .infinity)
+                HStack(spacing: 6) {
+                  MobileIcon(.share, size: 15)
+                  Text("系统分享")
+                    .font(.subheadline.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity)
               }
               .mobileGlassButtonStyle(prominent: false)
             }

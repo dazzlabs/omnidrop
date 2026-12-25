@@ -24,11 +24,24 @@ private enum MobileGlobalModal: Identifiable {
 
 public struct MobileRootView: View {
   @EnvironmentObject private var appState: AppState
+
+  public init() {}
+
+  public var body: some View {
+    MobileRootContentView(
+      receiveController: appState.receiveController,
+      sendController: appState.sendController
+    )
+  }
+}
+
+private struct MobileRootContentView: View {
+  @EnvironmentObject private var appState: AppState
+  @ObservedObject var receiveController: ReceiveTransferController
+  @ObservedObject var sendController: SendTransferController
   @Environment(\.colorScheme) private var systemColorScheme
   @StateObject private var tabBarVisibility = MobileTabBarVisibility()
   @State private var isKeyboardVisible = false
-
-  public init() {}
 
   private var effectiveScheme: ColorScheme {
     appState.themeMode.colorScheme ?? systemColorScheme
@@ -38,7 +51,7 @@ public struct MobileRootView: View {
     !tabBarVisibility.isHidden && !isKeyboardVisible
   }
 
-  public var body: some View {
+  var body: some View {
     let palette = appState.themeFamily.palette(for: effectiveScheme)
 
     ZStack(alignment: .bottom) {
@@ -57,6 +70,9 @@ public struct MobileRootView: View {
     .environment(\.mobilePalette, palette)
     .environment(\.mobileTabBarVisibility, tabBarVisibility)
     .mobilePreferredColorScheme(appState.themeMode.colorScheme)
+    .task {
+      await appState.bootstrap()
+    }
     .sheet(item: activeModalBinding) { modal in
       switch modal {
       case .keyMismatch(let alert):
@@ -85,10 +101,10 @@ public struct MobileRootView: View {
         if let alert = appState.activeKeyMismatch {
           return .keyMismatch(alert)
         }
-        if let offer = appState.presentedIncomingOfferSheet {
+        if let offer = receiveController.presentedIncomingOfferSheet {
           return .incomingOffer(offer)
         }
-        if let pin = appState.pendingPinRetry {
+        if let pin = sendController.pendingPinRetry {
           return .pinRetry(pin)
         }
         if appState.showingWebSessionSheet {
@@ -105,10 +121,10 @@ public struct MobileRootView: View {
           // Non-dismissible; explicit button inside sheet clears it.
           return
         }
-        if appState.presentedIncomingOfferSheet != nil {
-          appState.presentedIncomingOfferSheet = nil
-        } else if appState.pendingPinRetry != nil {
-          appState.pendingPinRetry = nil
+        if receiveController.presentedIncomingOfferSheet != nil {
+          receiveController.presentedIncomingOfferSheet = nil
+        } else if sendController.pendingPinRetry != nil {
+          sendController.pendingPinRetry = nil
         } else if appState.showingWebSessionSheet {
           appState.showingWebSessionSheet = false
         } else if appState.showingPairingSheet || appState.activePairingChallenge != nil {
@@ -145,9 +161,8 @@ public struct MobileRootView: View {
               get: { appState.tab },
               set: { appState.selectTab($0) }
             ),
-            receiveBadgeCount: appState.pendingIncomingOffer != nil ? 1 : 0,
-            sendBadgeCount: appState.outgoingTransfersByPeer.values.filter { $0.state.isInFlight }
-              .count
+            receiveBadgeCount: receiveController.pendingIncomingOffer != nil ? 1 : 0,
+            sendBadgeCount: sendController.inFlightCount
           )
           .transition(.move(edge: .bottom).combined(with: .opacity))
         }
@@ -178,17 +193,21 @@ public struct MobileRootView: View {
       ) {
         ReceiveView()
           .tabItem {
-            Label(
-              MobileTab.receive.label,
-              systemImage: MobileTab.receive.symbol(selected: appState.tab == .receive).systemName)
+            Label {
+              Text(MobileTab.receive.label)
+            } icon: {
+              MobileTab.receive.symbol(selected: appState.tab == .receive).image
+            }
           }
           .tag(MobileTab.receive)
 
         SendView()
           .tabItem {
-            Label(
-              MobileTab.send.label,
-              systemImage: MobileTab.send.symbol(selected: appState.tab == .send).systemName)
+            Label {
+              Text(MobileTab.send.label)
+            } icon: {
+              MobileTab.send.symbol(selected: appState.tab == .send).image
+            }
           }
           .tag(MobileTab.send)
       }
@@ -218,7 +237,7 @@ private struct MobileFloatingTabBar: View {
         } label: {
           HStack(spacing: 7) {
             ZStack(alignment: .topTrailing) {
-              MobileIcon(tab.symbol(selected: isSelected), size: 17, weight: .semibold)
+              MobileIcon(tab.symbol(selected: isSelected), size: 17)
               if badge > 0 && !isSelected {
                 Circle()
                   .fill(palette.warn)

@@ -1,8 +1,19 @@
 import SwiftUI
 
-/// Rich mock content picker sheet for choosing photos, files, folders, text, or clipboard snapshots.
+/// Content picker sheet for choosing photos, files, folders, text, or clipboard snapshots.
 public struct ContentPickerSheet: View {
   @EnvironmentObject private var appState: AppState
+
+  public init() {}
+
+  public var body: some View {
+    ContentPickerContentView(sendController: appState.sendController)
+  }
+}
+
+private struct ContentPickerContentView: View {
+  @EnvironmentObject private var appState: AppState
+  @ObservedObject var sendController: SendTransferController
   @Environment(\.mobilePalette) private var palette
   @Environment(\.dismiss) private var dismiss
 
@@ -11,15 +22,13 @@ public struct ContentPickerSheet: View {
 
   private let catalog = SampleData.pickerCatalog()
 
-  public init() {}
-
   private var mediaItems: [MockShareItem] {
-    catalog.filter { $0.symbolName.contains("photo") || $0.symbolName.contains("video") }
+    catalog.filter { $0.symbol == .photo || $0.symbol == .video }
   }
 
   private var fileItems: [MockShareItem] {
     catalog.filter {
-      $0.kind == .file && !$0.symbolName.contains("photo") && !$0.symbolName.contains("video")
+      $0.kind == .file && $0.symbol != .photo && $0.symbol != .video
     }
   }
 
@@ -27,7 +36,7 @@ public struct ContentPickerSheet: View {
     catalog.filter { $0.kind == .directory }
   }
 
-  public var body: some View {
+  var body: some View {
     NavigationStack {
       List {
         Section("快速添加") {
@@ -45,7 +54,7 @@ public struct ContentPickerSheet: View {
                   .foregroundColor(palette.fgMuted)
               }
               Spacer()
-              MobileIcon(.add, size: 15, weight: .semibold)
+              MobileIcon(.add, size: 15)
                 .foregroundColor(palette.accentText)
             }
           }
@@ -81,13 +90,13 @@ public struct ContentPickerSheet: View {
           .listRowBackground(palette.cell)
         }
 
-        Section("照片与视频（Mock）") {
+        Section("照片与视频") {
           ForEach(mediaItems) { item in
             catalogRow(item)
           }
         }
 
-        Section("文档与归档（Mock）") {
+        Section("文档与归档") {
           ForEach(fileItems) { item in
             catalogRow(item)
           }
@@ -98,9 +107,9 @@ public struct ContentPickerSheet: View {
             catalogRow(item)
           }
         } header: {
-          Text("文件夹（Mock）")
+          Text("文件夹")
         } footer: {
-          Text("选择文件夹可演示不同互通协议的能力预检（如 AirDrop 与 Quick Share 不支持直接发送文件夹）。")
+          Text("部分外部互通协议不支持直接发送文件夹，发起时将自动检查兼容性。")
         }
       }
       .listStyle(.insetGrouped)
@@ -113,7 +122,7 @@ public struct ContentPickerSheet: View {
         }
         ToolbarItem(placement: .confirmationAction) {
           MobileSheetConfirmButton(
-            appState.stagedItems.isEmpty ? "完成" : "完成 (\(appState.stagedItems.count))"
+            sendController.stagedItems.isEmpty ? "完成" : "完成 (\(sendController.stagedItems.count))"
           ) {
             dismiss()
           }
@@ -124,7 +133,7 @@ public struct ContentPickerSheet: View {
   }
 
   private func catalogRow(_ item: MockShareItem) -> some View {
-    let isSelected = appState.stagedItems.contains(where: { $0.id == item.id })
+    let isSelected = sendController.stagedItems.contains(where: { $0.id == item.id })
 
     return Button {
       appState.toggleStagedItem(item)
@@ -134,8 +143,7 @@ public struct ContentPickerSheet: View {
           .fill(Color.rgbHex(item.tintHex, alpha: palette.isDark ? 0.22 : 0.14))
           .frame(width: 40, height: 40)
           .overlay {
-            Image(systemName: item.symbolName)
-              .font(.system(size: 17, weight: .semibold))
+            MobileIcon(item.symbol, size: 17)
               .foregroundColor(Color.rgbHex(item.tintHex))
           }
 

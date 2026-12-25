@@ -38,7 +38,7 @@ public struct IncomingOfferSheet: View {
                   .fill(palette.accentSurface)
                   .frame(width: 46, height: 46)
                   .overlay {
-                    MobileIcon(offer.senderFormFactor.symbol, size: 20, weight: .semibold)
+                    MobileIcon(offer.senderFormFactor.symbol, size: 20)
                       .foregroundColor(palette.accentText)
                   }
 
@@ -79,8 +79,7 @@ public struct IncomingOfferSheet: View {
 
               ForEach(offer.items) { item in
                 HStack(spacing: 10) {
-                  Image(systemName: item.symbolName)
-                    .font(.subheadline.weight(.semibold))
+                  MobileIcon(item.symbol, size: 15)
                     .foregroundColor(Color.rgbHex(item.tintHex))
                     .frame(width: 30, height: 30)
                     .background(

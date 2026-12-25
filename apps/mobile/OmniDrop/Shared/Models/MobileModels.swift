@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Primary Navigation & Routes
 
-/// Two-tab primary navigation modeled on Quick Share: Receive & Send.
+/// Two-tab primary navigation: Receive & Send.
 public enum MobileTab: String, CaseIterable, Identifiable, Sendable {
   case receive
   case send
@@ -34,40 +34,6 @@ public enum MobileSettingsRoute: Hashable, Sendable {
   case transferStorage
   case recentFiles
   case about
-}
-
-// MARK: - Device Visibility Scope
-
-public enum VisibilityScope: String, CaseIterable, Identifiable, Codable, Sendable {
-  case trustedOnly = "trusted_only"
-  case everyoneTenMinutes = "everyone_10m"
-  case everyoneAlways = "everyone_always"
-
-  public var id: String { rawValue }
-
-  public var title: String {
-    switch self {
-    case .trustedOnly: "仅已信任设备"
-    case .everyoneTenMinutes: "所有人（10 分钟内）"
-    case .everyoneAlways: "始终对附近可见"
-    }
-  }
-
-  public var subtitle: String {
-    switch self {
-    case .trustedOnly: "仅限已完成密钥钉扎的 OmniDrop 信任设备"
-    case .everyoneTenMinutes: "10 分钟内对附近的所有人可见"
-    case .everyoneAlways: "持续对附近设备可见，陌生请求仍需手动确认"
-    }
-  }
-
-  public var shortSummary: String {
-    switch self {
-    case .trustedOnly: "仅信任设备可见"
-    case .everyoneTenMinutes: "对所有人可见（10 分钟内）"
-    case .everyoneAlways: "始终对附近可见"
-    }
-  }
 }
 
 // MARK: - Device Visual Form Factor
@@ -106,7 +72,7 @@ public struct MockShareItem: Identifiable, Hashable, Codable, Sendable {
   public let name: String
   public let subtitle: String
   public let sizeBytes: UInt64
-  public let symbolName: String
+  public let symbol: MobileSymbol
   public let tintHex: UInt32
   public let inlineText: String?
   public let isClipboardSnapshot: Bool
@@ -118,7 +84,7 @@ public struct MockShareItem: Identifiable, Hashable, Codable, Sendable {
     name: String,
     subtitle: String,
     sizeBytes: UInt64,
-    symbolName: String,
+    symbol: MobileSymbol,
     tintHex: UInt32,
     inlineText: String? = nil,
     isClipboardSnapshot: Bool = false,
@@ -129,7 +95,7 @@ public struct MockShareItem: Identifiable, Hashable, Codable, Sendable {
     self.name = name
     self.subtitle = subtitle
     self.sizeBytes = sizeBytes
-    self.symbolName = symbolName
+    self.symbol = symbol
     self.tintHex = tintHex
     self.inlineText = inlineText
     self.isClipboardSnapshot = isClipboardSnapshot
@@ -558,15 +524,6 @@ public struct MockWebSession: Identifiable, Equatable, Sendable {
     self.presetItemCount = presetItemCount
     self.expiresAt = expiresAt
   }
-}
-
-public struct SendPrecheckOutcome: Equatable, Sendable {
-  public let isAllowed: Bool
-  public let reason: String?
-  public let suggestedProtocol: ProtocolKind?
-
-  public static let allowed = SendPrecheckOutcome(
-    isAllowed: true, reason: nil, suggestedProtocol: nil)
 }
 
 public struct MobileToastMessage: Equatable, Identifiable, Sendable {

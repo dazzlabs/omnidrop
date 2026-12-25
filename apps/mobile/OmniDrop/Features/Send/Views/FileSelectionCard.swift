@@ -1,13 +1,18 @@
 import SwiftUI
 
-/// "选择要分享的文件" card matching Pixel 10 Quick Share's attachment card with capsule action button.
+/// Attachment picker card on the Send tab with capsule action button.
 public struct FileSelectionCard: View {
   @EnvironmentObject private var appState: AppState
+  @ObservedObject var sendController: SendTransferController
   @Environment(\.mobilePalette) private var palette
 
   public let onSelectFiles: () -> Void
 
-  public init(onSelectFiles: @escaping () -> Void) {
+  public init(
+    sendController: SendTransferController,
+    onSelectFiles: @escaping () -> Void
+  ) {
+    self.sendController = sendController
     self.onSelectFiles = onSelectFiles
   }
 
@@ -16,19 +21,20 @@ public struct FileSelectionCard: View {
       VStack(alignment: .leading, spacing: 14) {
         HStack(alignment: .center, spacing: 14) {
           Circle()
-            .fill(appState.stagedItems.isEmpty ? palette.fgSecondary : palette.accent)
+            .fill(sendController.stagedItems.isEmpty ? palette.fgSecondary : palette.accent)
             .frame(width: 44, height: 44)
             .overlay {
-              MobileIcon(.paperclip, size: 19, weight: .semibold)
-                .foregroundColor(appState.stagedItems.isEmpty ? palette.cell : palette.onAccent)
+              MobileIcon(.paperclip, size: 19)
+                .foregroundColor(
+                  sendController.stagedItems.isEmpty ? palette.cell : palette.onAccent)
             }
 
           VStack(alignment: .leading, spacing: 3) {
-            Text(appState.stagedItems.isEmpty ? "选择要分享的文件" : "已准备好分享内容")
+            Text(sendController.stagedItems.isEmpty ? "选择要分享的文件" : "已准备好分享内容")
               .font(.body.weight(.semibold))
               .foregroundColor(palette.fg)
 
-            Text(appState.stagedSummaryText)
+            Text(sendController.stagedSummaryText)
               .font(.footnote)
               .foregroundColor(palette.fgMuted)
               .lineLimit(1)
@@ -37,10 +43,10 @@ public struct FileSelectionCard: View {
           Spacer(minLength: 4)
         }
 
-        if !appState.stagedItems.isEmpty {
+        if !sendController.stagedItems.isEmpty {
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-              ForEach(appState.stagedItems) { item in
+              ForEach(sendController.stagedItems) { item in
                 stagedItemChip(item)
               }
             }
@@ -48,7 +54,7 @@ public struct FileSelectionCard: View {
         }
 
         HStack(spacing: 10) {
-          if !appState.stagedItems.isEmpty {
+          if !sendController.stagedItems.isEmpty {
             Button {
               withAnimation(.easeInOut(duration: 0.2)) {
                 appState.clearStagedItems()
@@ -68,7 +74,7 @@ public struct FileSelectionCard: View {
               appState.addTextOrLinkItem(rawText: sample, isClipboard: true)
             } label: {
               HStack(spacing: 5) {
-                MobileIcon(.clipboard, size: 13, weight: .semibold)
+                MobileIcon(.clipboard, size: 13)
                 Text("剪贴板快照")
                   .font(.footnote.weight(.medium))
               }
@@ -83,7 +89,7 @@ public struct FileSelectionCard: View {
           Spacer()
 
           Button(action: onSelectFiles) {
-            Text(appState.stagedItems.isEmpty ? "选择" : "更改")
+            Text(sendController.stagedItems.isEmpty ? "选择" : "更改")
               .font(.subheadline.weight(.semibold))
               .foregroundColor(palette.onAccent)
               .padding(.horizontal, 24)
@@ -100,8 +106,7 @@ public struct FileSelectionCard: View {
 
   private func stagedItemChip(_ item: MockShareItem) -> some View {
     HStack(spacing: 6) {
-      Image(systemName: item.symbolName)
-        .font(.caption.weight(.semibold))
+      MobileIcon(item.symbol, size: 13)
         .foregroundColor(Color.rgbHex(item.tintHex))
 
       Text(item.name)
@@ -115,7 +120,7 @@ public struct FileSelectionCard: View {
           appState.removeStagedItem(id: item.id)
         }
       } label: {
-        MobileIcon(.dismiss, size: 10, weight: .bold)
+        MobileIcon(.dismiss, size: 10)
           .foregroundColor(palette.fgMuted)
           .frame(width: 18, height: 18)
           .background(palette.fillStrong, in: Circle())

@@ -16,6 +16,11 @@ private struct PersistedMobilePreferences: Codable {
 
 @MainActor
 public final class AppState: ObservableObject {
+  // MARK: - Feature Controllers
+
+  public let receiveController = ReceiveTransferController()
+  public let sendController = SendTransferController()
+
   // MARK: - Primary Navigation
 
   @Published public var tab: MobileTab = .receive
@@ -29,7 +34,7 @@ public final class AppState: ObservableObject {
     didSet { persist() }
   }
 
-  // MARK: - Local Identity & Visibility (Pixel 10 Quick Share Logic)
+  // MARK: - Local Identity & Visibility
 
   @Published public var deviceDisplayName: String = SampleData.defaultDeviceName {
     didSet { persist() }
@@ -45,7 +50,9 @@ public final class AppState: ObservableObject {
   }
 
   /// Temporary 10-minute countdown anchor active while the user stays on the Receive tab.
-  @Published public var temporaryVisibilityExpiresAt: Date = Date().addingTimeInterval(600)
+  @Published public var temporaryVisibilityExpiresAt: Date = Date().addingTimeInterval(
+    ReceiveVisibilityRules.temporaryVisibilityDuration
+  )
 
   // MARK: - Receive & Protocol Settings
 
@@ -66,62 +73,49 @@ public final class AppState: ObservableObject {
     didSet { persist() }
   }
 
-  // MARK: - Domain Collections (Mock)
+  // MARK: - Domain Collections
 
   @Published public var adapters: [MockAdapterState] = SampleData.initialAdapters()
   @Published public var nearbyDevices: [MockNearbyDevice] = SampleData.initialNearbyDevices()
   @Published public var trustRecords: [MockTrustRecord] = SampleData.initialTrustRecords()
   @Published public var transferHistory: [MockTransferRecord] = SampleData.initialTransfers()
-  @Published public var isScanningNearby: Bool = false
 
-  // MARK: - Send Flow State
-
-  @Published public var stagedItems: [MockShareItem] = []
-  @Published public var outgoingTransfersByPeer: [String: MockTransferRecord] = [:]
-
-  // MARK: - Receive Flow State
-
-  @Published public var activeIncomingTransfer: MockTransferRecord?
-  @Published public var lastCompletedReceive: MockTransferRecord?
-
-  // MARK: - High-Priority Modals & Utility Sheets
+  // MARK: - High-Priority Modals & Utility Sessions
 
   @Published public var activeKeyMismatch: MockKeyMismatchAlert?
-  @Published public var pendingIncomingOffer: MockIncomingOffer?
-  @Published public var presentedIncomingOfferSheet: MockIncomingOffer?
-  @Published public var pendingPinRetry: MockPinRetryContext?
   @Published public var activePairingChallenge: MockPairingChallenge?
   @Published public var showingPairingSheet: Bool = false
   @Published public var activeWebSession: MockWebSession?
   @Published public var showingWebSessionSheet: Bool = false
 
-  // MARK: - Toast Feedback
+  // MARK: - Runtime Lifecycle & Toast Feedback
 
+  @Published public var runtimeReady: Bool = false
+  @Published public var isUsingRuntime: Bool = false
+  @Published public var runtimeError: String?
   @Published public var toast: MobileToastMessage?
 
   private let storageURL: URL?
+  private let shouldUseRuntime: Bool
+  private var runtimeClient: MobileRuntimeClient?
   private var isHydrating = false
   private var toastTask: Task<Void, Never>?
-  private var transferTasks: [String: Task<Void, Never>] = [:]
-  private var receiveTask: Task<Void, Never>?
-  private var scanTask: Task<Void, Never>?
 
-  public init(storageURL: URL? = AppState.defaultStorageURL()) {
+  public init(
+    storageURL: URL? = AppState.defaultStorageURL(),
+    useRuntime: Bool = false
+  ) {
     self.storageURL = storageURL
+    self.shouldUseRuntime = useRuntime
     loadPersistedPreferences()
   }
 
-  public static func mock() -> AppState {
-    AppState(storageURL: defaultStorageURL())
+  public static func live() -> AppState {
+    AppState(storageURL: defaultStorageURL(), useRuntime: false)
   }
 
   deinit {
     toastTask?.cancel()
-    scanTask?.cancel()
-    receiveTask?.cancel()
-    for task in transferTasks.values {
-      task.cancel()
-    }
   }
 
   public nonisolated static func defaultStorageURL() -> URL? {
@@ -133,39 +127,101 @@ public final class AppState: ObservableObject {
     return dir.appendingPathComponent("mobile_ui_state.json")
   }
 
+  // MARK: - Runtime Bootstrap
+
+  public func bootstrap() async {
+    guard shouldUseRuntime, runtimeClient == nil else {
+      runtimeReady = true
+      return
+    }
+    do {
+      let client = try await MobileRuntimeClient.startMobile(
+        dataDir: PlatformPaths.resolveDataDirectory(),
+        defaultReceiveDir: PlatformPaths.resolveDefaultReceiveDirectory()
+      )
+      runtimeClient = client
+      isUsingRuntime = true
+      runtimeError = nil
+    } catch {
+      runtimeError = MobileErrorMapper.map(error).message
+    }
+    runtimeReady = true
+  }
+
+  // MARK: - Forwarding Facade (Receive & Send Stores)
+
+  public var stagedItems: [MockShareItem] {
+    get { sendController.stagedItems }
+    set { sendController.stagedItems = newValue }
+  }
+
+  public var outgoingTransfersByPeer: [String: MockTransferRecord] {
+    get { sendController.outgoingTransfersByPeer }
+    set { sendController.outgoingTransfersByPeer = newValue }
+  }
+
+  public var isScanningNearby: Bool {
+    sendController.isScanningNearby
+  }
+
+  public var pendingPinRetry: MockPinRetryContext? {
+    get { sendController.pendingPinRetry }
+    set { sendController.pendingPinRetry = newValue }
+  }
+
+  public var activeIncomingTransfer: MockTransferRecord? {
+    get { receiveController.activeIncomingTransfer }
+    set { receiveController.activeIncomingTransfer = newValue }
+  }
+
+  public var lastCompletedReceive: MockTransferRecord? {
+    get { receiveController.lastCompletedReceive }
+    set { receiveController.lastCompletedReceive = newValue }
+  }
+
+  public var pendingIncomingOffer: MockIncomingOffer? {
+    get { receiveController.pendingIncomingOffer }
+    set { receiveController.pendingIncomingOffer = newValue }
+  }
+
+  public var presentedIncomingOfferSheet: MockIncomingOffer? {
+    get { receiveController.presentedIncomingOfferSheet }
+    set { receiveController.presentedIncomingOfferSheet = newValue }
+  }
+
   // MARK: - Derived State
 
-  /// On the Receive tab, Quick Share boosts visibility temporarily so nearby devices can send immediately.
   public var isTemporarilyVisibleOnReceive: Bool {
-    tab == .receive && autoAcceptPolicy != .neverReceive && !discoverable
+    ReceiveVisibilityRules.isTemporarilyVisible(
+      tab: tab,
+      discoverable: discoverable,
+      autoAcceptPolicy: autoAcceptPolicy
+    )
   }
 
   public var isEffectivelyVisible: Bool {
-    guard autoAcceptPolicy != .neverReceive else { return false }
-    return discoverable || tab == .receive
+    ReceiveVisibilityRules.isEffectivelyVisible(
+      tab: tab,
+      discoverable: discoverable,
+      autoAcceptPolicy: autoAcceptPolicy
+    )
   }
 
   public var receiveCardVisibilityText: String {
-    if autoAcceptPolicy == .neverReceive {
-      return "已暂停接收内容"
-    }
-    if discoverable {
-      return visibilityScope.shortSummary
-    }
-    if tab == .receive {
-      return "暂时对所有人可见"
-    }
-    return "任何人都不可以"
+    ReceiveVisibilityRules.receiveCardSummary(
+      tab: tab,
+      discoverable: discoverable,
+      scope: visibilityScope,
+      autoAcceptPolicy: autoAcceptPolicy
+    )
   }
 
   public var persistentVisibilitySummary: String {
-    if autoAcceptPolicy == .neverReceive {
-      return "已暂停接收"
-    }
-    guard discoverable else {
-      return "任何人都不可以"
-    }
-    return visibilityScope.shortSummary
+    ReceiveVisibilityRules.persistentSummary(
+      discoverable: discoverable,
+      scope: visibilityScope,
+      autoAcceptPolicy: autoAcceptPolicy
+    )
   }
 
   public var enabledProtocolKinds: Set<ProtocolKind> {
@@ -174,7 +230,6 @@ public final class AppState: ObservableObject {
         \.protocolKind))
   }
 
-  /// Nearby devices filtered by currently enabled protocol adapters.
   public var visibleNearbyDevices: [MockNearbyDevice] {
     let enabled = enabledProtocolKinds
     return nearbyDevices.filter { device in
@@ -183,17 +238,11 @@ public final class AppState: ObservableObject {
   }
 
   public var stagedTotalBytes: UInt64 {
-    stagedItems.reduce(0) { $0 + $1.sizeBytes }
+    sendController.stagedTotalBytes
   }
 
   public var stagedSummaryText: String {
-    if stagedItems.isEmpty {
-      return "未选择"
-    }
-    if stagedItems.count == 1, let first = stagedItems.first {
-      return "\(first.name) · \(first.sizeDisplay)"
-    }
-    return "已选 \(stagedItems.count) 项 · \(MobileFormatters.byteCount(stagedTotalBytes))"
+    sendController.stagedSummaryText
   }
 
   public var recentReceivedCount: Int {
@@ -205,27 +254,11 @@ public final class AppState: ObservableObject {
   }
 
   public var groupedHistory: [MockHistoryGroup] {
-    let order = ["今天", "昨天", "更早"]
-    var buckets: [String: [MockTransferRecord]] = [:]
-    for item in transferHistory {
-      buckets[item.dayGroup, default: []].append(item)
-    }
-    var result: [MockHistoryGroup] = []
-    for day in order {
-      if let items = buckets[day], !items.isEmpty {
-        result.append(MockHistoryGroup(day: day, items: items))
-      }
-    }
-    for (day, items) in buckets where !order.contains(day) && !items.isEmpty {
-      result.append(MockHistoryGroup(day: day, items: items))
-    }
-    return result
+    HistoryGrouping.group(transferHistory)
   }
 
   public var activeInFlightCount: Int {
-    let outgoing = outgoingTransfersByPeer.values.filter { $0.state.isInFlight }.count
-    let incoming = (activeIncomingTransfer?.state.isInFlight == true) ? 1 : 0
-    return outgoing + incoming
+    sendController.inFlightCount + (receiveController.hasInFlightTransfer ? 1 : 0)
   }
 
   public var deviceMonogram: String {
@@ -238,7 +271,7 @@ public final class AppState: ObservableObject {
     adapters.first(where: { $0.protocolKind == kind })
   }
 
-  // MARK: - Tab Switching (Pixel 10 Visibility Lifecycle)
+  // MARK: - Tab Switching & Visibility Lifecycle
 
   public func selectTab(_ next: MobileTab) {
     guard next != tab else { return }
@@ -246,344 +279,119 @@ public final class AppState: ObservableObject {
     tab = next
 
     if next == .receive {
-      temporaryVisibilityExpiresAt = Date().addingTimeInterval(600)
+      temporaryVisibilityExpiresAt = Date().addingTimeInterval(
+        ReceiveVisibilityRules.temporaryVisibilityDuration
+      )
     } else if previous == .receive && next == .send {
       if !discoverable && autoAcceptPolicy != .neverReceive {
         showToast("所有人都看不到您的设备。其他设备无法与您共享内容。", icon: .eyeOff)
       }
-      triggerNearbyRefresh()
+      sendController.triggerNearbyRefresh()
     }
   }
 
   public func triggerNearbyRefresh() {
-    scanTask?.cancel()
-    isScanningNearby = true
-    scanTask = Task { [weak self] in
-      try? await Task.sleep(nanoseconds: 900_000_000)
-      guard !Task.isCancelled else { return }
-      self?.isScanningNearby = false
-    }
+    sendController.triggerNearbyRefresh()
   }
 
-  // MARK: - Staging Content for Send
+  // MARK: - Staging Content & Outgoing Transfers
 
   public func toggleStagedItem(_ item: MockShareItem) {
-    if let index = stagedItems.firstIndex(where: { $0.id == item.id }) {
-      stagedItems.remove(at: index)
-    } else {
-      stagedItems.append(item)
-    }
+    sendController.toggleStagedItem(item)
   }
 
   public func addStagedItem(_ item: MockShareItem) {
-    guard !stagedItems.contains(where: { $0.id == item.id }) else { return }
-    stagedItems.append(item)
+    sendController.addStagedItem(item)
   }
 
   public func removeStagedItem(id: String) {
-    stagedItems.removeAll(where: { $0.id == id })
+    sendController.removeStagedItem(id: id)
   }
 
   public func clearStagedItems() {
-    stagedItems.removeAll()
+    sendController.clearStagedItems()
   }
 
   public func addTextOrLinkItem(rawText: String, isClipboard: Bool = false) {
-    let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return }
-    let lower = trimmed.lowercased()
-    let isLink = lower.hasPrefix("https://") || lower.hasPrefix("http://")
-    let kind: ItemKind = isLink ? .link : .text
-    let title: String
-    if isClipboard {
-      title = isLink ? "剪贴板链接" : "剪贴板文本快照"
-    } else {
-      title = isLink ? trimmed : String(trimmed.prefix(24))
+    sendController.addTextOrLinkItem(rawText: rawText, isClipboard: isClipboard) {
+      [weak self] text, icon, isError in
+      self?.showToast(text, icon: icon, isError: isError)
     }
-    let item = MockShareItem(
-      kind: kind,
-      name: title,
-      subtitle: isLink ? "网页链接" : (isClipboard ? "单次剪贴板快照" : "纯文本"),
-      sizeBytes: UInt64(trimmed.utf8.count),
-      symbolName: isLink ? "link" : (isClipboard ? "doc.on.clipboard" : "text.alignleft"),
-      tintHex: isLink ? 0x0284C7 : 0x6366F1,
-      inlineText: trimmed,
-      isClipboardSnapshot: isClipboard
-    )
-    stagedItems.append(item)
-    showToast(isClipboard ? "已添加剪贴板快照" : (isLink ? "已添加链接" : "已添加纯文本"))
   }
-
-  // MARK: - Protocol Capability Precheck (`specs/clients/mobile.md` §3.2)
 
   public func precheckSend(
     items: [MockShareItem],
     to peer: MockNearbyDevice,
     via protocolKind: ProtocolKind
   ) -> SendPrecheckOutcome {
-    guard !items.isEmpty else {
-      return SendPrecheckOutcome(
-        isAllowed: false,
-        reason: "请先选择要分享的文件或文本。",
-        suggestedProtocol: nil
-      )
-    }
-
-    guard let adapterState = adapter(for: protocolKind) else {
-      return SendPrecheckOutcome(
-        isAllowed: false,
-        reason: "当前协议不可用。",
-        suggestedProtocol: nil
-      )
-    }
-
-    if !adapterState.enabled || adapterState.status == .disabled {
-      return SendPrecheckOutcome(
-        isAllowed: false,
-        reason: "\(protocolKind.displayName) 已在设置中关闭。",
-        suggestedProtocol: compatibleAlternativeProtocol(
-          for: items, on: peer, excluding: protocolKind)
-      )
-    }
-
-    if adapterState.status == .unsupported || !adapterState.directionSupport.canSend {
-      return SendPrecheckOutcome(
-        isAllowed: false,
-        reason: "\(protocolKind.displayName) 当前不支持发送。",
-        suggestedProtocol: compatibleAlternativeProtocol(
-          for: items, on: peer, excluding: protocolKind)
-      )
-    }
-
-    if protocolKind == .omnidrop, peer.primaryChannel == .encryptedRelay, !allowEncryptedRelay {
-      return SendPrecheckOutcome(
-        isAllowed: false,
-        reason: "该设备需要通过加密中继连通，但设置中已关闭加密中继。",
-        suggestedProtocol: nil
-      )
-    }
-
-    for item in items where !adapterState.supports(itemKind: item.kind) {
-      let suggested = compatibleAlternativeProtocol(for: items, on: peer, excluding: protocolKind)
-      return SendPrecheckOutcome(
-        isAllowed: false,
-        reason: "\(protocolKind.displayName) 不支持发送\(item.kind.displayName)，请改选兼容协议或调整内容。",
-        suggestedProtocol: suggested
-      )
-    }
-
-    return .allowed
+    SendPrecheckRules.evaluate(
+      items: items,
+      to: peer,
+      via: protocolKind,
+      adapters: adapters,
+      allowEncryptedRelay: allowEncryptedRelay
+    )
   }
-
-  private func compatibleAlternativeProtocol(
-    for items: [MockShareItem],
-    on peer: MockNearbyDevice,
-    excluding excluded: ProtocolKind
-  ) -> ProtocolKind? {
-    for proto in peer.orderedProtocols where proto != excluded {
-      guard let state = adapter(for: proto),
-        state.enabled,
-        state.status != .disabled,
-        state.status != .unsupported,
-        state.directionSupport.canSend
-      else { continue }
-      if items.allSatisfy({ state.supports(itemKind: $0.kind) }) {
-        return proto
-      }
-    }
-    return nil
-  }
-
-  // MARK: - Mock Outgoing Transfer Flow
 
   public func startMockSend(
     to peer: MockNearbyDevice,
     protocolKind: ProtocolKind? = nil,
     verificationPin: String? = nil
   ) {
-    let chosenProtocol = protocolKind ?? peer.preferredProtocol
-    let itemsToSend = stagedItems
-
-    let precheck = precheckSend(items: itemsToSend, to: peer, via: chosenProtocol)
-    guard precheck.isAllowed else {
-      showToast(precheck.reason ?? "无法发起发送", icon: .warningFilled, isError: true)
-      return
-    }
-
-    // Security invariant: pinned OmniDrop key mismatch blocks immediately without fallback.
-    if chosenProtocol == .omnidrop && peer.keyMismatch {
-      activeKeyMismatch = MockKeyMismatchAlert(
-        peerId: peer.id,
-        displayName: peer.displayName,
-        pinnedFingerprint: peer.keyFingerprint ?? "3D91 · 8A04 · F12C · 66B0",
-        observedFingerprint: "FF82 · 19D4 · 60AE · 331B"
-      )
-      return
-    }
-
-    if chosenProtocol == .omnidrop && peer.trustLevel == .blocked {
-      showToast("\(peer.displayName) 已被屏蔽，请在信任设备中解除屏蔽。", icon: .shieldWarning, isError: true)
-      return
-    }
-
-    // PIN verification check for LocalSend peers with receive PIN enabled.
-    if chosenProtocol == .localsend && peer.requiresPin {
-      let expected = peer.expectedPin ?? "2026"
-      if let pin = verificationPin {
-        if pin.trimmingCharacters(in: .whitespacesAndNewlines) != expected {
-          pendingPinRetry = MockPinRetryContext(
-            peer: peer,
-            items: itemsToSend,
-            protocolKind: chosenProtocol,
-            errorMessage: "验证码不正确，请向对方确认后重试（演示码：\(expected)）。"
-          )
-          return
-        }
-      } else {
-        pendingPinRetry = MockPinRetryContext(
-          peer: peer,
-          items: itemsToSend,
-          protocolKind: chosenProtocol,
-          errorMessage: nil
-        )
-        return
+    sendController.startTransfer(
+      to: peer,
+      protocolKind: protocolKind,
+      verificationPin: verificationPin,
+      adapters: adapters,
+      allowEncryptedRelay: allowEncryptedRelay,
+      onKeyMismatch: { [weak self] alert in
+        self?.activeKeyMismatch = alert
+      },
+      onHistoryAppend: { [weak self] record in
+        self?.transferHistory.insert(record, at: 0)
+      },
+      onKeepAwakeSync: { [weak self] in
+        self?.syncKeepAwake()
+      },
+      onToast: { [weak self] text, icon, isError in
+        self?.showToast(text, icon: icon, isError: isError)
       }
-    }
-
-    pendingPinRetry = nil
-
-    let totalBytes = max(1, itemsToSend.reduce(0) { $0 + $1.sizeBytes })
-    let channel: ChannelKind = {
-      if chosenProtocol == .airdrop || chosenProtocol == .quickShare {
-        return .proximityDirect
-      }
-      return peer.primaryChannel
-    }()
-    let shortCode = chosenProtocol == .quickShare ? "4829" : nil
-
-    let record = MockTransferRecord(
-      direction: .outgoing,
-      state: .offering,
-      protocolKind: chosenProtocol,
-      channel: channel,
-      peerId: peer.id,
-      peerDisplayName: peer.displayName,
-      peerFormFactor: peer.formFactor,
-      items: itemsToSend,
-      totalBytes: totalBytes,
-      transferredBytes: 0,
-      speedBytesPerSec: 0,
-      verificationCode: shortCode,
-      dayGroup: "今天",
-      timeLabel: currentTimeString()
     )
-
-    outgoingTransfersByPeer[peer.id] = record
-    PlatformScreenAwake.setKeepAwake(true)
-
-    transferTasks[peer.id]?.cancel()
-    transferTasks[peer.id] = Task { [weak self] in
-      guard let self else { return }
-
-      try? await Task.sleep(nanoseconds: 450_000_000)
-      guard !Task.isCancelled else { return }
-      self.updateOutgoing(peerId: peer.id) { tx in
-        tx.state = .waitingAcceptance
-      }
-
-      try? await Task.sleep(
-        nanoseconds: chosenProtocol == .quickShare ? 1_400_000_000 : 900_000_000)
-      guard !Task.isCancelled else { return }
-      self.updateOutgoing(peerId: peer.id) { tx in
-        tx.state = .transferring
-        tx.verificationCode = nil
-        tx.speedBytesPerSec = 42_600_000
-      }
-
-      let steps = 10
-      for step in 1...steps {
-        try? await Task.sleep(nanoseconds: 220_000_000)
-        guard !Task.isCancelled else { return }
-        let ratio = Double(step) / Double(steps)
-        let bytes = UInt64(Double(totalBytes) * ratio)
-        let speed = UInt64(34_000_000 + (step % 4) * 5_200_000)
-        self.updateOutgoing(peerId: peer.id) { tx in
-          tx.transferredBytes = bytes
-          tx.speedBytesPerSec = speed
-        }
-      }
-
-      self.updateOutgoing(peerId: peer.id) { tx in
-        tx.state = .verifying
-        tx.transferredBytes = totalBytes
-      }
-
-      try? await Task.sleep(nanoseconds: 350_000_000)
-      guard !Task.isCancelled else { return }
-
-      var finishedRecord = record
-      finishedRecord.state = .completed
-      finishedRecord.transferredBytes = totalBytes
-      finishedRecord.speedBytesPerSec = 0
-      finishedRecord.verificationCode = nil
-
-      self.outgoingTransfersByPeer[peer.id] = finishedRecord
-      self.transferHistory.insert(finishedRecord, at: 0)
-      self.syncKeepAwake()
-      self.showToast("已发送至 \(peer.displayName)")
-
-      try? await Task.sleep(nanoseconds: 2_600_000_000)
-      guard !Task.isCancelled else { return }
-      if self.outgoingTransfersByPeer[peer.id]?.id == finishedRecord.id {
-        self.outgoingTransfersByPeer.removeValue(forKey: peer.id)
-      }
-    }
   }
 
   public func cancelOutgoingTransfer(peerId: String) {
-    transferTasks[peerId]?.cancel()
-    transferTasks.removeValue(forKey: peerId)
-    if var existing = outgoingTransfersByPeer.removeValue(forKey: peerId) {
-      existing.state = .cancelled
-      existing.verificationCode = nil
-      transferHistory.insert(existing, at: 0)
-      showToast("已取消发送至 \(existing.peerDisplayName)", icon: .dismiss)
-    }
-    syncKeepAwake()
+    sendController.cancelTransfer(
+      peerId: peerId,
+      onHistoryAppend: { [weak self] record in
+        self?.transferHistory.insert(record, at: 0)
+      },
+      onKeepAwakeSync: { [weak self] in
+        self?.syncKeepAwake()
+      },
+      onToast: { [weak self] text, icon, isError in
+        self?.showToast(text, icon: icon, isError: isError)
+      }
+    )
   }
 
-  private func updateOutgoing(peerId: String, mutate: (inout MockTransferRecord) -> Void) {
-    guard var current = outgoingTransfersByPeer[peerId] else { return }
-    mutate(&current)
-    outgoingTransfersByPeer[peerId] = current
-  }
-
-  // MARK: - Mock Incoming Offer & Receive Flow
+  // MARK: - Incoming Offer & Receive Flow
 
   public func simulateIncomingOffer(protocolKind: ProtocolKind) {
-    if autoAcceptPolicy == .neverReceive {
-      showToast("当前已暂停接收，已自动忽略模拟入站请求。", icon: .eyeOff)
-      return
-    }
-
-    let offer = SampleData.sampleIncomingOffer(kind: protocolKind)
-
-    // Spec invariant: ONLY trusted OmniDrop peers may auto-accept under `trustedOnly`.
-    // Third-party protocols ALWAYS require manual confirmation.
-    if autoAcceptPolicy == .trustedOnly,
-      offer.protocolKind == .omnidrop,
-      offer.trustLevel == .trusted
-    {
-      showToast("已信任设备 \(offer.senderName) 自动开始接收", icon: .shieldCheck)
-      acceptIncomingOffer(offer, conflictOverride: nil, verificationConfirmed: true)
-      return
-    }
-
-    pendingIncomingOffer = offer
-    lastCompletedReceive = nil
-    if tab != .receive {
-      presentedIncomingOfferSheet = offer
-    }
+    receiveController.triggerSampleOffer(
+      protocolKind: protocolKind,
+      activeTab: tab,
+      autoAcceptPolicy: autoAcceptPolicy,
+      defaultConflictPolicy: conflictPolicy,
+      onHistoryAppend: { [weak self] record in
+        self?.transferHistory.insert(record, at: 0)
+      },
+      onKeepAwakeSync: { [weak self] in
+        self?.syncKeepAwake()
+      },
+      onToast: { [weak self] text, icon, isError in
+        self?.showToast(text, icon: icon, isError: isError)
+      }
+    )
   }
 
   public func acceptIncomingOffer(
@@ -591,99 +399,47 @@ public final class AppState: ObservableObject {
     conflictOverride: ConflictPolicy? = nil,
     verificationConfirmed: Bool = true
   ) {
-    if offer.verificationCode != nil && !verificationConfirmed {
-      showToast("请先核对双方设备上的短核验码一致。", icon: .warningFilled, isError: true)
-      return
-    }
-
-    pendingIncomingOffer = nil
-    presentedIncomingOfferSheet = nil
-
-    let resolution: ConflictResolution =
-      (conflictOverride ?? conflictPolicy) == .autoRename ? .none : .overwritten
-    let record = MockTransferRecord(
-      direction: .incoming,
-      state: .transferring,
-      protocolKind: offer.protocolKind,
-      channel: offer.channel,
-      peerId: offer.peerId,
-      peerDisplayName: offer.senderName,
-      peerFormFactor: offer.senderFormFactor,
-      items: offer.items,
-      totalBytes: offer.totalBytes,
-      transferredBytes: 0,
-      speedBytesPerSec: 38_400_000,
-      dayGroup: "今天",
-      timeLabel: currentTimeString(),
-      conflictResolution: resolution
-    )
-
-    activeIncomingTransfer = record
-    lastCompletedReceive = nil
-    PlatformScreenAwake.setKeepAwake(true)
-
-    receiveTask?.cancel()
-    receiveTask = Task { [weak self] in
-      guard let self else { return }
-      let steps = 10
-      for step in 1...steps {
-        try? await Task.sleep(nanoseconds: 230_000_000)
-        guard !Task.isCancelled else { return }
-        let ratio = Double(step) / Double(steps)
-        let bytes = UInt64(Double(offer.totalBytes) * ratio)
-        let speed = UInt64(36_000_000 + (step % 3) * 4_800_000)
-        self.activeIncomingTransfer?.transferredBytes = bytes
-        self.activeIncomingTransfer?.speedBytesPerSec = speed
+    receiveController.acceptOffer(
+      offer,
+      conflictOverride: conflictOverride,
+      defaultConflictPolicy: conflictPolicy,
+      verificationConfirmed: verificationConfirmed,
+      onHistoryAppend: { [weak self] record in
+        self?.transferHistory.insert(record, at: 0)
+      },
+      onKeepAwakeSync: { [weak self] in
+        self?.syncKeepAwake()
+      },
+      onToast: { [weak self] text, icon, isError in
+        self?.showToast(text, icon: icon, isError: isError)
       }
-
-      self.activeIncomingTransfer?.state = .verifying
-      try? await Task.sleep(nanoseconds: 350_000_000)
-      guard !Task.isCancelled else { return }
-
-      var completed = record
-      completed.state = .completed
-      completed.transferredBytes = offer.totalBytes
-      completed.speedBytesPerSec = 0
-
-      self.activeIncomingTransfer = nil
-      self.lastCompletedReceive = completed
-      self.transferHistory.insert(completed, at: 0)
-      self.syncKeepAwake()
-      self.showToast("已接收来自 \(offer.senderName) 的内容")
-    }
+    )
   }
 
   public func rejectIncomingOffer(_ offer: MockIncomingOffer) {
-    pendingIncomingOffer = nil
-    presentedIncomingOfferSheet = nil
-    let rejected = MockTransferRecord(
-      direction: .incoming,
-      state: .rejected,
-      protocolKind: offer.protocolKind,
-      channel: offer.channel,
-      peerId: offer.peerId,
-      peerDisplayName: offer.senderName,
-      peerFormFactor: offer.senderFormFactor,
-      items: offer.items,
-      totalBytes: offer.totalBytes,
-      transferredBytes: 0,
-      dayGroup: "今天",
-      timeLabel: currentTimeString()
+    receiveController.rejectOffer(
+      offer,
+      onHistoryAppend: { [weak self] record in
+        self?.transferHistory.insert(record, at: 0)
+      },
+      onToast: { [weak self] text, icon, isError in
+        self?.showToast(text, icon: icon, isError: isError)
+      }
     )
-    transferHistory.insert(rejected, at: 0)
-    showToast("已拒绝来自 \(offer.senderName) 的分享", icon: .dismiss)
   }
 
   public func cancelIncomingTransfer() {
-    receiveTask?.cancel()
-    receiveTask = nil
-    if var current = activeIncomingTransfer {
-      activeIncomingTransfer = nil
-      current.state = .cancelled
-      transferHistory.insert(current, at: 0)
-      showToast("已取消接收", icon: .dismiss)
-    }
-    syncKeepAwake()
+    receiveController.cancelActiveTransfer(
+      onHistoryAppend: { [weak self] record in
+        self?.transferHistory.insert(record, at: 0)
+      },
+      onKeepAwakeSync: { [weak self] in
+        self?.syncKeepAwake()
+      },
+      onToast: { [weak self] text, icon, isError in
+        self?.showToast(text, icon: icon, isError: isError)
+      }
+    )
   }
 
   // MARK: - Protocol Adapter Management
@@ -697,12 +453,19 @@ public final class AppState: ObservableObject {
     adapters[idx].statusReasonCode = enabled ? nil : "ADAPTER_DISABLED_BY_USER"
 
     if !enabled {
-      // Cancel in-flight transfers using the disabled protocol.
-      for (peerId, tx) in outgoingTransfersByPeer
-      where tx.protocolKind == kind && tx.state.isInFlight {
-        cancelOutgoingTransfer(peerId: peerId)
-      }
-      if activeIncomingTransfer?.protocolKind == kind {
+      sendController.cancelInFlight(
+        using: kind,
+        onHistoryAppend: { [weak self] record in
+          self?.transferHistory.insert(record, at: 0)
+        },
+        onKeepAwakeSync: { [weak self] in
+          self?.syncKeepAwake()
+        },
+        onToast: { [weak self] text, icon, isError in
+          self?.showToast(text, icon: icon, isError: isError)
+        }
+      )
+      if receiveController.activeIncomingTransfer?.protocolKind == kind {
         cancelIncomingTransfer()
       }
       showToast("已关闭 \(kind.displayName) 互通协议")
@@ -745,13 +508,10 @@ public final class AppState: ObservableObject {
     }
 
     if level == .blocked {
-      if outgoingTransfersByPeer[peerId]?.protocolKind == .omnidrop {
+      if sendController.outgoingTransfersByPeer[peerId]?.protocolKind == .omnidrop {
         cancelOutgoingTransfer(peerId: peerId)
       }
-      if pendingIncomingOffer?.peerId == peerId && pendingIncomingOffer?.protocolKind == .omnidrop {
-        pendingIncomingOffer = nil
-        presentedIncomingOfferSheet = nil
-      }
+      receiveController.clearOffersForBlockedPeer(peerId: peerId)
     }
 
     showToast("已更新设备状态为「\(level.displayName)」", icon: .shieldCheck)
@@ -842,15 +602,14 @@ public final class AppState: ObservableObject {
       return
     }
     let code = String(format: "%03d-%03d", Int.random(in: 100...999), Int.random(in: 100...999))
-    let channel: ChannelKind = allowEncryptedRelay ? .webLocal : .webLocal
     let session = MockWebSession(
       mode: mode,
       state: .active,
-      channel: channel,
+      channel: .webLocal,
       accessUrl: "https://omnidrop.dazzlabs.io/s/\(code)",
       pairingCode: code,
-      qrPayload: "https://omnidrop.dazzlabs.io/s/\(code)#k=mock-e2e-key",
-      presetItemCount: mode == .receiveFromWeb ? 0 : stagedItems.count
+      qrPayload: "https://omnidrop.dazzlabs.io/s/\(code)#k=session-e2e-key",
+      presetItemCount: mode == .receiveFromWeb ? 0 : sendController.stagedItems.count
     )
     activeWebSession = session
     showingWebSessionSheet = true
@@ -899,9 +658,30 @@ public final class AppState: ObservableObject {
   }
 
   public func resendHistoryRecord(_ record: MockTransferRecord) {
-    stagedItems = record.items
+    sendController.stagedItems = record.items
     tab = .send
     showToast("已回填 \(record.items.count) 项内容，请选择附近设备发送", icon: .tabSend)
+  }
+
+  // MARK: - Developer Reset
+
+  public func resetSampleState() {
+    receiveController.reset()
+    sendController.reset()
+    activeKeyMismatch = nil
+    activePairingChallenge = nil
+    showingPairingSheet = false
+    activeWebSession = nil
+    showingWebSessionSheet = false
+    adapters = SampleData.initialAdapters()
+    nearbyDevices = SampleData.initialNearbyDevices()
+    trustRecords = SampleData.initialTrustRecords()
+    transferHistory = SampleData.initialTransfers()
+    interopBannerDismissed = false
+    discoverable = false
+    visibilityScope = .everyoneTenMinutes
+    autoAcceptPolicy = .alwaysAsk
+    syncKeepAwake()
   }
 
   // MARK: - Helpers
@@ -920,39 +700,13 @@ public final class AppState: ObservableObject {
   }
 
   private func syncKeepAwake() {
-    let shouldStayAwake = activeInFlightCount > 0 || (activeWebSession?.state.isLive == true)
+    let shouldStayAwake = activeInFlightCount > 0 || activeWebSession != nil
     PlatformScreenAwake.setKeepAwake(shouldStayAwake)
-  }
-
-  private func currentTimeString() -> String {
-    let formatter = DateFormatter()
-    formatter.dateFormat = "HH:mm"
-    return formatter.string(from: Date())
-  }
-
-  // MARK: - Local JSON Persistence
-
-  private func loadPersistedPreferences() {
-    guard let storageURL, let data = try? Data(contentsOf: storageURL) else { return }
-    guard let decoded = try? JSONDecoder().decode(PersistedMobilePreferences.self, from: data)
-    else { return }
-    isHydrating = true
-    defer { isHydrating = false }
-    themeFamily = decoded.themeFamily
-    themeMode = decoded.themeMode
-    deviceDisplayName = decoded.deviceDisplayName
-    discoverable = decoded.discoverable
-    visibilityScope = decoded.visibilityScope
-    autoAcceptPolicy = decoded.autoAcceptPolicy
-    conflictPolicy = decoded.conflictPolicy
-    allowEncryptedRelay = decoded.allowEncryptedRelay
-    allowWebSessions = decoded.allowWebSessions
-    interopBannerDismissed = decoded.interopBannerDismissed
   }
 
   private func persist() {
     guard !isHydrating, let storageURL else { return }
-    let snapshot = PersistedMobilePreferences(
+    let payload = PersistedMobilePreferences(
       themeFamily: themeFamily,
       themeMode: themeMode,
       deviceDisplayName: deviceDisplayName,
@@ -964,7 +718,26 @@ public final class AppState: ObservableObject {
       allowWebSessions: allowWebSessions,
       interopBannerDismissed: interopBannerDismissed
     )
-    guard let data = try? JSONEncoder().encode(snapshot) else { return }
-    try? data.write(to: storageURL, options: .atomic)
+    if let data = try? JSONEncoder().encode(payload) {
+      try? data.write(to: storageURL, options: .atomic)
+    }
+  }
+
+  private func loadPersistedPreferences() {
+    guard let storageURL, let data = try? Data(contentsOf: storageURL),
+      let saved = try? JSONDecoder().decode(PersistedMobilePreferences.self, from: data)
+    else { return }
+    isHydrating = true
+    defer { isHydrating = false }
+    themeFamily = saved.themeFamily
+    themeMode = saved.themeMode
+    deviceDisplayName = saved.deviceDisplayName
+    discoverable = saved.discoverable
+    visibilityScope = saved.visibilityScope
+    autoAcceptPolicy = saved.autoAcceptPolicy
+    conflictPolicy = saved.conflictPolicy
+    allowEncryptedRelay = saved.allowEncryptedRelay
+    allowWebSessions = saved.allowWebSessions
+    interopBannerDismissed = saved.interopBannerDismissed
   }
 }

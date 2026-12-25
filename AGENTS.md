@@ -25,7 +25,7 @@ omnidrop/
 │   ├── mobile/                          # iOS SwiftUI Xcode 16 project (+ CrossSwift Android/HarmonyOS)
 │   ├── relay/                           # [planned] Stateless zero-knowledge relay service
 │   └── web/                             # [planned] Clientless browser guest UI
-└── scripts/                             # codegen.py, format.py, generate/runtime_bindings.py
+└── scripts/                             # codegen.py, format.py, check_architecture.py, generate_phosphor_icons.py, generate/runtime_bindings.py
 ```
 
 ## Specs & Architecture First
@@ -51,7 +51,8 @@ omnidrop/
   - Guard Apple-only Swift APIs (`AppKit`, `UIKit`, `Security`, `os`) with `#if os(...)` / `#if canImport(...)` (use `#if (os(macOS) || os(iOS)) && canImport(...)` when CrossSwift ships partial shims).
   - Be mindful of macOS App Sandbox entitlements (`apps/desktop/OmniDrop/{DebugProfile,Release}.entitlements`) when touching local IPC or App Group paths (`group.io.dazzlabs.omnidrop`; see [`docs/architecture.md`](docs/architecture.md) §5).
 - **Native Client Layering**:
-  - Organize `apps/desktop/OmniDrop/` and `apps/mobile/OmniDrop/` into `App/`, `Scenes/` (subfolders by UI role such as `Views/` + `Dialogs/` or `Views/` + `Tabs/`, never generic `Components/`), `Features/` (`<Feature>/{Views,Components,...}`), and `Shared/`.
+  - Organize `apps/desktop/OmniDrop/` and `apps/mobile/OmniDrop/` into `App/`, `Scenes/`, `Features/`, and `Shared/`. Do not create generic `Components/` directories anywhere in native clients — use SwiftUI-native `Views/` (plus `Dialogs/` for modal sheets/dialogs and `Tabs/` for settings tabs) inside `Scenes/*/` and `Features/*/`, and lift cross-scene/cross-feature views into `Shared/Views/`.
+  - Keep developer/simulation tools English-only behind 10 taps on Settings → About → Version rather than exposing mock controls in production surfaces.
   - Never place `.gitkeep` files inside Xcode `PBXFileSystemSynchronizedRootGroup` folders.
 - **Security & Single-Instance Runtime Invariants**:
   - Never store raw private keys, session keys, or plaintext/hashed PINs in SQLite, config files, logs, events, or wire payloads; keep secrets strictly in the OS credential store (`io.dazzlabs.omnidrop`) or volatile memory.
@@ -65,8 +66,9 @@ omnidrop/
 cargo test --workspace
 cargo run -p omnidrop-cli -- --help
 
-# Regenerate UniFFI bindings and check Rust + Swift formatting
+# Regenerate UniFFI bindings, check architecture invariants, and verify Rust + Swift formatting
 python3 scripts/codegen.py
+python3 scripts/check_architecture.py
 python3 scripts/format.py --check
 
 # Desktop (macOS) & Mobile (iOS Simulator) builds
