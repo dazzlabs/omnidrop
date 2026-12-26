@@ -213,10 +213,7 @@ public final class AppState: ObservableObject {
   }
 
   public nonisolated static func defaultStorageURL() -> URL? {
-    let base =
-      FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-      ?? URL(fileURLWithPath: NSTemporaryDirectory())
-    let dir = base.appendingPathComponent("io.dazzlabs.dazzdrop", isDirectory: true)
+    let dir = URL(fileURLWithPath: PlatformPaths.resolveDataDirectory(), isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir.appendingPathComponent("mobile_ui_state.json")
   }

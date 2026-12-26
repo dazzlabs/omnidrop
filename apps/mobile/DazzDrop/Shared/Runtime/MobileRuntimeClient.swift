@@ -1,6 +1,6 @@
 import Foundation
 
-#if os(iOS) && canImport(dazzdrop_runtime)
+#if canImport(dazzdrop_runtime)
   import dazzdrop_runtime
 #endif
 
@@ -64,7 +64,7 @@ public struct MobileStartInfo: Equatable, Sendable {
 
 /// Thin typed wrapper over the UniFFI-generated `dazzdrop_runtime` Swift bindings.
 public final class MobileRuntimeClient: @unchecked Sendable {
-  #if os(iOS) && canImport(dazzdrop_runtime)
+  #if canImport(dazzdrop_runtime)
     private let handle: DazzDropRuntimeHandle
   #endif
 
@@ -74,7 +74,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
   // MARK: - Preserved Static Smoke Helpers
 
   public static func runtimeVersion() -> String {
-    #if os(iOS) && canImport(dazzdrop_runtime)
+    #if canImport(dazzdrop_runtime)
       return dazzdrop_runtime.runtimeVersion()
     #else
       return "unavailable"
@@ -82,7 +82,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
   }
 
   public static func ping() -> String {
-    #if os(iOS) && canImport(dazzdrop_runtime)
+    #if canImport(dazzdrop_runtime)
       return dazzdrop_runtime.ping()
     #else
       return "unavailable"
@@ -90,7 +90,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
   }
 
   public static func greet(name: String) -> String {
-    #if os(iOS) && canImport(dazzdrop_runtime)
+    #if canImport(dazzdrop_runtime)
       return dazzdrop_runtime.greet(name: name)
     #else
       return "DazzDrop runtime unavailable"
@@ -99,7 +99,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
 
   // MARK: - Live Runtime Handle Lifecycle
 
-  #if os(iOS) && canImport(dazzdrop_runtime)
+  #if canImport(dazzdrop_runtime)
     private init(handle: DazzDropRuntimeHandle) {
       self.handle = handle
       self.encoder = JSONEncoder()
@@ -116,7 +116,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
     dataDir: String,
     defaultReceiveDir: String
   ) async throws -> MobileRuntimeClient {
-    #if os(iOS) && canImport(dazzdrop_runtime)
+    #if canImport(dazzdrop_runtime)
       do {
         let handle = try await dazzdrop_runtime.startMobile(
           dataDir: dataDir,
@@ -135,7 +135,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
   }
 
   public func startInfo() -> MobileStartInfo {
-    #if os(iOS) && canImport(dazzdrop_runtime)
+    #if canImport(dazzdrop_runtime)
       let info = handle.startInfo()
       return MobileStartInfo(
         mode: info.mode,
@@ -162,7 +162,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
   }
 
   public func callRaw(method: String, paramsJson: String = "") async throws -> String {
-    #if os(iOS) && canImport(dazzdrop_runtime)
+    #if canImport(dazzdrop_runtime)
       do {
         return try await handle.call(method: method, paramsJson: paramsJson)
       } catch {
@@ -201,7 +201,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
   }
 
   public func nextEvent() async throws -> RuntimeEventEnvelope? {
-    #if os(iOS) && canImport(dazzdrop_runtime)
+    #if canImport(dazzdrop_runtime)
       do {
         guard let raw = try await handle.nextEvent() else {
           return nil
@@ -224,7 +224,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
   }
 
   public func shutdown() async throws {
-    #if os(iOS) && canImport(dazzdrop_runtime)
+    #if canImport(dazzdrop_runtime)
       do {
         try await handle.shutdown()
       } catch {
@@ -252,7 +252,7 @@ public final class MobileRuntimeClient: @unchecked Sendable {
     }
   }
 
-  #if os(iOS) && canImport(dazzdrop_runtime)
+  #if canImport(dazzdrop_runtime)
     private static func mapFfiError(_ error: Error) -> MobileRuntimeError {
       if let ffiError = error as? RuntimeFfiError {
         switch ffiError {

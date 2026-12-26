@@ -42,17 +42,41 @@ public enum PlatformPaths {
   public static let appContainerName = "io.dazzlabs.dazzdrop"
   public static let defaultReceiveFolderName = "DazzDrop"
 
+  private static func crossSwiftFilesBaseURL() -> URL? {
+    let env = ProcessInfo.processInfo.environment
+    if let resDir = env["CROSS_SWIFTUI_RESOURCES_DIR"], !resDir.isEmpty {
+      return URL(fileURLWithPath: resDir, isDirectory: true).deletingLastPathComponent()
+    }
+    if let home = env["HOME"], !home.isEmpty {
+      return URL(fileURLWithPath: home, isDirectory: true)
+    }
+    return nil
+  }
+
   public static func resolveDataDirectory() -> String {
     let fileManager = FileManager.default
     let baseURL: URL
-    if let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)
-      .first
-    {
-      baseURL = appSupport.appendingPathComponent(appContainerName, isDirectory: true)
-    } else {
-      baseURL = fileManager.temporaryDirectory.appendingPathComponent(
-        appContainerName, isDirectory: true)
-    }
+    #if !os(iOS) && !os(macOS)
+      if let filesBase = crossSwiftFilesBaseURL() {
+        baseURL = filesBase.appendingPathComponent(appContainerName, isDirectory: true)
+      } else if let appSupport = fileManager.urls(
+        for: .applicationSupportDirectory, in: .userDomainMask
+      ).first {
+        baseURL = appSupport.appendingPathComponent(appContainerName, isDirectory: true)
+      } else {
+        baseURL = fileManager.temporaryDirectory.appendingPathComponent(
+          appContainerName, isDirectory: true)
+      }
+    #else
+      if let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+        .first
+      {
+        baseURL = appSupport.appendingPathComponent(appContainerName, isDirectory: true)
+      } else {
+        baseURL = fileManager.temporaryDirectory.appendingPathComponent(
+          appContainerName, isDirectory: true)
+      }
+    #endif
     try? fileManager.createDirectory(at: baseURL, withIntermediateDirectories: true)
     return baseURL.standardizedFileURL.resolvingSymlinksInPath().path
   }
@@ -60,12 +84,23 @@ public enum PlatformPaths {
   public static func resolveDefaultReceiveDirectory() -> String {
     let fileManager = FileManager.default
     let baseURL: URL
-    if let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first {
-      baseURL = docs.appendingPathComponent(defaultReceiveFolderName, isDirectory: true)
-    } else {
-      baseURL = fileManager.temporaryDirectory.appendingPathComponent(
-        defaultReceiveFolderName, isDirectory: true)
-    }
+    #if !os(iOS) && !os(macOS)
+      if let filesBase = crossSwiftFilesBaseURL() {
+        baseURL = filesBase.appendingPathComponent(defaultReceiveFolderName, isDirectory: true)
+      } else if let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first {
+        baseURL = docs.appendingPathComponent(defaultReceiveFolderName, isDirectory: true)
+      } else {
+        baseURL = fileManager.temporaryDirectory.appendingPathComponent(
+          defaultReceiveFolderName, isDirectory: true)
+      }
+    #else
+      if let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first {
+        baseURL = docs.appendingPathComponent(defaultReceiveFolderName, isDirectory: true)
+      } else {
+        baseURL = fileManager.temporaryDirectory.appendingPathComponent(
+          defaultReceiveFolderName, isDirectory: true)
+      }
+    #endif
     try? fileManager.createDirectory(at: baseURL, withIntermediateDirectories: true)
     return baseURL.standardizedFileURL.resolvingSymlinksInPath().path
   }
@@ -79,12 +114,14 @@ public enum PlatformPaths {
   }
 
   public static func stagePickedFile(from url: URL) -> URL? {
-    let didAccess = url.startAccessingSecurityScopedResource()
-    defer {
-      if didAccess {
-        url.stopAccessingSecurityScopedResource()
+    #if os(iOS) || os(macOS)
+      let didAccess = url.startAccessingSecurityScopedResource()
+      defer {
+        if didAccess {
+          url.stopAccessingSecurityScopedResource()
+        }
       }
-    }
+    #endif
     let fileManager = FileManager.default
     let destDir = resolveStagingDirectory()
       .appendingPathComponent(UUID().uuidString, isDirectory: true)

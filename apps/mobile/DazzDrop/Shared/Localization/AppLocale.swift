@@ -36,8 +36,16 @@ public final class AppLocale: ObservableObject, @unchecked Sendable {
   private var stringTableCache: [String: [String: String]] = [:]
 
   public init(userDefaults: UserDefaults = .standard) {
+    #if os(iOS) || os(macOS)
+      let savedLocale = userDefaults.string(forKey: Self.userDefaultsKey)
+    #else
+      _ = userDefaults
+      let savedLocale: String? = nil
+    #endif
     let initial = Self.normalize(
-      userDefaults.string(forKey: Self.userDefaultsKey)
+      savedLocale
+        ?? ProcessInfo.processInfo.environment["CROSS_SWIFTUI_LANGUAGE"]
+        ?? ProcessInfo.processInfo.environment["CROSSSWIFT_PREFERRED_LANGUAGE"]
         ?? Locale.preferredLanguages.first
         ?? Locale.current.identifier
     )
@@ -47,10 +55,14 @@ public final class AppLocale: ObservableObject, @unchecked Sendable {
 
   public func setLocale(_ languageCode: String, userDefaults: UserDefaults = .standard) {
     let normalized = Self.normalize(languageCode)
-    if userDefaults.string(forKey: Self.userDefaultsKey) != normalized {
-      userDefaults.set(normalized, forKey: Self.userDefaultsKey)
-      userDefaults.set([normalized], forKey: "AppleLanguages")
-    }
+    #if os(iOS) || os(macOS)
+      if userDefaults.string(forKey: Self.userDefaultsKey) != normalized {
+        userDefaults.set(normalized, forKey: Self.userDefaultsKey)
+        userDefaults.set([normalized], forKey: "AppleLanguages")
+      }
+    #else
+      _ = userDefaults
+    #endif
 
     cacheLock.lock()
     let changed = activeLanguageCode != normalized
@@ -125,6 +137,20 @@ public final class AppLocale: ObservableObject, @unchecked Sendable {
   }
 
   private func loadStringsTable(forLanguage code: String) -> [String: String]? {
+    if let resDir = ProcessInfo.processInfo.environment["CROSS_SWIFTUI_RESOURCES_DIR"],
+      !resDir.isEmpty
+    {
+      let directURL = URL(fileURLWithPath: resDir, isDirectory: true)
+        .appendingPathComponent("\(code).lproj/Localizable.strings")
+      if let data = try? Data(contentsOf: directURL) {
+        if let plist = try? PropertyListDecoder().decode([String: String].self, from: data) {
+          return plist
+        }
+        if let parsed = Self.parseStringsFile(data) {
+          return parsed
+        }
+      }
+    }
     let candidates = Self.candidateBundles()
     for resources in candidates {
       let lprojBundle =
