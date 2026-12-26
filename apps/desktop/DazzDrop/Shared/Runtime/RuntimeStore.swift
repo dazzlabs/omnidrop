@@ -6,9 +6,6 @@ import dazzdrop_runtime
 enum DesktopTab: String, CaseIterable, Identifiable {
   case receive
   case send
-  case transfers
-  case web
-  case settings
 
   var id: String { rawValue }
 
@@ -16,19 +13,33 @@ enum DesktopTab: String, CaseIterable, Identifiable {
     switch self {
     case .receive: return LocaleKeys.nav.tab.receive.tr()
     case .send: return LocaleKeys.nav.tab.send.tr()
-    case .transfers: return LocaleKeys.nav.tab.transfers.tr()
-    case .web: return LocaleKeys.nav.tab.web.tr()
-    case .settings: return LocaleKeys.nav.tab.settings.tr()
     }
   }
 
-  var symbolName: String {
+  func symbolName(selected: Bool) -> String {
     switch self {
-    case .receive: return "tray.and.arrow.down"
-    case .send: return "paperplane"
-    case .transfers: return "arrow.left.arrow.right"
-    case .web: return "globe"
-    case .settings: return "gearshape"
+    case .receive: return selected ? "arrow.down.circle.fill" : "arrow.down.circle"
+    case .send: return selected ? "arrow.up.circle.fill" : "arrow.up.circle"
+    }
+  }
+}
+
+enum DesktopRoute: Hashable, Identifiable {
+  case visibility
+  case recentFiles
+  case settings
+  case webSessions
+  case deviceDetail(String)
+  case transferDetail(String)
+
+  var id: String {
+    switch self {
+    case .visibility: return "visibility"
+    case .recentFiles: return "recentFiles"
+    case .settings: return "settings"
+    case .webSessions: return "webSessions"
+    case .deviceDetail(let id): return "device:\(id)"
+    case .transferDetail(let id): return "transfer:\(id)"
     }
   }
 }
@@ -81,9 +92,11 @@ final class RuntimeStore: ObservableObject {
   // MARK: - Navigation & Selection
 
   @Published var selectedTab: DesktopTab = .receive
+  @Published var routeStack: [DesktopRoute] = []
   @Published var selectedDeviceId: String? = nil
   @Published var selectedTransferId: String? = nil
   @Published var settingsFocusSection: String? = nil
+  @Published var isRefreshingDiscovery: Bool = false
 
   // MARK: - Connection & Runtime Metadata
 
@@ -172,6 +185,41 @@ final class RuntimeStore: ObservableObject {
 
   var inFlightTransfers: [Transfer] {
     activeTransfers.filter { $0.state.isInFlight }
+  }
+
+  var activeIncomingTransfer: Transfer? {
+    activeTransfers.first {
+      $0.direction == .incoming && ($0.state == .transferring || $0.state == .verifying)
+    }
+  }
+
+  var lastCompletedReceive: Transfer? {
+    historyTransfers.first { $0.direction == .incoming && $0.state == .completed }
+  }
+
+  var inFlightOutgoingCount: Int {
+    activeTransfers.filter { $0.direction == .outgoing && $0.state.isInFlight }.count
+  }
+
+  func latestOutgoingTransfer(for peerDeviceId: String) -> Transfer? {
+    if let active = activeTransfers.first(where: {
+      $0.direction == .outgoing && $0.peerDeviceId == peerDeviceId && $0.state.isInFlight
+    }) {
+      return active
+    }
+    return nil
+  }
+
+  var currentRoute: DesktopRoute? {
+    routeStack.last
+  }
+
+  var latestTransferRecord: Transfer? {
+    activeTransfers.first ?? historyTransfers.first
+  }
+
+  var totalTransferCount: Int {
+    activeTransfers.count + historyTransfers.count
   }
 
   var isHostingRuntime: Bool {
@@ -884,6 +932,8 @@ final class RuntimeStore: ObservableObject {
 
   func refreshDiscovery() async {
     guard let client else { return }
+    isRefreshingDiscovery = true
+    defer { isRefreshingDiscovery = false }
     do {
       try await client.refreshDiscovery()
       await refreshDevicesAndTrust()
@@ -1470,9 +1520,46 @@ final class RuntimeStore: ObservableObject {
 
   // MARK: - Navigation Helpers & Error Handling
 
+  func selectTab(_ tab: DesktopTab) {
+    selectedTab = tab
+    routeStack.removeAll()
+  }
+
+  func pushRoute(_ route: DesktopRoute) {
+    if routeStack.last == route { return }
+    routeStack.append(route)
+  }
+
+  func popRoute() {
+    guard !routeStack.isEmpty else { return }
+    let removed = routeStack.removeLast()
+    if case .deviceDetail = removed {
+      selectedDeviceId = nil
+    } else if case .transferDetail = removed {
+      selectedTransferId = nil
+    }
+  }
+
+  func popToRoot() {
+    routeStack.removeAll()
+    selectedDeviceId = nil
+    selectedTransferId = nil
+  }
+
+  func openDeviceDetail(_ device: Device) {
+    selectedDeviceId = device.deviceId
+    pushRoute(.deviceDetail(device.deviceId))
+  }
+
+  func openTransferDetail(_ transfer: Transfer) {
+    selectedTransferId = transfer.transferId
+    pushRoute(.transferDetail(transfer.transferId))
+    Task { await loadTransferDetail(transferId: transfer.transferId) }
+  }
+
   func navigateToSettings(section: String? = nil) {
     settingsFocusSection = section
-    selectedTab = .settings
+    pushRoute(.settings)
   }
 
   func performRecoveryAction(_ action: ErrorRecoveryAction) {

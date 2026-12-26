@@ -59,6 +59,7 @@ enum LocaleKeys {
   enum common {
     static let accept = LocaleKey("common.accept")
     static let add = LocaleKey("common.add")
+    static let back = LocaleKey("common.back")
     static let calculating = LocaleKey("common.calculating")
     static let cancel = LocaleKey("common.cancel")
     static let change = LocaleKey("common.change")
@@ -91,6 +92,7 @@ enum LocaleKeys {
     static let sending = LocaleKey("common.sending")
     static let submitting = LocaleKey("common.submitting")
     static let textSnippet = LocaleKey("common.text_snippet")
+    static let view = LocaleKey("common.view")
   }
   enum conflict {
     static let overwritten = LocaleKey("conflict.overwritten")
@@ -325,8 +327,29 @@ enum LocaleKeys {
     static let initializing = LocaleKey("receive.initializing")
     static let offerSummary = LocaleKey("receive.offer_summary")
     static let pendingOffers = LocaleKey("receive.pending_offers")
+    enum radar {
+      static let adjustVisibility = LocaleKey("receive.radar.adjust_visibility")
+      static let completedFrom = LocaleKey("receive.radar.completed_from")
+      static let completedPrefix = LocaleKey("receive.radar.completed_prefix")
+      static let pausedDesc = LocaleKey("receive.radar.paused_desc")
+      static let pausedTitle = LocaleKey("receive.radar.paused_title")
+      static let readyProtocols = LocaleKey("receive.radar.ready_protocols")
+      static let readyTitle = LocaleKey("receive.radar.ready_title")
+      static let waiting = LocaleKey("receive.radar.waiting")
+      static let webQr = LocaleKey("receive.radar.web_qr")
+    }
+    enum recent {
+      static let cardEmpty = LocaleKey("receive.recent.card_empty")
+      static let cardLatest = LocaleKey("receive.recent.card_latest")
+      static let cardTitle = LocaleKey("receive.recent.card_title")
+    }
     static let recentTitle = LocaleKey("receive.recent_title")
     static let renameHelp = LocaleKey("receive.rename_help")
+    enum section {
+      static let deviceName = LocaleKey("receive.section.device_name")
+      static let recentFiles = LocaleKey("receive.section.recent_files")
+      static let sharedWithYou = LocaleKey("receive.section.shared_with_you")
+    }
     enum status {
       static let hidden = LocaleKey("receive.status.hidden")
       static let paused = LocaleKey("receive.status.paused")
@@ -334,6 +357,13 @@ enum LocaleKeys {
     }
     static let verifyTopRight = LocaleKey("receive.verify_top_right")
     static let viewAll = LocaleKey("receive.view_all")
+    enum visibility {
+      static let everyone = LocaleKey("receive.visibility.everyone")
+      static let hidden = LocaleKey("receive.visibility.hidden")
+      static let paused = LocaleKey("receive.visibility.paused")
+      static let title = LocaleKey("receive.visibility.title")
+      static let trustedOnly = LocaleKey("receive.visibility.trusted_only")
+    }
   }
   enum recovery {
     static let openNetwork = LocaleKey("recovery.open_network")
@@ -354,6 +384,11 @@ enum LocaleKeys {
     }
   }
   enum send {
+    enum confirm {
+      static let protocolLabel = LocaleKey("send.confirm.protocol_label")
+      static let sendNow = LocaleKey("send.confirm.send_now")
+      static let title = LocaleKey("send.confirm.title")
+    }
     static let draftStrip = LocaleKey("send.draft_strip")
     enum drop {
       static let active = LocaleKey("send.drop.active")
@@ -362,8 +397,26 @@ enum LocaleKeys {
     static let emptyHint = LocaleKey("send.empty_hint")
     static let emptyOnline = LocaleKey("send.empty_online")
     static let emptySearch = LocaleKey("send.empty_search")
+    enum files {
+      static let addMore = LocaleKey("send.files.add_more")
+      static let selectFiles = LocaleKey("send.files.select_files")
+      static let subtitleEmpty = LocaleKey("send.files.subtitle_empty")
+      static let titleEmpty = LocaleKey("send.files.title_empty")
+      static let titleReady = LocaleKey("send.files.title_ready")
+    }
+    enum identity {
+      static let subtitle = LocaleKey("send.identity.subtitle")
+    }
     static let manualAddress = LocaleKey("send.manual_address")
     static let manualConnect = LocaleKey("send.manual_connect")
+    enum nearby {
+      static let foundCount = LocaleKey("send.nearby.found_count")
+      static let header = LocaleKey("send.nearby.header")
+      static let pickFirst = LocaleKey("send.nearby.pick_first")
+      static let tapToSend = LocaleKey("send.nearby.tap_to_send")
+      static let webQr = LocaleKey("send.nearby.web_qr")
+      static let webQrEmpty = LocaleKey("send.nearby.web_qr_empty")
+    }
     static let offlineTrusted = LocaleKey("send.offline_trusted")
     static let offlineTrustedNote = LocaleKey("send.offline_trusted_note")
     static let onlineDevices = LocaleKey("send.online_devices")
@@ -380,6 +433,7 @@ enum LocaleKeys {
       static let filesSub = LocaleKey("send.tile.files_sub")
       static let folders = LocaleKey("send.tile.folders")
       static let foldersSub = LocaleKey("send.tile.folders_sub")
+      static let sent = LocaleKey("send.tile.sent")
       static let text = LocaleKey("send.tile.text")
       static let textSub = LocaleKey("send.tile.text_sub")
     }

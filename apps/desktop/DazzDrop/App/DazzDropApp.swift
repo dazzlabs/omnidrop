@@ -171,7 +171,7 @@ struct DazzDropApp: App {
         onCancelQuit: { cancelQuit() }
       )
     }
-    .defaultSize(width: 1020, height: 680)
+    .defaultSize(width: 540, height: 740)
 
     #if os(macOS)
       Window(LocaleKeys.app.dropShelf.tr(), id: "drop-shelf") {

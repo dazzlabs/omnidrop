@@ -6,6 +6,7 @@ struct SettingsView: View {
   @ObservedObject var store: RuntimeStore
   @ObservedObject var themePrefs: DesktopThemePreferences = .shared
   @ObservedObject private var appLocale = AppLocale.shared
+  @Environment(\.theme) private var theme
 
   @State private var displayNameInput: String = ""
   @State private var copiedFingerprint: Bool = false
@@ -25,11 +26,12 @@ struct SettingsView: View {
         networkSection
         timeoutHistorySection
       }
-      .padding(20)
-      .frame(maxWidth: 820, alignment: .leading)
+      .padding(.horizontal, DesktopLayout.horizontalInset)
+      .padding(.top, 6)
+      .padding(.bottom, 28)
+      .frame(maxWidth: DesktopLayout.maxStageWidth, alignment: .leading)
       .frame(maxWidth: .infinity, alignment: .center)
     }
-    .background(DesignTokens.surfaceStage)
     .onAppear { syncFormFromStore() }
     .onChange(of: store.identity?.displayName) { _ in syncFormFromStore() }
     .onChange(of: store.settings?.updatedAt) { _ in syncFormFromStore() }
@@ -623,26 +625,24 @@ struct SettingsView: View {
     subtitle: String,
     @ViewBuilder content: () -> Content
   ) -> some View {
-    VStack(alignment: .leading, spacing: 12) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text(title)
-          .font(.headline)
-          .foregroundColor(DesignTokens.inkPrimary)
-        Text(subtitle)
-          .font(.caption)
-          .foregroundColor(DesignTokens.inkMuted)
+    let vars = theme.vars
+    return DesktopConcentricCard {
+      VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(title)
+            .font(.headline)
+            .foregroundStyle(vars.colorContent)
+          Text(subtitle)
+            .font(.caption)
+            .foregroundStyle(vars.colorContentMuted)
+        }
+        Rectangle()
+          .fill(vars.colorBorderMuted)
+          .frame(height: vars.strokeHairline)
+        content()
       }
-      Divider()
-      content()
+      .padding(16)
     }
-    .padding(16)
-    .background(
-      DesignTokens.surfacePaper, in: RoundedRectangle(cornerRadius: DesignTokens.cornerRadiusCard)
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: DesignTokens.cornerRadiusCard)
-        .stroke(DesignTokens.borderSubtle, lineWidth: 1)
-    )
   }
 
   private func adapterStatusColor(_ status: AdapterStatus) -> Color {

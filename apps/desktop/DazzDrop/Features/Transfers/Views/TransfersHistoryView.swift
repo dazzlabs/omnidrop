@@ -1,3 +1,4 @@
+import DazzUI
 import SwiftUI
 
 enum TransferHistoryFilter: String, CaseIterable, Identifiable {
@@ -19,6 +20,7 @@ enum TransferHistoryFilter: String, CaseIterable, Identifiable {
 struct TransfersHistoryView: View {
   @ObservedObject var store: RuntimeStore
   @ObservedObject private var appLocale = AppLocale.shared
+  @Environment(\.theme) private var theme
   let searchText: String
 
   @State private var filter: TransferHistoryFilter = .all
@@ -33,13 +35,13 @@ struct TransfersHistoryView: View {
   }
 
   var body: some View {
+    let vars = theme.vars
+
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         if !filteredActive.isEmpty {
           VStack(alignment: .leading, spacing: 10) {
-            Text(LocaleKeys.transfers.activeTitle.tr(filteredActive.count))
-              .font(.headline)
-              .foregroundColor(DesignTokens.inkPrimary)
+            DesktopSectionHeader(LocaleKeys.transfers.activeTitle.tr(filteredActive.count))
 
             ForEach(filteredActive) { transfer in
               TransferRowView(
@@ -47,8 +49,7 @@ struct TransfersHistoryView: View {
                 transfer: transfer,
                 isSelected: store.selectedTransferId == transfer.transferId,
                 onSelect: {
-                  store.selectedTransferId = transfer.transferId
-                  Task { await store.loadTransferDetail(transferId: transfer.transferId) }
+                  store.openTransferDetail(transfer)
                 }
               )
             }
@@ -57,9 +58,7 @@ struct TransfersHistoryView: View {
 
         VStack(alignment: .leading, spacing: 10) {
           HStack {
-            Text(LocaleKeys.transfers.historyTitle.tr(filteredHistory.count))
-              .font(.headline)
-              .foregroundColor(DesignTokens.inkPrimary)
+            DesktopSectionHeader(LocaleKeys.transfers.historyTitle.tr(filteredHistory.count))
 
             Spacer()
 
@@ -72,7 +71,7 @@ struct TransfersHistoryView: View {
             .labelsHidden()
             .frame(width: 170)
 
-            Button(LocaleKeys.transfers.clearHistory.tr()) {
+            SwiftUI.Button(LocaleKeys.transfers.clearHistory.tr()) {
               showClearHistoryConfirm = true
             }
             .controlSize(.small)
@@ -80,27 +79,21 @@ struct TransfersHistoryView: View {
           }
 
           if filteredHistory.isEmpty {
-            VStack(spacing: 8) {
-              Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: 28))
-                .foregroundColor(DesignTokens.inkMuted.opacity(0.6))
-              Text(LocaleKeys.transfers.emptyTitle.tr())
-                .font(.subheadline.weight(.medium))
-                .foregroundColor(DesignTokens.inkMuted)
-              Text(LocaleKeys.transfers.emptyDesc.tr())
-                .font(.caption)
-                .foregroundColor(DesignTokens.inkMuted)
+            DesktopConcentricCard {
+              VStack(spacing: 8) {
+                Image(systemName: "clock.arrow.circlepath")
+                  .font(.system(size: 28))
+                  .foregroundStyle(vars.colorContentFaint)
+                Text(LocaleKeys.transfers.emptyTitle.tr())
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(vars.colorContent)
+                Text(LocaleKeys.transfers.emptyDesc.tr())
+                  .font(.caption)
+                  .foregroundStyle(vars.colorContentMuted)
+              }
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 36)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 36)
-            .background(
-              DesignTokens.surfacePaper,
-              in: RoundedRectangle(cornerRadius: DesignTokens.cornerRadiusCard)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: DesignTokens.cornerRadiusCard)
-                .stroke(DesignTokens.borderSubtle, lineWidth: 1)
-            )
           } else {
             ForEach(filteredHistory) { transfer in
               TransferRowView(
@@ -108,8 +101,7 @@ struct TransfersHistoryView: View {
                 transfer: transfer,
                 isSelected: store.selectedTransferId == transfer.transferId,
                 onSelect: {
-                  store.selectedTransferId = transfer.transferId
-                  Task { await store.loadTransferDetail(transferId: transfer.transferId) }
+                  store.openTransferDetail(transfer)
                 }
               )
             }
@@ -117,7 +109,7 @@ struct TransfersHistoryView: View {
             if store.historyNextCursor != nil {
               HStack {
                 Spacer()
-                Button(LocaleKeys.transfers.loadMore.tr()) {
+                SwiftUI.Button(LocaleKeys.transfers.loadMore.tr()) {
                   Task { await store.refreshHistory(reset: false) }
                 }
                 .controlSize(.small)
@@ -128,14 +120,15 @@ struct TransfersHistoryView: View {
           }
         }
       }
-      .padding(20)
-      .frame(maxWidth: 870, alignment: .leading)
+      .padding(.horizontal, DesktopLayout.horizontalInset)
+      .padding(.top, 6)
+      .padding(.bottom, 28)
+      .frame(maxWidth: DesktopLayout.maxStageWidth, alignment: .leading)
       .frame(maxWidth: .infinity, alignment: .center)
     }
-    .background(DesignTokens.surfaceStage)
     .alert(LocaleKeys.transfers.clearAlert.title.tr(), isPresented: $showClearHistoryConfirm) {
-      Button(LocaleKeys.common.cancel.tr(), role: .cancel) {}
-      Button(LocaleKeys.transfers.clearAlert.confirm.tr(), role: .destructive) {
+      SwiftUI.Button(LocaleKeys.common.cancel.tr(), role: .cancel) {}
+      SwiftUI.Button(LocaleKeys.transfers.clearAlert.confirm.tr(), role: .destructive) {
         Task { await store.clearHistory() }
       }
     } message: {

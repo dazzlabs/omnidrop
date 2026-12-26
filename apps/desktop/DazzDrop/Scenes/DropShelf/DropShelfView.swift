@@ -1,3 +1,4 @@
+import DazzUI
 import SwiftUI
 
 /// Floating Drop Shelf (`drop_shelf`) for multi-item `draft` staging, drag-and-drop,
@@ -5,6 +6,7 @@ import SwiftUI
 struct DropShelfView: View {
   @ObservedObject var store: RuntimeStore
   @ObservedObject private var appLocale = AppLocale.shared
+  @Environment(\.theme) private var theme
 
   @State private var selectedTargetDeviceId: String? = nil
   @State private var selectedWebSessionId: String? = nil
@@ -65,7 +67,7 @@ struct DropShelfView: View {
     .padding(16)
     .frame(width: DesignTokens.dropShelfWidth)
     .frame(minHeight: 440)
-    .background(DesignTokens.surfaceStage)
+    .background(theme.vars.colorSurfaceGrouped)
     .onAppear { syncTargetDefaults() }
     .onChange(of: store.onlineDevices.count) { _ in syncTargetDefaults() }
     .onChange(of: selectedTargetDeviceId) { _ in

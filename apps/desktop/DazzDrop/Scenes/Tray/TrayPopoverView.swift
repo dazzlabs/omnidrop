@@ -1,3 +1,4 @@
+import DazzUI
 import SwiftUI
 
 /// Menu Bar / System Tray popover (`tray`): local device status, discoverable toggle,
@@ -5,6 +6,7 @@ import SwiftUI
 struct TrayPopoverView: View {
   @ObservedObject var store: RuntimeStore
   @ObservedObject private var appLocale = AppLocale.shared
+  @Environment(\.theme) private var theme
   let onOpenMainWindow: () -> Void
   let onOpenDropShelf: () -> Void
   let onRequestQuit: () -> Void
@@ -25,6 +27,7 @@ struct TrayPopoverView: View {
     }
     .padding(14)
     .frame(width: DesignTokens.trayPopoverWidth)
+    .background(theme.vars.colorSurfaceGrouped)
   }
 
   private var headerSection: some View {
@@ -236,8 +239,8 @@ struct TrayPopoverView: View {
       .tint(DesignTokens.brandPrimary)
       .controlSize(.small)
 
-      Button(LocaleKeys.nav.tab.settings.tr()) {
-        store.selectedTab = .settings
+      SwiftUI.Button(LocaleKeys.nav.tab.settings.tr()) {
+        store.navigateToSettings()
         onOpenMainWindow()
       }
       .controlSize(.small)

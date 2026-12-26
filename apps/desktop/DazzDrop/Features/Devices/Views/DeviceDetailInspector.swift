@@ -1,3 +1,4 @@
+import DazzUI
 import SwiftUI
 
 /// Right-hand 260px inspector for a selected `Device`: protocol selection, capability precheck,
@@ -5,6 +6,7 @@ import SwiftUI
 struct DeviceDetailInspector: View {
   @ObservedObject var store: RuntimeStore
   @ObservedObject private var appLocale = AppLocale.shared
+  @Environment(\.theme) private var theme
   let device: Device
 
   @State private var chosenProtocol: ProtocolKind = .dazzdrop
@@ -20,21 +22,26 @@ struct DeviceDetailInspector: View {
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 14) {
-        headerSection
-        Divider()
-        protocolsSection
-        if device.isOnline && !device.keyMismatch && device.trustLevel != .blocked {
+      DesktopConcentricCard {
+        VStack(alignment: .leading, spacing: 14) {
+          headerSection
           Divider()
-          quickSendSection
+          protocolsSection
+          if device.isOnline && !device.keyMismatch && device.trustLevel != .blocked {
+            Divider()
+            quickSendSection
+          }
+          Divider()
+          trustSection
         }
-        Divider()
-        trustSection
+        .padding(18)
       }
-      .padding(14)
+      .padding(.horizontal, DesktopLayout.horizontalInset)
+      .padding(.top, 6)
+      .padding(.bottom, 28)
+      .frame(maxWidth: DesktopLayout.maxStageWidth, alignment: .leading)
+      .frame(maxWidth: .infinity, alignment: .center)
     }
-    .frame(width: DesignTokens.inspectorWidth)
-    .background(DesignTokens.surfacePaper)
     .onAppear {
       chosenProtocol = device.preferredProtocol
     }
@@ -67,8 +74,8 @@ struct DeviceDetailInspector: View {
             .foregroundColor(DesignTokens.inkMuted)
         }
         Spacer()
-        Button {
-          store.selectedDeviceId = nil
+        SwiftUI.Button {
+          store.popRoute()
         } label: {
           Image(systemName: "xmark")
             .font(.caption)

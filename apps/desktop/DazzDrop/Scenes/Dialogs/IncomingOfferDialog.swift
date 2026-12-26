@@ -300,8 +300,7 @@ struct IncomingOfferDialog: View {
       } else if let peer = offer.peerDevice, peer.supportsDazzDrop, peer.deviceKind != .webGuest {
         HStack {
           Button(LocaleKeys.offer.viewTrust.tr()) {
-            store.selectedDeviceId = peer.deviceId
-            store.selectedTab = .send
+            store.openDeviceDetail(peer)
           }
           .font(.caption)
           .buttonStyle(.link)

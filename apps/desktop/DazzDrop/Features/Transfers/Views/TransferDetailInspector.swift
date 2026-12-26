@@ -1,3 +1,4 @@
+import DazzUI
 import SwiftUI
 
 /// Right-hand 260px inspector displaying item breakdown and safe actions
@@ -5,6 +6,7 @@ import SwiftUI
 struct TransferDetailInspector: View {
   @ObservedObject var store: RuntimeStore
   @ObservedObject private var appLocale = AppLocale.shared
+  @Environment(\.theme) private var theme
   let transfer: Transfer
 
   @State private var missingFileMessage: String? = nil
@@ -18,18 +20,23 @@ struct TransferDetailInspector: View {
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 14) {
-        headerSection
-        metadataSection
-        Divider()
-        itemsSection
-        Divider()
-        actionsSection
+      DesktopConcentricCard {
+        VStack(alignment: .leading, spacing: 14) {
+          headerSection
+          metadataSection
+          Divider()
+          itemsSection
+          Divider()
+          actionsSection
+        }
+        .padding(18)
       }
-      .padding(14)
+      .padding(.horizontal, DesktopLayout.horizontalInset)
+      .padding(.top, 6)
+      .padding(.bottom, 28)
+      .frame(maxWidth: DesktopLayout.maxStageWidth, alignment: .leading)
+      .frame(maxWidth: .infinity, alignment: .center)
     }
-    .frame(width: DesignTokens.inspectorWidth)
-    .background(DesignTokens.surfacePaper)
     .onAppear {
       if transfer.items == nil {
         Task { await store.loadTransferDetail(transferId: transfer.transferId) }
@@ -41,8 +48,11 @@ struct TransferDetailInspector: View {
     }
     .alert(LocaleKeys.transfers.deleteAlert.title.tr(), isPresented: $showDeleteConfirm) {
       Button(LocaleKeys.common.cancel.tr(), role: .cancel) {}
-      Button(LocaleKeys.transfers.deleteAlert.confirm.tr(), role: .destructive) {
-        Task { await store.deleteHistoryTransfer(transferId: transfer.transferId) }
+      SwiftUI.Button(LocaleKeys.transfers.deleteAlert.confirm.tr(), role: .destructive) {
+        Task {
+          await store.deleteHistoryTransfer(transferId: transfer.transferId)
+          store.popRoute()
+        }
       }
     } message: {
       Text(LocaleKeys.transfers.deleteAlert.message.tr())
@@ -60,8 +70,8 @@ struct TransferDetailInspector: View {
           .foregroundColor(DesignTokens.inkMuted)
       }
       Spacer()
-      Button {
-        store.selectedTransferId = nil
+      SwiftUI.Button {
+        store.popRoute()
       } label: {
         Image(systemName: "xmark")
           .font(.caption)
