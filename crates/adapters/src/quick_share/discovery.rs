@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -17,7 +17,7 @@ use dazzdrop_core::{
     ChannelKind, CoreError, CoreResult, DeviceEndpoint, DeviceKind, ErrorCode, ProtocolKind,
     TimestampMs, TrustLevel,
 };
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent, ServiceInfo};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -302,8 +302,11 @@ pub enum QuickShareDiscoveryEvent {
 pub struct QuickShareMdnsDiscovery {
     daemon: ServiceDaemon,
     local_endpoint_id: String,
+    event_tx: mpsc::UnboundedSender<QuickShareDiscoveryEvent>,
+    fullname_to_endpoint_id: Arc<Mutex<HashMap<String, String>>>,
     registered_fullname: Mutex<Option<String>>,
     bridge_thread: Mutex<Option<JoinHandle<()>>>,
+    refresh_lock: Mutex<()>,
     shut_down: AtomicBool,
 }
 
@@ -334,12 +337,7 @@ impl QuickShareMdnsDiscovery {
         // Validate endpoint ID up front so subsequent advertise/filtering is deterministic.
         let _ = encode_endpoint_name(&local_endpoint_id)?;
 
-        let daemon = ServiceDaemon::new().map_err(|err| {
-            CoreError::new(
-                ErrorCode::DiscoveryUnavailable,
-                format!("failed to start Quick Share mDNS daemon: {err}"),
-            )
-        })?;
+        let daemon = dazzdrop_transport::create_mdns_service_daemon()?;
 
         let browse_rx = match daemon.browse(QUICK_SHARE_MDNS_SERVICE) {
             Ok(rx) => rx,
@@ -355,27 +353,27 @@ impl QuickShareMdnsDiscovery {
         };
 
         let (event_tx, event_rx) = mpsc::unbounded_channel();
-        let filter_id = local_endpoint_id.clone();
-
-        let bridge_handle = thread::Builder::new()
-            .name("dazzdrop-qs-mdns-bridge".to_string())
-            .spawn(move || {
-                run_browse_bridge(browse_rx, event_tx, &filter_id);
-            })
-            .map_err(|err| {
-                let _ = daemon.stop_browse(QUICK_SHARE_MDNS_SERVICE);
-                let _ = daemon.shutdown();
-                CoreError::new(
-                    ErrorCode::DiscoveryUnavailable,
-                    format!("failed to spawn Quick Share mDNS bridge thread: {err}"),
-                )
-            })?;
+        let fullname_to_endpoint_id = Arc::new(Mutex::new(HashMap::new()));
+        let bridge_handle = spawn_browse_bridge(
+            browse_rx,
+            event_tx.clone(),
+            local_endpoint_id.clone(),
+            Arc::clone(&fullname_to_endpoint_id),
+        )
+        .map_err(|err| {
+            let _ = daemon.stop_browse(QUICK_SHARE_MDNS_SERVICE);
+            let _ = daemon.shutdown();
+            err
+        })?;
 
         let discovery = Self {
             daemon,
             local_endpoint_id,
+            event_tx,
+            fullname_to_endpoint_id,
             registered_fullname: Mutex::new(None),
             bridge_thread: Mutex::new(Some(bridge_handle)),
+            refresh_lock: Mutex::new(()),
             shut_down: AtomicBool::new(false),
         };
 
@@ -423,11 +421,16 @@ impl QuickShareMdnsDiscovery {
         );
         let properties = [("n", txt_n.as_str())];
 
+        let advertise_addrs = dazzdrop_transport::detect_mdns_advertise_addrs();
+        if advertise_addrs.iter().all(|ip| ip.is_loopback()) {
+            let _ = self.daemon.enable_interface(IfKind::LoopbackV4);
+        }
+
         let service_info = ServiceInfo::new(
             QUICK_SHARE_MDNS_SERVICE,
             &instance_name,
             &host_name,
-            (),
+            advertise_addrs.as_slice(),
             port,
             &properties[..],
         )
@@ -436,8 +439,7 @@ impl QuickShareMdnsDiscovery {
                 ErrorCode::DiscoveryUnavailable,
                 format!("failed to construct Quick Share mDNS ServiceInfo: {err}"),
             )
-        })?
-        .enable_addr_auto();
+        })?;
 
         let new_fullname = service_info.get_fullname().to_string();
 
@@ -459,6 +461,52 @@ impl QuickShareMdnsDiscovery {
         })?;
 
         *guard = Some(new_fullname);
+        Ok(())
+    }
+
+    /// Actively flushes cached `_FC9F5ED42C8A._tcp.local.` browse state and
+    /// issues a fresh, unsuppressed mDNS `PTR` query so online peers are
+    /// immediately re-discovered.
+    pub fn refresh_browse(&self) -> CoreResult<()> {
+        let _refresh_guard = self.refresh_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.shut_down.load(Ordering::Acquire) {
+            return Err(CoreError::new(
+                ErrorCode::DiscoveryUnavailable,
+                "Quick Share mDNS discovery daemon has been shut down",
+            ));
+        }
+
+        let _ = self.daemon.stop_browse(QUICK_SHARE_MDNS_SERVICE);
+        if let Some(handle) = self
+            .bridge_thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            let _ = handle.join();
+        }
+
+        if self.shut_down.load(Ordering::Acquire) {
+            return Ok(());
+        }
+
+        let browse_rx = self.daemon.browse(QUICK_SHARE_MDNS_SERVICE).map_err(|err| {
+            CoreError::new(
+                ErrorCode::DiscoveryUnavailable,
+                format!(
+                    "failed to restart Quick Share mDNS browse for {QUICK_SHARE_MDNS_SERVICE}: {err}"
+                ),
+            )
+        })?;
+
+        let bridge_handle = spawn_browse_bridge(
+            browse_rx,
+            self.event_tx.clone(),
+            self.local_endpoint_id.clone(),
+            Arc::clone(&self.fullname_to_endpoint_id),
+        )?;
+
+        *self.bridge_thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(bridge_handle);
         Ok(())
     }
 
@@ -493,6 +541,7 @@ impl QuickShareMdnsDiscovery {
             return;
         }
 
+        let _refresh_guard = self.refresh_lock.lock().unwrap_or_else(|e| e.into_inner());
         let _ = self.unadvertise();
         let _ = self.daemon.stop_browse(QUICK_SHARE_MDNS_SERVICE);
         if let Ok(status_rx) = self.daemon.shutdown() {
@@ -516,13 +565,36 @@ impl Drop for QuickShareMdnsDiscovery {
     }
 }
 
+fn spawn_browse_bridge(
+    browse_rx: mdns_sd::Receiver<ServiceEvent>,
+    event_tx: mpsc::UnboundedSender<QuickShareDiscoveryEvent>,
+    local_endpoint_id: String,
+    fullname_to_endpoint_id: Arc<Mutex<HashMap<String, String>>>,
+) -> CoreResult<JoinHandle<()>> {
+    thread::Builder::new()
+        .name("dazzdrop-qs-mdns-bridge".to_string())
+        .spawn(move || {
+            run_browse_bridge(
+                browse_rx,
+                event_tx,
+                &local_endpoint_id,
+                fullname_to_endpoint_id,
+            );
+        })
+        .map_err(|err| {
+            CoreError::new(
+                ErrorCode::DiscoveryUnavailable,
+                format!("failed to spawn Quick Share mDNS bridge thread: {err}"),
+            )
+        })
+}
+
 fn run_browse_bridge(
     browse_rx: mdns_sd::Receiver<ServiceEvent>,
     event_tx: mpsc::UnboundedSender<QuickShareDiscoveryEvent>,
     local_endpoint_id: &str,
+    fullname_to_endpoint_id: Arc<Mutex<HashMap<String, String>>>,
 ) {
-    let mut fullname_to_endpoint_id: HashMap<String, String> = HashMap::new();
-
     while let Ok(event) = browse_rx.recv() {
         match event {
             ServiceEvent::ServiceResolved(info) => {
@@ -533,7 +605,10 @@ fn run_browse_bridge(
                     continue;
                 }
                 let key = info.get_fullname().to_lowercase();
-                fullname_to_endpoint_id.insert(key, peer.endpoint_id.clone());
+                fullname_to_endpoint_id
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(key, peer.endpoint_id.clone());
                 if event_tx
                     .send(QuickShareDiscoveryEvent::PeerDiscovered(peer))
                     .is_err()
@@ -543,7 +618,11 @@ fn run_browse_bridge(
             }
             ServiceEvent::ServiceRemoved(_ty, fullname) => {
                 let key = fullname.to_lowercase();
-                if let Some(endpoint_id) = fullname_to_endpoint_id.remove(&key) {
+                let removed_id = fullname_to_endpoint_id
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&key);
+                if let Some(endpoint_id) = removed_id {
                     if endpoint_id != local_endpoint_id
                         && event_tx
                             .send(QuickShareDiscoveryEvent::PeerLost { endpoint_id })
@@ -577,10 +656,10 @@ fn parse_service_info(info: &ServiceInfo) -> Option<QuickSharePeer> {
     };
 
     let mut addresses: Vec<IpAddr> = info.get_addresses().iter().copied().collect();
+    dazzdrop_transport::normalize_discovered_lan_addresses(&mut addresses);
     if addresses.is_empty() {
         return None;
     }
-    dazzdrop_transport::sort_lan_addresses(&mut addresses);
 
     Some(QuickSharePeer {
         endpoint_id,
@@ -611,4 +690,46 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
         end -= 1;
     }
     &s[..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::*;
+
+    #[test]
+    fn parse_service_info_rejects_pure_fe80_1_and_prefers_lan_ipv4_over_global_ipv6() {
+        let instance = encode_endpoint_name("QS42").unwrap();
+        let txt_n = encode_txt_endpoint_info("Pixel 10", DeviceKind::Mobile);
+        let props = [("n", txt_n.as_str())];
+
+        let fe80_1: IpAddr = "fe80::1".parse().unwrap();
+        let info_fe80 = ServiceInfo::new(
+            QUICK_SHARE_MDNS_SERVICE,
+            &instance,
+            "qs42.local.",
+            fe80_1,
+            39287,
+            &props[..],
+        )
+        .unwrap();
+        assert!(parse_service_info(&info_fe80).is_none());
+
+        let global_v6: IpAddr = "2409:8a1e:1234::99".parse().unwrap();
+        let lan_v4 = IpAddr::V4(Ipv4Addr::new(192, 168, 3, 197));
+        let addrs = [fe80_1, global_v6, lan_v4];
+        let info_mixed = ServiceInfo::new(
+            QUICK_SHARE_MDNS_SERVICE,
+            &instance,
+            "qs42.local.",
+            addrs.as_slice(),
+            39287,
+            &props[..],
+        )
+        .unwrap();
+        let peer = parse_service_info(&info_mixed).unwrap();
+        assert_eq!(peer.endpoint_id, "QS42");
+        assert_eq!(peer.ip, lan_v4);
+    }
 }

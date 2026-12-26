@@ -7,22 +7,135 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use dazzdrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode};
 use dazzdrop_protocol::PROTOCOL_VERSION;
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent, ServiceInfo};
 use tokio::sync::mpsc;
 
 use crate::channel::MDNS_SERVICE_TYPE;
+use crate::lan::{detect_preferred_lan_ipv4, is_rfc1918_lan, is_virtual_iface_name};
 
 const MAX_TXT_VALUE_BYTES: usize = 200;
 const MAX_DNS_LABEL_BYTES: usize = 63;
 const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Loopback-scoped IPv6 link-local address (`fe80::1`) bound to `lo0` on
+/// macOS/BSD. `IpAddr::is_loopback()` returns `false` for `fe80::1`, so
+/// auto-address mDNS responders mistakenly advertise it on `fe80::/64` LAN
+/// interfaces.
+const LOOPBACK_LINK_LOCAL_V6: Ipv6Addr = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+
+/// Returns `true` if `ip` is the loopback-scoped link-local IPv6 address
+/// `fe80::1`, which is never a valid remote peer address.
+pub fn is_loopback_link_local_v6(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V6(v6) if v6 == LOOPBACK_LINK_LOCAL_V6)
+}
+
+/// Returns `true` if `ip` is a routable non-TUN LAN IPv4 address (RFC 1918 or
+/// non-loopback, non-link-local, non-CGNAT, non-fake-IP IPv4).
+pub fn is_preferred_lan_ipv4(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            if v4.is_unspecified() || v4.is_loopback() || v4.is_link_local() {
+                return false;
+            }
+            let o = v4.octets();
+            let is_fake_ip_tun = o[0] == 198 && (18..=19).contains(&o[1]);
+            let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
+            !is_fake_ip_tun && !is_cgnat
+        }
+        IpAddr::V6(_) => false,
+    }
+}
+
+/// Creates a [`ServiceDaemon`] pre-configured to exclude `fe80::1` (`lo0`
+/// link-local IPv6 on macOS/BSD) so it is never bound or advertised onto LAN
+/// interfaces.
+pub fn create_mdns_service_daemon() -> CoreResult<ServiceDaemon> {
+    let daemon = ServiceDaemon::new().map_err(|err| {
+        CoreError::new(
+            ErrorCode::DiscoveryUnavailable,
+            format!("failed to start mDNS service daemon: {err}"),
+        )
+    })?;
+    let _ = daemon.disable_interface(IfKind::Addr(IpAddr::V6(LOOPBACK_LINK_LOCAL_V6)));
+    Ok(daemon)
+}
+
+/// Selects clean host addresses for mDNS `ServiceInfo` advertisement without
+/// `.enable_addr_auto()`.
+///
+/// Prefers physical RFC 1918 LAN IPv4 addresses (starting with
+/// [`detect_preferred_lan_ipv4`]) and excludes loopback link-local `fe80::1`,
+/// global/link-local IPv6 when IPv4 is available, RFC 2544 fake-IP TUNs
+/// (`198.18.0.0/15`), and CGNAT/VPN overlays (`100.64.0.0/10`).
+///
+/// Falls back to global/ULA IPv6 on IPv6-only hosts, or `127.0.0.1` on
+/// offline/loopback-only hosts.
+pub fn detect_mdns_advertise_addrs() -> Vec<IpAddr> {
+    let mut ipv4s: Vec<IpAddr> = Vec::new();
+    if let Some(primary) = detect_preferred_lan_ipv4() {
+        ipv4s.push(IpAddr::V4(primary));
+    }
+
+    if let Ok(ifaces) = if_addrs::get_if_addrs() {
+        for iface in &ifaces {
+            if let IpAddr::V4(v4) = iface.ip() {
+                if is_rfc1918_lan(v4) && !is_virtual_iface_name(&iface.name) {
+                    let ip = IpAddr::V4(v4);
+                    if !ipv4s.contains(&ip) {
+                        ipv4s.push(ip);
+                    }
+                }
+            }
+        }
+
+        if !ipv4s.is_empty() {
+            return ipv4s;
+        }
+
+        // Pure IPv6-only host fallback: pick non-loopback, non-link-local IPv6
+        // on non-virtual interfaces (never `fe80::1` or `fe80::/10`).
+        let mut ipv6s: Vec<IpAddr> = Vec::new();
+        for iface in &ifaces {
+            if let IpAddr::V6(v6) = iface.ip() {
+                let is_link_local = (v6.segments()[0] & 0xffc0) == 0xfe80;
+                if !v6.is_unspecified()
+                    && !v6.is_loopback()
+                    && !is_link_local
+                    && !is_virtual_iface_name(&iface.name)
+                {
+                    let ip = IpAddr::V6(v6);
+                    if !ipv6s.contains(&ip) {
+                        ipv6s.push(ip);
+                    }
+                }
+            }
+        }
+        if !ipv6s.is_empty() {
+            return ipv6s;
+        }
+    }
+
+    if !ipv4s.is_empty() {
+        return ipv4s;
+    }
+
+    vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]
+}
+
+/// Filters out loopback-scoped link-local IPv6 (`fe80::1`) and sorts the
+/// remaining peer addresses so physical RFC 1918 LAN IPv4 addresses come first.
+pub fn normalize_discovered_lan_addresses(addresses: &mut Vec<IpAddr>) {
+    addresses.retain(|ip| !is_loopback_link_local_v6(*ip));
+    sort_lan_addresses(addresses);
+}
 
 /// Local device presence metadata published over mDNS (`_dazzdrop._tcp.local.`).
 ///
@@ -53,7 +166,7 @@ pub struct DiscoveredLanPeer {
 
 impl DiscoveredLanPeer {
     /// Returns the preferred socket address for dialing this peer, preferring
-    /// non-loopback IPv4, then any IPv4, then non-loopback IPv6, then any IPv6.
+    /// physical RFC 1918 LAN IPv4 ahead of overlays, loopback, and IPv6.
     pub fn preferred_socket_addr(&self) -> Option<SocketAddr> {
         self.addresses
             .first()
@@ -73,8 +186,11 @@ pub enum MdnsDiscoveryEvent {
 pub struct MdnsLanDiscovery {
     daemon: ServiceDaemon,
     local_device_id: String,
+    event_tx: mpsc::UnboundedSender<MdnsDiscoveryEvent>,
+    fullname_to_device_id: Arc<Mutex<HashMap<String, String>>>,
     registered_fullname: Mutex<Option<String>>,
     bridge_thread: Mutex<Option<JoinHandle<()>>>,
+    refresh_lock: Mutex<()>,
     shut_down: AtomicBool,
 }
 
@@ -105,12 +221,7 @@ impl MdnsLanDiscovery {
             ));
         }
 
-        let daemon = ServiceDaemon::new().map_err(|err| {
-            CoreError::new(
-                ErrorCode::DiscoveryUnavailable,
-                format!("failed to start mDNS service daemon: {err}"),
-            )
-        })?;
+        let daemon = create_mdns_service_daemon()?;
 
         let browse_rx = match daemon.browse(MDNS_SERVICE_TYPE) {
             Ok(rx) => rx,
@@ -124,28 +235,28 @@ impl MdnsLanDiscovery {
         };
 
         let (event_tx, event_rx) = mpsc::unbounded_channel();
-        let filter_id = local_device_id.clone();
-
-        let bridge_handle = thread::Builder::new()
-            .name("dazzdrop-mdns-bridge".to_string())
-            .spawn(move || {
-                run_browse_bridge(browse_rx, event_tx, &filter_id);
-            })
-            .map_err(|err| {
-                let _ = daemon.stop_browse(MDNS_SERVICE_TYPE);
-                let _ = daemon.shutdown();
-                CoreError::new(
-                    ErrorCode::DiscoveryUnavailable,
-                    format!("failed to spawn mDNS browse bridge thread: {err}"),
-                )
-            })?;
+        let fullname_to_device_id = Arc::new(Mutex::new(HashMap::new()));
+        let bridge_handle = spawn_browse_bridge(
+            browse_rx,
+            event_tx.clone(),
+            local_device_id.clone(),
+            Arc::clone(&fullname_to_device_id),
+        )
+        .map_err(|err| {
+            let _ = daemon.stop_browse(MDNS_SERVICE_TYPE);
+            let _ = daemon.shutdown();
+            err
+        })?;
 
         Ok((
             Self {
                 daemon,
                 local_device_id,
+                event_tx,
+                fullname_to_device_id,
                 registered_fullname: Mutex::new(None),
                 bridge_thread: Mutex::new(Some(bridge_handle)),
+                refresh_lock: Mutex::new(()),
                 shut_down: AtomicBool::new(false),
             },
             event_rx,
@@ -153,7 +264,9 @@ impl MdnsLanDiscovery {
     }
 
     /// Publishes or refreshes this host's `_dazzdrop._tcp.local.` presence
-    /// record with minimal TXT properties (`v`, `id`, `name`, `kind`, `fp`).
+    /// record with minimal TXT properties (`v`, `id`, `name`, `kind`, `fp`)
+    /// using explicit preferred LAN IPv4 addresses (avoiding `fe80::1` and
+    /// IPv6-only records).
     pub fn advertise(&self, info: LanAdvertiseInfo) -> CoreResult<()> {
         if self.shut_down.load(Ordering::Acquire) {
             return Err(CoreError::new(
@@ -190,11 +303,16 @@ impl MdnsLanDiscovery {
             ("fp", fp_val),
         ];
 
+        let advertise_addrs = detect_mdns_advertise_addrs();
+        if advertise_addrs.iter().all(|ip| ip.is_loopback()) {
+            let _ = self.daemon.enable_interface(IfKind::LoopbackV4);
+        }
+
         let service_info = ServiceInfo::new(
             MDNS_SERVICE_TYPE,
             &instance_name,
             &host_name,
-            (),
+            advertise_addrs.as_slice(),
             info.port,
             &properties[..],
         )
@@ -203,8 +321,7 @@ impl MdnsLanDiscovery {
                 ErrorCode::DiscoveryUnavailable,
                 format!("failed to construct mDNS ServiceInfo: {err}"),
             )
-        })?
-        .enable_addr_auto();
+        })?;
 
         let new_fullname = service_info.get_fullname().to_string();
 
@@ -227,6 +344,50 @@ impl MdnsLanDiscovery {
         })?;
 
         *guard = Some(new_fullname);
+        Ok(())
+    }
+
+    /// Actively flushes cached `_dazzdrop._tcp.local.` browse state and issues
+    /// a fresh, unsuppressed mDNS `PTR` query so online peers whose `SRV`/`A`
+    /// records expired or were missed are immediately re-discovered.
+    pub fn refresh_browse(&self) -> CoreResult<()> {
+        let _refresh_guard = self.refresh_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.shut_down.load(Ordering::Acquire) {
+            return Err(CoreError::new(
+                ErrorCode::DiscoveryUnavailable,
+                "mDNS discovery daemon has been shut down",
+            ));
+        }
+
+        let _ = self.daemon.stop_browse(MDNS_SERVICE_TYPE);
+        if let Some(handle) = self
+            .bridge_thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            let _ = handle.join();
+        }
+
+        if self.shut_down.load(Ordering::Acquire) {
+            return Ok(());
+        }
+
+        let browse_rx = self.daemon.browse(MDNS_SERVICE_TYPE).map_err(|err| {
+            CoreError::new(
+                ErrorCode::DiscoveryUnavailable,
+                format!("failed to restart mDNS browse for {MDNS_SERVICE_TYPE}: {err}"),
+            )
+        })?;
+
+        let bridge_handle = spawn_browse_bridge(
+            browse_rx,
+            self.event_tx.clone(),
+            self.local_device_id.clone(),
+            Arc::clone(&self.fullname_to_device_id),
+        )?;
+
+        *self.bridge_thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(bridge_handle);
         Ok(())
     }
 
@@ -261,6 +422,7 @@ impl MdnsLanDiscovery {
             return;
         }
 
+        let _refresh_guard = self.refresh_lock.lock().unwrap_or_else(|e| e.into_inner());
         let _ = self.unadvertise();
         let _ = self.daemon.stop_browse(MDNS_SERVICE_TYPE);
         if let Ok(status_rx) = self.daemon.shutdown() {
@@ -284,13 +446,31 @@ impl Drop for MdnsLanDiscovery {
     }
 }
 
+fn spawn_browse_bridge(
+    browse_rx: mdns_sd::Receiver<ServiceEvent>,
+    event_tx: mpsc::UnboundedSender<MdnsDiscoveryEvent>,
+    local_device_id: String,
+    fullname_to_device_id: Arc<Mutex<HashMap<String, String>>>,
+) -> CoreResult<JoinHandle<()>> {
+    thread::Builder::new()
+        .name("dazzdrop-mdns-bridge".to_string())
+        .spawn(move || {
+            run_browse_bridge(browse_rx, event_tx, &local_device_id, fullname_to_device_id);
+        })
+        .map_err(|err| {
+            CoreError::new(
+                ErrorCode::DiscoveryUnavailable,
+                format!("failed to spawn mDNS browse bridge thread: {err}"),
+            )
+        })
+}
+
 fn run_browse_bridge(
     browse_rx: mdns_sd::Receiver<ServiceEvent>,
     event_tx: mpsc::UnboundedSender<MdnsDiscoveryEvent>,
     local_device_id: &str,
+    fullname_to_device_id: Arc<Mutex<HashMap<String, String>>>,
 ) {
-    let mut fullname_to_device_id: HashMap<String, String> = HashMap::new();
-
     while let Ok(event) = browse_rx.recv() {
         match event {
             ServiceEvent::ServiceResolved(info) => {
@@ -301,7 +481,10 @@ fn run_browse_bridge(
                     continue;
                 }
                 let key = info.get_fullname().to_lowercase();
-                fullname_to_device_id.insert(key, peer.device_id.clone());
+                fullname_to_device_id
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(key, peer.device_id.clone());
                 if event_tx
                     .send(MdnsDiscoveryEvent::PeerDiscovered(peer))
                     .is_err()
@@ -311,7 +494,11 @@ fn run_browse_bridge(
             }
             ServiceEvent::ServiceRemoved(_ty, fullname) => {
                 let key = fullname.to_lowercase();
-                if let Some(device_id) = fullname_to_device_id.remove(&key) {
+                let removed_id = fullname_to_device_id
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&key);
+                if let Some(device_id) = removed_id {
                     if device_id != local_device_id
                         && event_tx
                             .send(MdnsDiscoveryEvent::PeerLost { device_id })
@@ -363,10 +550,10 @@ fn parse_discovered_peer(info: &ServiceInfo) -> Option<DiscoveredLanPeer> {
         .to_string();
 
     let mut addresses: Vec<IpAddr> = info.get_addresses().iter().copied().collect();
+    normalize_discovered_lan_addresses(&mut addresses);
     if addresses.is_empty() {
         return None;
     }
-    sort_lan_addresses(&mut addresses);
 
     Some(DiscoveredLanPeer {
         device_id,
@@ -499,6 +686,73 @@ mod tests {
         assert_eq!(addrs[1], IpAddr::V4(Ipv4Addr::new(100, 96, 0, 1)));
         assert_eq!(addrs[2], IpAddr::V4(Ipv4Addr::LOCALHOST));
         assert_eq!(addrs[3], IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1)));
+    }
+
+    #[test]
+    fn normalize_discovered_lan_addresses_strips_loopback_link_local_v6() {
+        let mut only_fe80_1 = vec![IpAddr::V6(LOOPBACK_LINK_LOCAL_V6)];
+        normalize_discovered_lan_addresses(&mut only_fe80_1);
+        assert!(only_fe80_1.is_empty());
+
+        let global_v6: IpAddr = "2409:8a1e:1234:5678::42".parse().unwrap();
+        let lan_v4 = IpAddr::V4(Ipv4Addr::new(192, 168, 3, 197));
+        let mut mixed = vec![IpAddr::V6(LOOPBACK_LINK_LOCAL_V6), global_v6, lan_v4];
+        normalize_discovered_lan_addresses(&mut mixed);
+        assert_eq!(mixed, vec![lan_v4, global_v6]);
+    }
+
+    #[test]
+    fn parse_discovered_peer_rejects_pure_fe80_1_and_prefers_lan_ipv4() {
+        let props = [
+            ("v", "1"),
+            ("id", "peer-fe80-only"),
+            ("name", "Bogus Mac"),
+            ("kind", "desktop"),
+            ("fp", "abcd1234"),
+        ];
+        let info_fe80 = ServiceInfo::new(
+            MDNS_SERVICE_TYPE,
+            "dazzdrop-fe80",
+            "dazzdrop-fe80.local.",
+            IpAddr::V6(LOOPBACK_LINK_LOCAL_V6),
+            58051,
+            &props[..],
+        )
+        .unwrap();
+        assert!(parse_discovered_peer(&info_fe80).is_none());
+
+        let global_v6: IpAddr = "2409:8a1e:1234:5678::42".parse().unwrap();
+        let lan_v4 = IpAddr::V4(Ipv4Addr::new(192, 168, 3, 195));
+        let mixed_ips = [IpAddr::V6(LOOPBACK_LINK_LOCAL_V6), global_v6, lan_v4];
+        let info_mixed = ServiceInfo::new(
+            MDNS_SERVICE_TYPE,
+            "dazzdrop-mixed",
+            "dazzdrop-mixed.local.",
+            mixed_ips.as_slice(),
+            58051,
+            &props[..],
+        )
+        .unwrap();
+        let peer = parse_discovered_peer(&info_mixed).unwrap();
+        assert_eq!(
+            peer.preferred_socket_addr(),
+            Some(SocketAddr::new(lan_v4, 58051))
+        );
+        assert!(!peer.addresses.contains(&IpAddr::V6(LOOPBACK_LINK_LOCAL_V6)));
+    }
+
+    #[test]
+    fn detect_mdns_advertise_addrs_never_includes_fe80_1_or_fake_ip_tun() {
+        let addrs = detect_mdns_advertise_addrs();
+        assert!(!addrs.is_empty());
+        for ip in &addrs {
+            assert!(!is_loopback_link_local_v6(*ip));
+            if let IpAddr::V4(v4) = ip {
+                let o = v4.octets();
+                assert!(!(o[0] == 198 && (18..=19).contains(&o[1])));
+                assert!(!(o[0] == 100 && (64..=127).contains(&o[1])));
+            }
+        }
     }
 
     #[test]

@@ -667,9 +667,12 @@ impl EngineCore {
             );
             (state.identity.clone(), state.settings.discoverable)
         };
+        let _ = lan_flow::refresh_mdns_discovery(self).await;
         localsend_flow::sync_localsend_discoverable(self, discoverable, true).await;
         quick_share_flow::sync_quick_share_advertisement(self, &identity, discoverable, true).await;
+        let _ = quick_share_flow::refresh_quick_share_discovery(self).await;
         airdrop_flow::sync_airdrop_advertisement(self, &identity, discoverable, true).await;
+        let _ = airdrop_flow::refresh_airdrop_discovery(self).await;
         lan_flow::probe_missing_trusted_peers(self).await;
         Ok(json!({ "active": true, "ok": true }))
     }
@@ -710,6 +713,10 @@ impl EngineCore {
                 state.discovery_active,
             )
         };
+        let mut any_mdns_refreshed = false;
+        if discovery_active && lan_flow::refresh_mdns_discovery(self).await {
+            any_mdns_refreshed = true;
+        }
         localsend_flow::refresh_localsend_discovery(self).await;
         quick_share_flow::sync_quick_share_advertisement(
             self,
@@ -718,9 +725,22 @@ impl EngineCore {
             discovery_active,
         )
         .await;
+        if discovery_active && quick_share_flow::refresh_quick_share_discovery(self).await {
+            any_mdns_refreshed = true;
+        }
         airdrop_flow::sync_airdrop_advertisement(self, &identity, discoverable, discovery_active)
             .await;
-        lan_flow::probe_missing_trusted_peers(self).await;
+        if discovery_active && airdrop_flow::refresh_airdrop_discovery(self).await {
+            any_mdns_refreshed = true;
+        }
+        if any_mdns_refreshed {
+            tokio::join!(
+                lan_flow::probe_missing_trusted_peers(self),
+                tokio::time::sleep(lan_flow::MDNS_REFRESH_SETTLE_WINDOW),
+            );
+        } else {
+            lan_flow::probe_missing_trusted_peers(self).await;
+        }
         let now = current_timestamp_ms();
         Ok(json!({ "refreshed_at": now, "ok": true }))
     }

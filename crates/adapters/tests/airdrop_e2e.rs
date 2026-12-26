@@ -929,3 +929,80 @@ async fn e2e_separate_connection_ask_and_upload_correlates_by_peer_ip_fallback()
 
     server.shutdown();
 }
+
+#[tokio::test]
+async fn airdrop_mdns_advertises_clean_ipv4_and_refresh_browse_rediscovers_peer() {
+    use dazzdrop_adapters::airdrop::{
+        AirDropAdvertiseInfo, AirDropDiscoveryEvent, AirDropMdnsDiscovery, AIRDROP_DEFAULT_FLAGS,
+    };
+
+    let adv_info = AirDropAdvertiseInfo {
+        display_name: "AirDrop Refresh Mac".to_string(),
+        model_name: "DazzDropDesktop".to_string(),
+        flags: AIRDROP_DEFAULT_FLAGS,
+        port: 49161,
+        protocol: "https".to_string(),
+        fingerprint: Some("aabbccddeeff0011".to_string()),
+    };
+    let Ok((advertiser, _adv_rx)) =
+        AirDropMdnsDiscovery::start("a1b2c3d4e5f1".to_string(), Some(adv_info))
+    else {
+        return;
+    };
+    let Ok((browser, mut browse_rx)) =
+        AirDropMdnsDiscovery::start("f1e2d3c4b5a2".to_string(), None)
+    else {
+        advertiser.shutdown();
+        return;
+    };
+
+    let first = tokio::time::timeout(Duration::from_secs(4), async {
+        while let Some(ev) = browse_rx.recv().await {
+            if let AirDropDiscoveryEvent::PeerDiscovered(peer) = ev {
+                if peer.peer_id == "a1b2c3d4e5f1" {
+                    return Some(peer);
+                }
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten();
+
+    if let Some(peer) = first {
+        assert!(!dazzdrop_transport::is_loopback_link_local_v6(peer.ip));
+        let expected_addrs = dazzdrop_transport::detect_mdns_advertise_addrs();
+        if expected_addrs.iter().any(|ip| ip.is_ipv4()) {
+            assert!(peer.ip.is_ipv4(), "expected IPv4, got {}", peer.ip);
+        }
+
+        while browse_rx.try_recv().is_ok() {}
+        browser
+            .refresh_browse()
+            .expect("AirDrop refresh_browse should succeed");
+
+        let refreshed = tokio::time::timeout(Duration::from_secs(4), async {
+            while let Some(ev) = browse_rx.recv().await {
+                if let AirDropDiscoveryEvent::PeerDiscovered(peer) = ev {
+                    if peer.peer_id == "a1b2c3d4e5f1" {
+                        return Some(peer);
+                    }
+                }
+            }
+            None
+        })
+        .await
+        .ok()
+        .flatten();
+
+        let refreshed_peer = refreshed.expect("AirDrop refresh_browse must re-discover live peer");
+        assert_eq!(refreshed_peer.port, 49161);
+        assert!(!dazzdrop_transport::is_loopback_link_local_v6(
+            refreshed_peer.ip
+        ));
+    }
+
+    browser.shutdown();
+    advertiser.shutdown();
+}

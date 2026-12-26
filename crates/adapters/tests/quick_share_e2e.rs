@@ -704,3 +704,79 @@ async fn client_rejects_directory_items_pre_connect() {
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::AdapterCapabilityUnsupported);
 }
+
+#[tokio::test]
+async fn quick_share_mdns_advertises_clean_ipv4_and_refresh_browse_rediscovers_peer() {
+    use dazzdrop_adapters::quick_share::{QuickShareDiscoveryEvent, QuickShareMdnsDiscovery};
+
+    let Ok((advertiser, _adv_rx)) = QuickShareMdnsDiscovery::start(
+        "QSA1".to_string(),
+        "QuickShare Refresh Mac".to_string(),
+        DeviceKind::Desktop,
+        49162,
+        true,
+    ) else {
+        return;
+    };
+    let Ok((browser, mut browse_rx)) = QuickShareMdnsDiscovery::start(
+        "QSB2".to_string(),
+        "QuickShare Browser Mac".to_string(),
+        DeviceKind::Desktop,
+        0,
+        false,
+    ) else {
+        advertiser.shutdown();
+        return;
+    };
+
+    let first = tokio::time::timeout(Duration::from_secs(4), async {
+        while let Some(ev) = browse_rx.recv().await {
+            if let QuickShareDiscoveryEvent::PeerDiscovered(peer) = ev {
+                if peer.endpoint_id == "QSA1" {
+                    return Some(peer);
+                }
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten();
+
+    if let Some(peer) = first {
+        assert!(!dazzdrop_transport::is_loopback_link_local_v6(peer.ip));
+        let expected_addrs = dazzdrop_transport::detect_mdns_advertise_addrs();
+        if expected_addrs.iter().any(|ip| ip.is_ipv4()) {
+            assert!(peer.ip.is_ipv4(), "expected IPv4, got {}", peer.ip);
+        }
+
+        while browse_rx.try_recv().is_ok() {}
+        browser
+            .refresh_browse()
+            .expect("Quick Share refresh_browse should succeed");
+
+        let refreshed = tokio::time::timeout(Duration::from_secs(4), async {
+            while let Some(ev) = browse_rx.recv().await {
+                if let QuickShareDiscoveryEvent::PeerDiscovered(peer) = ev {
+                    if peer.endpoint_id == "QSA1" {
+                        return Some(peer);
+                    }
+                }
+            }
+            None
+        })
+        .await
+        .ok()
+        .flatten();
+
+        let refreshed_peer =
+            refreshed.expect("Quick Share refresh_browse must re-discover live peer");
+        assert_eq!(refreshed_peer.port, 49162);
+        assert!(!dazzdrop_transport::is_loopback_link_local_v6(
+            refreshed_peer.ip
+        ));
+    }
+
+    browser.shutdown();
+    advertiser.shutdown();
+}

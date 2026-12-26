@@ -1621,12 +1621,12 @@ pub fn expand_last_octet_host(raw: &str, default_port: u16) -> CoreResult<Option
     )))
 }
 
-fn is_rfc1918_lan(ip: std::net::Ipv4Addr) -> bool {
+pub(crate) fn is_rfc1918_lan(ip: std::net::Ipv4Addr) -> bool {
     let o = ip.octets();
     o[0] == 10 || (o[0] == 172 && (16..=31).contains(&o[1])) || (o[0] == 192 && o[1] == 168)
 }
 
-fn is_virtual_iface_name(name: &str) -> bool {
+pub(crate) fn is_virtual_iface_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.starts_with("utun")
         || lower.starts_with("tun")

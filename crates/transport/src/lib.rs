@@ -29,7 +29,9 @@ pub use lan::{
     DEFAULT_LAN_HANDSHAKE_TIMEOUT,
 };
 pub use mdns::{
-    sort_lan_addresses, DiscoveredLanPeer, LanAdvertiseInfo, MdnsDiscoveryEvent, MdnsLanDiscovery,
+    create_mdns_service_daemon, detect_mdns_advertise_addrs, is_loopback_link_local_v6,
+    is_preferred_lan_ipv4, normalize_discovered_lan_addresses, sort_lan_addresses,
+    DiscoveredLanPeer, LanAdvertiseInfo, MdnsDiscoveryEvent, MdnsLanDiscovery,
 };
 pub use web::{
     compute_web_guest_proof, resolve_web_session_channel, verify_web_guest_proof, WebSessionHost,

@@ -50,6 +50,13 @@ const MAX_MANIFEST_ITEMS: usize = 10_000;
 const MAX_INLINE_TEXT_BYTES: usize = 4 * 1024 * 1024;
 const PROGRESS_COALESCE_INTERVAL: Duration = Duration::from_millis(150);
 const PAIRING_CONFIRM_GRACE_WAIT: Duration = Duration::from_millis(30);
+/// Periodic unsolicited mDNS re-announcement interval (well under the 120s
+/// RFC 6762 host-record TTL so live LAN peers never expire out of caches).
+pub(crate) const MDNS_REANNOUNCE_INTERVAL: Duration = Duration::from_secs(45);
+/// Brief settle window waited concurrently with unicast probes during
+/// `discovery.refresh` so live LAN peers answering a fresh mDNS PTR query
+/// populate `state.devices` before the RPC returns.
+pub(crate) const MDNS_REFRESH_SETTLE_WINDOW: Duration = Duration::from_millis(400);
 
 /// Pending local pairing invitation created via `pairing.create_invitation`.
 #[derive(Debug, Clone)]
@@ -195,6 +202,59 @@ pub(crate) fn sync_mdns_advertisement(
     }
 }
 
+/// Actively flushes cached DazzDrop mDNS browse state and issues a fresh
+/// unsuppressed `PTR` query. Returns `true` if an active mDNS daemon refreshed.
+pub(crate) async fn refresh_mdns_discovery(core: &EngineCore) -> bool {
+    let Some(mdns) = core.mdns.as_ref().map(Arc::clone) else {
+        return false;
+    };
+    tokio::task::spawn_blocking(move || mdns.refresh_browse().is_ok())
+        .await
+        .unwrap_or(false)
+}
+
+/// Parses a `SocketAddr` from a stored `DeviceEndpoint.address_hint`,
+/// accepting both `ip:port` / `[ipv6]:port` and `http(s)://ip:port` forms.
+pub(crate) fn parse_address_hint_socket_addr(hint: &str) -> Option<SocketAddr> {
+    let trimmed = hint.trim();
+    if let Ok(sa) = trimmed.parse::<SocketAddr>() {
+        return Some(sa);
+    }
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))?;
+    let authority = without_scheme.split('/').next()?;
+    authority.parse::<SocketAddr>().ok()
+}
+
+/// Selects the most stable LAN IP for an updated mDNS observation of the same
+/// `(protocol, peer_id)` endpoint.
+///
+/// Prevents a transient IPv6-only or fake-IP/link-local mDNS update on the
+/// same port from downgrading an already-known preferred LAN IPv4 address
+/// (which would split cross-protocol `LocalUnicastIp` deduplication), while
+/// still allowing clean roaming to a new preferred LAN IPv4 subnet or port.
+pub(crate) fn select_stable_lan_ip(
+    existing_hint: Option<&str>,
+    candidate_ip: IpAddr,
+    candidate_port: u16,
+) -> IpAddr {
+    let Some(existing_sa) = existing_hint.and_then(parse_address_hint_socket_addr) else {
+        return candidate_ip;
+    };
+    if existing_sa.port() != candidate_port {
+        return candidate_ip;
+    }
+    if matches!(existing_sa.ip(), IpAddr::V4(_))
+        && dazzdrop_transport::is_preferred_lan_ipv4(candidate_ip)
+    {
+        return candidate_ip;
+    }
+    let mut pair = vec![existing_sa.ip(), candidate_ip];
+    dazzdrop_transport::normalize_discovered_lan_addresses(&mut pair);
+    pair.into_iter().next().unwrap_or(candidate_ip)
+}
+
 pub(crate) fn compute_lan_hint(listen_addr: SocketAddr) -> String {
     let ip = if !listen_addr.ip().is_unspecified() {
         listen_addr.ip()
@@ -238,6 +298,10 @@ pub(crate) async fn run_mdns_event_loop(
     mut mdns_rx: mpsc::UnboundedReceiver<MdnsDiscoveryEvent>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
+    let mut keepalive = tokio::time::interval(MDNS_REANNOUNCE_INTERVAL);
+    keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    keepalive.tick().await;
+
     loop {
         tokio::select! {
             biased;
@@ -253,6 +317,23 @@ pub(crate) async fn run_mdns_event_loop(
                     MdnsDiscoveryEvent::PeerLost { device_id } => {
                         handle_mdns_peer_lost(&core, &device_id).await;
                     }
+                }
+            }
+            _ = keepalive.tick() => {
+                let (identity, discoverable, discovery_active, shutting_down) = {
+                    let state = core.state.lock().await;
+                    (
+                        state.identity.clone(),
+                        state.settings.discoverable,
+                        state.discovery_active,
+                        state.shutting_down,
+                    )
+                };
+                if shutting_down {
+                    break;
+                }
+                if discoverable && discovery_active {
+                    sync_mdns_advertisement(&core, &identity, true, true);
                 }
             }
         }
@@ -273,15 +354,18 @@ async fn handle_mdns_peer_discovered(core: &EngineCore, peer: DiscoveredLanPeer)
         return;
     }
 
-    let addr_hint = peer.preferred_socket_addr().map(|sa| sa.to_string());
-    let correlation = peer
-        .preferred_socket_addr()
-        .map(|sa| CorrelationSignal::LocalUnicastIp(sa.ip().to_string()));
-
-    let existing_pk = state
+    let existing_obs = state
         .discovered_observations
-        .get(&(ProtocolKind::Dazzdrop, peer.device_id.clone()))
-        .and_then(|obs| obs.public_key.clone());
+        .get(&(ProtocolKind::Dazzdrop, peer.device_id.clone()));
+    let existing_pk = existing_obs.and_then(|obs| obs.public_key.clone());
+    let existing_hint = existing_obs.and_then(|obs| obs.endpoint.address_hint.as_deref());
+
+    let resolved_sa = peer.preferred_socket_addr().map(|sa| {
+        let stable_ip = select_stable_lan_ip(existing_hint, sa.ip(), sa.port());
+        SocketAddr::new(stable_ip, sa.port())
+    });
+    let addr_hint = resolved_sa.map(|sa| sa.to_string());
+    let correlation = resolved_sa.map(|sa| CorrelationSignal::LocalUnicastIp(sa.ip().to_string()));
 
     let (trust_level, key_mismatch) = evaluate_trust_status(
         trust.as_ref(),
@@ -4481,5 +4565,121 @@ mod tests {
             "https://192.168.1.55:9000"
         );
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn parse_address_hint_and_select_stable_lan_ip_prevent_ipv6_dedup_split() {
+        let lan_v4 = IpAddr::V4(Ipv4Addr::new(192, 168, 3, 197));
+        let roamed_v4 = IpAddr::V4(Ipv4Addr::new(192, 168, 4, 22));
+        let global_v6: IpAddr = "2409:8a1e:1234:5678::42".parse().unwrap();
+        let fe80_1: IpAddr = "fe80::1".parse().unwrap();
+
+        assert_eq!(
+            parse_address_hint_socket_addr("192.168.3.197:58362"),
+            Some(SocketAddr::new(lan_v4, 58362))
+        );
+        assert_eq!(
+            parse_address_hint_socket_addr("https://192.168.3.197:8770"),
+            Some(SocketAddr::new(lan_v4, 8770))
+        );
+        assert_eq!(
+            parse_address_hint_socket_addr("https://[2409:8a1e:1234:5678::42]:8770"),
+            Some(SocketAddr::new(global_v6, 8770))
+        );
+
+        // Transient IPv6-only or fe80::1 update on the same port must NOT
+        // downgrade an already-known RFC 1918 LAN IPv4 address.
+        assert_eq!(
+            select_stable_lan_ip(Some("192.168.3.197:58362"), global_v6, 58362),
+            lan_v4
+        );
+        assert_eq!(
+            select_stable_lan_ip(Some("https://192.168.3.197:8770"), global_v6, 8770),
+            lan_v4
+        );
+        assert_eq!(
+            select_stable_lan_ip(Some("192.168.3.197:58362"), fe80_1, 58362),
+            lan_v4
+        );
+
+        // Upgrading from IPv6 to RFC 1918 LAN IPv4 on the same port succeeds.
+        assert_eq!(
+            select_stable_lan_ip(Some("https://[2409:8a1e:1234:5678::42]:8770"), lan_v4, 8770),
+            lan_v4
+        );
+
+        // Roaming to a new preferred LAN IPv4 subnet or restarting on a new port
+        // always accepts the fresh candidate address.
+        assert_eq!(
+            select_stable_lan_ip(Some("192.168.3.197:58362"), roamed_v4, 58362),
+            roamed_v4
+        );
+        assert_eq!(
+            select_stable_lan_ip(Some("192.168.3.197:58362"), global_v6, 59999),
+            global_v6
+        );
+    }
+
+    #[test]
+    fn cross_protocol_endpoints_stay_unified_when_transient_ipv6_update_arrives() {
+        let now = 2_000u64;
+        let (mut state, _rx) = test_mutable_state();
+
+        let lan_v4 = IpAddr::V4(Ipv4Addr::new(192, 168, 3, 197));
+        let global_v6: IpAddr = "2409:8a1e:1234:5678::42".parse().unwrap();
+
+        state.discovered_observations.insert(
+            (ProtocolKind::Dazzdrop, "d06f488f".to_string()),
+            DiscoveredEndpoint {
+                display_name: "Mac MBP".to_string(),
+                device_kind: DeviceKind::Desktop,
+                endpoint: DeviceEndpoint {
+                    protocol: ProtocolKind::Dazzdrop,
+                    protocol_peer_id: "d06f488f".to_string(),
+                    available_channels: vec![ChannelKind::LanDirect],
+                    address_hint: Some("192.168.3.197:58362".to_string()),
+                    verification_hint: None,
+                    last_seen_at: now,
+                },
+                correlation: Some(CorrelationSignal::LocalUnicastIp(lan_v4.to_string())),
+                public_key: None,
+                key_fingerprint: None,
+                trust_level: TrustLevel::Untrusted,
+                key_mismatch: false,
+            },
+        );
+        let mut ad_obs = airdrop_obs("ad1122334455", "Mac MBP", "https://192.168.3.197:8770", now);
+        ad_obs.correlation = Some(CorrelationSignal::LocalUnicastIp(lan_v4.to_string()));
+        state
+            .discovered_observations
+            .insert((ProtocolKind::Airdrop, "ad1122334455".to_string()), ad_obs);
+        recompute_devices_and_emit(&mut state, now, "goodbye");
+        assert_eq!(state.devices.len(), 1);
+        let dev = state.devices.get("d06f488f").unwrap();
+        assert_eq!(dev.endpoints.len(), 2);
+
+        // Simulate a transient IPv6-only AirDrop mDNS event arriving for the same
+        // peer and port; `select_stable_lan_ip` preserves the RFC 1918 IPv4 so
+        // the device card stays unified instead of splitting into 2 cards.
+        let existing_hint = state
+            .discovered_observations
+            .get(&(ProtocolKind::Airdrop, "ad1122334455".to_string()))
+            .and_then(|o| o.endpoint.address_hint.as_deref());
+        let stable_ip = select_stable_lan_ip(existing_hint, global_v6, 8770);
+        assert_eq!(stable_ip, lan_v4);
+        let mut updated_ad = airdrop_obs(
+            "ad1122334455",
+            "Mac MBP",
+            &format!("https://{}:8770", stable_ip),
+            now + 50,
+        );
+        updated_ad.correlation = Some(CorrelationSignal::LocalUnicastIp(stable_ip.to_string()));
+        state.discovered_observations.insert(
+            (ProtocolKind::Airdrop, "ad1122334455".to_string()),
+            updated_ad,
+        );
+        recompute_devices_and_emit(&mut state, now + 50, "goodbye");
+        assert_eq!(state.devices.len(), 1);
+        assert_eq!(state.devices.get("d06f488f").unwrap().endpoints.len(), 2);
     }
 }

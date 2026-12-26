@@ -1074,6 +1074,96 @@ async fn mdns_lan_discovery_start_advertise_unadvertise_shutdown_smoke() {
 }
 
 #[tokio::test]
+async fn mdns_lan_discovery_advertises_clean_ipv4_and_refresh_browse_rediscovers_peer() {
+    let Ok((advertiser, _adv_rx)) = MdnsLanDiscovery::start("dev-mdns-adv-refresh-1".into()) else {
+        return;
+    };
+    let Ok((browser, mut browse_rx)) = MdnsLanDiscovery::start("dev-mdns-browse-refresh-2".into())
+    else {
+        advertiser.shutdown();
+        return;
+    };
+
+    advertiser
+        .advertise(LanAdvertiseInfo {
+            device_id: "dev-mdns-adv-refresh-1".into(),
+            display_name: "Refresh Peer Mac".into(),
+            device_kind: DeviceKind::Desktop,
+            key_fingerprint: "sha256:fedcba9876543210".into(),
+            port: 49153,
+        })
+        .expect("advertise should succeed");
+
+    // 1. Wait for initial discovery of the advertised peer.
+    let first = tokio::time::timeout(Duration::from_secs(4), async {
+        while let Some(ev) = browse_rx.recv().await {
+            if let dazzdrop_transport::MdnsDiscoveryEvent::PeerDiscovered(peer) = ev {
+                if peer.device_id == "dev-mdns-adv-refresh-1" {
+                    return Some(peer);
+                }
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten();
+
+    if let Some(peer) = first {
+        // Must NEVER contain loopback link-local fe80::1 and must prefer IPv4
+        // when the host advertises an IPv4 address.
+        assert!(
+            peer.addresses
+                .iter()
+                .all(|ip| !dazzdrop_transport::is_loopback_link_local_v6(*ip)),
+            "discovered addresses must not contain fe80::1: {:?}",
+            peer.addresses
+        );
+        let expected_addrs = dazzdrop_transport::detect_mdns_advertise_addrs();
+        if expected_addrs.iter().any(|ip| ip.is_ipv4()) {
+            assert!(
+                peer.preferred_socket_addr().unwrap().ip().is_ipv4(),
+                "expected IPv4 preferred address, got {:?}",
+                peer.addresses
+            );
+        }
+
+        // 2. Drain any residual events, then call `refresh_browse()` and verify
+        // the live peer is actively re-queried and re-discovered without needing
+        // the advertiser to restart.
+        while browse_rx.try_recv().is_ok() {}
+        browser
+            .refresh_browse()
+            .expect("refresh_browse should succeed");
+
+        let refreshed = tokio::time::timeout(Duration::from_secs(4), async {
+            while let Some(ev) = browse_rx.recv().await {
+                if let dazzdrop_transport::MdnsDiscoveryEvent::PeerDiscovered(peer) = ev {
+                    if peer.device_id == "dev-mdns-adv-refresh-1" {
+                        return Some(peer);
+                    }
+                }
+            }
+            None
+        })
+        .await
+        .ok()
+        .flatten();
+
+        let refreshed_peer =
+            refreshed.expect("refresh_browse must re-discover still-live advertised peer");
+        assert_eq!(refreshed_peer.port, 49153);
+        assert!(refreshed_peer
+            .addresses
+            .iter()
+            .all(|ip| !dazzdrop_transport::is_loopback_link_local_v6(*ip)));
+    }
+
+    browser.shutdown();
+    advertiser.shutdown();
+}
+
+#[tokio::test]
 async fn encrypted_stream_direct_handshake_helper_works_over_connected_pair() {
     let listener = TcpListener::bind(loopback_any()).await.unwrap();
     let addr = listener.local_addr().unwrap();

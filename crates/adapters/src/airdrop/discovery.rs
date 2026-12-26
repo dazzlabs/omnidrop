@@ -6,12 +6,12 @@ use std::collections::HashMap;
 use std::fmt;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use dazzdrop_core::{CoreError, CoreResult, DeviceKind, ErrorCode};
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent, ServiceInfo};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use tokio::sync::mpsc;
@@ -56,8 +56,11 @@ pub struct AirDropAdvertiseInfo {
 pub struct AirDropMdnsDiscovery {
     daemon: ServiceDaemon,
     local_peer_id: String,
+    event_tx: mpsc::UnboundedSender<AirDropDiscoveryEvent>,
+    fullname_to_peer_id: Arc<Mutex<HashMap<String, String>>>,
     registered_fullname: Mutex<Option<String>>,
     bridge_thread: Mutex<Option<JoinHandle<()>>>,
+    refresh_lock: Mutex<()>,
     shut_down: AtomicBool,
 }
 
@@ -90,12 +93,7 @@ impl AirDropMdnsDiscovery {
             ));
         }
 
-        let daemon = ServiceDaemon::new().map_err(|err| {
-            CoreError::new(
-                ErrorCode::DiscoveryUnavailable,
-                format!("failed to start AirDrop mDNS daemon: {err}"),
-            )
-        })?;
+        let daemon = dazzdrop_transport::create_mdns_service_daemon()?;
 
         let browse_rx = match daemon.browse(AIRDROP_MDNS_SERVICE) {
             Ok(rx) => rx,
@@ -109,27 +107,27 @@ impl AirDropMdnsDiscovery {
         };
 
         let (event_tx, event_rx) = mpsc::unbounded_channel();
-        let filter_id = peer_id.clone();
-
-        let bridge_handle = thread::Builder::new()
-            .name("dazzdrop-airdrop-mdns-bridge".to_string())
-            .spawn(move || {
-                run_browse_bridge(browse_rx, event_tx, &filter_id);
-            })
-            .map_err(|err| {
-                let _ = daemon.stop_browse(AIRDROP_MDNS_SERVICE);
-                let _ = daemon.shutdown();
-                CoreError::new(
-                    ErrorCode::DiscoveryUnavailable,
-                    format!("failed to spawn AirDrop mDNS bridge thread: {err}"),
-                )
-            })?;
+        let fullname_to_peer_id = Arc::new(Mutex::new(HashMap::new()));
+        let bridge_handle = spawn_browse_bridge(
+            browse_rx,
+            event_tx.clone(),
+            peer_id.clone(),
+            Arc::clone(&fullname_to_peer_id),
+        )
+        .map_err(|err| {
+            let _ = daemon.stop_browse(AIRDROP_MDNS_SERVICE);
+            let _ = daemon.shutdown();
+            err
+        })?;
 
         let discovery = Self {
             daemon,
             local_peer_id: peer_id,
+            event_tx,
+            fullname_to_peer_id,
             registered_fullname: Mutex::new(None),
             bridge_thread: Mutex::new(Some(bridge_handle)),
+            refresh_lock: Mutex::new(()),
             shut_down: AtomicBool::new(false),
         };
 
@@ -184,12 +182,17 @@ impl AirDropMdnsDiscovery {
         }
         let prop_refs: Vec<(&str, &str)> = props.iter().map(|(k, v)| (*k, v.as_str())).collect();
 
+        let advertise_addrs = dazzdrop_transport::detect_mdns_advertise_addrs();
+        if advertise_addrs.iter().all(|ip| ip.is_loopback()) {
+            let _ = self.daemon.enable_interface(IfKind::LoopbackV4);
+        }
+
         let host_name = format!("dazzdrop-ad-{}.local.", self.local_peer_id);
         let service_info = ServiceInfo::new(
             AIRDROP_MDNS_SERVICE,
             &self.local_peer_id,
             &host_name,
-            (),
+            advertise_addrs.as_slice(),
             info.port,
             &prop_refs[..],
         )
@@ -198,8 +201,7 @@ impl AirDropMdnsDiscovery {
                 ErrorCode::DiscoveryUnavailable,
                 format!("failed to construct AirDrop mDNS ServiceInfo: {err}"),
             )
-        })?
-        .enable_addr_auto();
+        })?;
 
         let new_fullname = service_info.get_fullname().to_string();
 
@@ -221,6 +223,50 @@ impl AirDropMdnsDiscovery {
         })?;
 
         *guard = Some(new_fullname);
+        Ok(())
+    }
+
+    /// Actively flushes cached `_airdrop._tcp.local.` browse state and issues
+    /// a fresh, unsuppressed mDNS `PTR` query so online peers are immediately
+    /// re-discovered.
+    pub fn refresh_browse(&self) -> CoreResult<()> {
+        let _refresh_guard = self.refresh_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.shut_down.load(Ordering::Acquire) {
+            return Err(CoreError::new(
+                ErrorCode::DiscoveryUnavailable,
+                "AirDrop mDNS discovery daemon has been shut down",
+            ));
+        }
+
+        let _ = self.daemon.stop_browse(AIRDROP_MDNS_SERVICE);
+        if let Some(handle) = self
+            .bridge_thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            let _ = handle.join();
+        }
+
+        if self.shut_down.load(Ordering::Acquire) {
+            return Ok(());
+        }
+
+        let browse_rx = self.daemon.browse(AIRDROP_MDNS_SERVICE).map_err(|err| {
+            CoreError::new(
+                ErrorCode::DiscoveryUnavailable,
+                format!("failed to restart AirDrop mDNS browse for {AIRDROP_MDNS_SERVICE}: {err}"),
+            )
+        })?;
+
+        let bridge_handle = spawn_browse_bridge(
+            browse_rx,
+            self.event_tx.clone(),
+            self.local_peer_id.clone(),
+            Arc::clone(&self.fullname_to_peer_id),
+        )?;
+
+        *self.bridge_thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(bridge_handle);
         Ok(())
     }
 
@@ -255,6 +301,7 @@ impl AirDropMdnsDiscovery {
             return;
         }
 
+        let _refresh_guard = self.refresh_lock.lock().unwrap_or_else(|e| e.into_inner());
         let _ = self.unadvertise();
         let _ = self.daemon.stop_browse(AIRDROP_MDNS_SERVICE);
         if let Ok(status_rx) = self.daemon.shutdown() {
@@ -278,13 +325,31 @@ impl Drop for AirDropMdnsDiscovery {
     }
 }
 
+fn spawn_browse_bridge(
+    browse_rx: mdns_sd::Receiver<ServiceEvent>,
+    event_tx: mpsc::UnboundedSender<AirDropDiscoveryEvent>,
+    local_peer_id: String,
+    fullname_to_peer_id: Arc<Mutex<HashMap<String, String>>>,
+) -> CoreResult<JoinHandle<()>> {
+    thread::Builder::new()
+        .name("dazzdrop-airdrop-mdns-bridge".to_string())
+        .spawn(move || {
+            run_browse_bridge(browse_rx, event_tx, &local_peer_id, fullname_to_peer_id);
+        })
+        .map_err(|err| {
+            CoreError::new(
+                ErrorCode::DiscoveryUnavailable,
+                format!("failed to spawn AirDrop mDNS bridge thread: {err}"),
+            )
+        })
+}
+
 fn run_browse_bridge(
     browse_rx: mdns_sd::Receiver<ServiceEvent>,
     event_tx: mpsc::UnboundedSender<AirDropDiscoveryEvent>,
     local_peer_id: &str,
+    fullname_to_peer_id: Arc<Mutex<HashMap<String, String>>>,
 ) {
-    let mut fullname_to_peer_id: HashMap<String, String> = HashMap::new();
-
     while let Ok(event) = browse_rx.recv() {
         match event {
             ServiceEvent::ServiceResolved(info) => {
@@ -295,7 +360,10 @@ fn run_browse_bridge(
                     continue;
                 }
                 let key = info.get_fullname().to_lowercase();
-                fullname_to_peer_id.insert(key, peer.peer_id.clone());
+                fullname_to_peer_id
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(key, peer.peer_id.clone());
                 if event_tx
                     .send(AirDropDiscoveryEvent::PeerDiscovered(peer))
                     .is_err()
@@ -305,7 +373,11 @@ fn run_browse_bridge(
             }
             ServiceEvent::ServiceRemoved(_ty, fullname) => {
                 let key = fullname.to_lowercase();
-                if let Some(peer_id) = fullname_to_peer_id.remove(&key) {
+                let removed_id = fullname_to_peer_id
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&key);
+                if let Some(peer_id) = removed_id {
                     if !peer_id.eq_ignore_ascii_case(local_peer_id)
                         && event_tx
                             .send(AirDropDiscoveryEvent::PeerLost { peer_id })
@@ -335,10 +407,10 @@ pub(crate) fn parse_service_info(info: &ServiceInfo) -> Option<AirDropPeer> {
     }
 
     let mut addresses: Vec<IpAddr> = info.get_addresses().iter().copied().collect();
+    dazzdrop_transport::normalize_discovered_lan_addresses(&mut addresses);
     if addresses.is_empty() {
         return None;
     }
-    dazzdrop_transport::sort_lan_addresses(&mut addresses);
 
     let flags = info
         .get_property_val_str("flags")
@@ -446,5 +518,36 @@ mod tests {
         assert_eq!(peer.port, 8770);
         assert_eq!(peer.protocol, "https");
         assert_eq!(peer.fingerprint.as_deref(), Some("abcd1234"));
+    }
+
+    #[test]
+    fn parse_service_info_rejects_pure_fe80_1_and_prefers_lan_ipv4_over_global_ipv6() {
+        let props = [("flags", "1019"), ("name", "Alice Mac")];
+        let fe80_1: IpAddr = "fe80::1".parse().unwrap();
+        let info_fe80 = ServiceInfo::new(
+            AIRDROP_MDNS_SERVICE,
+            "a1b2c3d4e5f6",
+            "alice.local.",
+            fe80_1,
+            8770,
+            &props[..],
+        )
+        .unwrap();
+        assert!(parse_service_info(&info_fe80).is_none());
+
+        let global_v6: IpAddr = "2409:8a1e:1234::99".parse().unwrap();
+        let lan_v4 = IpAddr::V4(Ipv4Addr::new(192, 168, 3, 197));
+        let addrs = [fe80_1, global_v6, lan_v4];
+        let info_mixed = ServiceInfo::new(
+            AIRDROP_MDNS_SERVICE,
+            "a1b2c3d4e5f6",
+            "alice.local.",
+            addrs.as_slice(),
+            8770,
+            &props[..],
+        )
+        .unwrap();
+        let peer = parse_service_info(&info_mixed).unwrap();
+        assert_eq!(peer.ip, lan_v4);
     }
 }

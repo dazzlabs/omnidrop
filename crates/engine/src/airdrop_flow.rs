@@ -40,8 +40,8 @@ use crate::lan_flow::{
     create_confined_directory, expand_and_validate_outgoing_items, finalize_transfer_cancelled,
     finalize_transfer_completed, finalize_transfer_expired, finalize_transfer_failure,
     finalize_transfer_rejected, is_mdns_disabled_by_env, recompute_devices_and_emit,
-    spawn_progress_emitter, transition_and_persist, wait_for_flag, IncomingOfferDecision,
-    PendingIncomingOffer, ProgressSignal,
+    select_stable_lan_ip, spawn_progress_emitter, transition_and_persist, wait_for_flag,
+    IncomingOfferDecision, PendingIncomingOffer, ProgressSignal, MDNS_REANNOUNCE_INTERVAL,
 };
 
 const STREAM_HASH_CHUNK_BYTES: usize = 64 * 1024;
@@ -60,7 +60,7 @@ pub(crate) struct AirDropRuntimeMeta {
 /// Active AirDrop HTTPS/HTTP server + optional `_airdrop._tcp.local.` mDNS discovery resources.
 pub(crate) struct AirDropRuntimeHandle {
     pub(crate) server: AirDropServer,
-    pub(crate) discovery: Option<AirDropMdnsDiscovery>,
+    pub(crate) discovery: Option<Arc<AirDropMdnsDiscovery>>,
     pub(crate) discovery_task: Option<JoinHandle<()>>,
 }
 
@@ -185,9 +185,13 @@ pub(crate) async fn start_airdrop_runtime(core: &Arc<EngineCore>) -> CoreResult<
         };
         match AirDropMdnsDiscovery::start(peer_id, adv_info) {
             Ok((disc, mut rx)) => {
+                let disc = Arc::new(disc);
                 let core_clone = Arc::clone(core);
                 let mut shutdown_rx = core.shutdown_tx.subscribe();
                 let task = tokio::spawn(async move {
+                    let mut keepalive = tokio::time::interval(MDNS_REANNOUNCE_INTERVAL);
+                    keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                    keepalive.tick().await;
                     loop {
                         tokio::select! {
                             biased;
@@ -203,6 +207,24 @@ pub(crate) async fn start_airdrop_runtime(core: &Arc<EngineCore>) -> CoreResult<
                                     AirDropDiscoveryEvent::PeerLost { peer_id } => {
                                         remove_airdrop_peer(&core_clone, &peer_id).await;
                                     }
+                                }
+                            }
+                            _ = keepalive.tick() => {
+                                let (identity, discoverable, discovery_active, enabled, shutting_down) = {
+                                    let state = core_clone.state.lock().await;
+                                    (
+                                        state.identity.clone(),
+                                        state.settings.discoverable,
+                                        state.discovery_active,
+                                        state.adapters.get(ProtocolKind::Airdrop).state().enabled,
+                                        state.shutting_down,
+                                    )
+                                };
+                                if shutting_down {
+                                    break;
+                                }
+                                if discoverable && discovery_active && enabled {
+                                    sync_airdrop_advertisement(&core_clone, &identity, true, true).await;
                                 }
                             }
                         }
@@ -284,7 +306,24 @@ pub(crate) async fn sync_airdrop_advertisement(
     }
 }
 
-async fn upsert_airdrop_peer(core: &EngineCore, peer: AirDropPeer) -> Option<Device> {
+/// Actively flushes cached AirDrop mDNS browse state and issues a fresh
+/// unsuppressed `PTR` query. Returns `true` if AirDrop mDNS refreshed.
+pub(crate) async fn refresh_airdrop_discovery(core: &EngineCore) -> bool {
+    let disc = {
+        let guard = core.airdrop_runtime.lock().await;
+        guard
+            .as_ref()
+            .and_then(|handle| handle.discovery.as_ref().map(Arc::clone))
+    };
+    let Some(disc) = disc else {
+        return false;
+    };
+    tokio::task::spawn_blocking(move || disc.refresh_browse().is_ok())
+        .await
+        .unwrap_or(false)
+}
+
+async fn upsert_airdrop_peer(core: &EngineCore, mut peer: AirDropPeer) -> Option<Device> {
     let now = current_timestamp_ms();
     let mut state = core.state.lock().await;
     if state.shutting_down || !state.discovery_active {
@@ -304,6 +343,11 @@ async fn upsert_airdrop_peer(core: &EngineCore, peer: AirDropPeer) -> Option<Dev
     }
 
     let peer_id = peer.peer_id.clone();
+    let existing_hint = state
+        .discovered_observations
+        .get(&(ProtocolKind::Airdrop, peer_id.clone()))
+        .and_then(|obs| obs.endpoint.address_hint.as_deref());
+    peer.ip = select_stable_lan_ip(existing_hint, peer.ip, peer.port);
     let obs = peer.to_discovered_endpoint();
     state
         .discovered_observations
